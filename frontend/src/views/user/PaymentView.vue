@@ -134,20 +134,11 @@
                               @click="selectRechargePackage(pkg.id)"
                             >
                               <span v-if="pkg.effective_bonus_amount > 0" class="absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-orange-500 px-2 py-0.5 text-[10px] font-bold text-white">
-                                {{ pt('bonusBadge', { amount: formatRechargeCreditAmount(pkg.effective_bonus_amount) }) }}
+                                {{ pt((pkg.effective_first_bonus_amount ?? 0) > 0 ? 'firstBonusBadge' : 'bonusBadge', { amount: formatNumber(pkg.effective_bonus_amount) }) }}
                               </span>
                               <span class="block text-[1.65rem] font-black leading-none">{{ formatSelectedPaymentAmount(pkg.pay_amount) }}</span>
                               <span class="pricing-caption mt-2 block text-xs leading-5">
                                 {{ pt('creditedAmountLine', { amount: formatRechargeCreditAmount(pkg.effective_credited_amount) }) }}
-                              </span>
-                              <span class="pricing-caption mt-0.5 block text-[11px] leading-4" :title="!checkout.monthly_recharge_bonus_claimed ? pt('firstGiftEstimate') : undefined">
-                                {{ checkout.monthly_recharge_bonus_claimed
-                                  ? pt('fixedGift', { amount: formatRechargeCreditAmount(pkg.fixed_bonus_amount ?? 0) })
-                                  : pt('giftBreakdown', {
-                                      fixed: formatRechargeCreditAmount(pkg.fixed_bonus_amount ?? 0),
-                                      first: formatRechargeCreditAmount(pkg.effective_first_bonus_amount ?? pkg.effective_bonus_amount),
-                                    })
-                                }}
                               </span>
                             </button>
                           </div>
@@ -679,11 +670,9 @@ const pricingCatalog = {
     rechargeStep: '第一步：选择积分档位',
     monthlyBonusAvailable: '首次充值赠送可用',
     monthlyBonusClaimed: '已完成首充',
-    fixedGift: '每次固定赠分 {amount}',
-    giftBreakdown: '固定赠分 {fixed} · 首充另赠约 {first}',
-    firstGiftEstimate: '仅首次成功到账的积分充值可得首充赠分，按档位本金计算，不含手续费。',
+    firstBonusBadge: '首充+{amount}',
     noRechargePackages: '后台暂未配置可用积分档位',
-    bonusBadge: '送 {amount}',
+    bonusBadge: '+{amount}',
     creditedAmountLine: '到账 {amount}',
     bonusLine: '首次充值赠送 {amount}',
     bonusClaimedLine: '已领取，到账本金',
@@ -768,11 +757,9 @@ const pricingCatalog = {
     rechargeStep: 'Step 1: choose a credit package',
     monthlyBonusAvailable: 'First recharge bonus available',
     monthlyBonusClaimed: 'First recharge completed',
-    fixedGift: 'Fixed gift {amount}',
-    giftBreakdown: 'Fixed {fixed} · First recharge approx. {first}',
-    firstGiftEstimate: 'Only the first successful balance credit qualifies; the extra is based on the tier price before fees.',
+    firstBonusBadge: 'First recharge +{amount}',
     noRechargePackages: 'No credit packages are currently available',
-    bonusBadge: '+ {amount}',
+    bonusBadge: '+{amount}',
     creditedAmountLine: 'Credits {amount}',
     bonusLine: 'First recharge bonus {amount}',
     bonusClaimedLine: 'Claimed, principal only',
