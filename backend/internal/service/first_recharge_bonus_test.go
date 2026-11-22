@@ -39,8 +39,8 @@ func TestWelfareOverviewIncludesRechargeFirstBonusStatus(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, got.Recharge)
-	require.True(t, got.Modules.Recharge)
-	require.True(t, got.Recharge.Enabled)
+	require.False(t, got.Modules.Recharge)
+	require.False(t, got.Recharge.Enabled)
 	require.Equal(t, 5.0, got.Recharge.FirstBonusAmount)
 	require.True(t, got.Recharge.FirstBonusClaimed)
 	require.Equal(t, welfareReasonAlreadyClaimed, got.Recharge.Reason)
@@ -207,7 +207,7 @@ func TestWelfareGrantFirstRechargeBonusGrantsFirstSubscriptionOrder(t *testing.T
 	require.True(t, firstRechargeBonusAuditExists(t, ctx, client, order.ID))
 }
 
-func TestWelfareOverviewMarksHistoricalSubscriptionFirstRechargeBonusClaimable(t *testing.T) {
+func TestWelfareOverviewDoesNotAdvertiseHistoricalSubscriptionFirstRechargeBonus(t *testing.T) {
 	ctx := context.Background()
 	client := newPaymentConfigServiceTestClient(t)
 	user := createFirstRechargeBonusUser(t, ctx, client, "subscription-claimable")
@@ -218,14 +218,14 @@ func TestWelfareOverviewMarksHistoricalSubscriptionFirstRechargeBonusClaimable(t
 
 	require.NoError(t, err)
 	require.NotNil(t, overview.Recharge)
-	require.True(t, overview.Recharge.Enabled)
-	require.True(t, overview.Recharge.FirstRechargeCompleted)
-	require.True(t, overview.Recharge.FirstBonusClaimable)
+	require.False(t, overview.Recharge.Enabled)
+	require.False(t, overview.Recharge.FirstRechargeCompleted)
+	require.False(t, overview.Recharge.FirstBonusClaimable)
 	require.False(t, overview.Recharge.FirstBonusClaimed)
-	require.Equal(t, welfareReasonAvailable, overview.Recharge.Reason)
+	require.Equal(t, welfareReasonDisabled, overview.Recharge.Reason)
 }
 
-func TestWelfareClaimFirstRechargeBonusGrantsHistoricalSubscriptionOrder(t *testing.T) {
+func TestWelfareClaimFirstRechargeBonusRejectsHistoricalSubscriptionOrder(t *testing.T) {
 	ctx := context.Background()
 	client := newPaymentConfigServiceTestClient(t)
 	user := createFirstRechargeBonusUser(t, ctx, client, "subscription-claim")
@@ -238,17 +238,11 @@ func TestWelfareClaimFirstRechargeBonusGrantsHistoricalSubscriptionOrder(t *test
 
 	result, err := svc.ClaimFirstRechargeBonus(ctx, user.ID)
 
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.Equal(t, 5.0, result.ClaimedAmount)
-	require.NotNil(t, result.Recharge)
-	require.True(t, result.Recharge.FirstBonusClaimed)
-	require.False(t, result.Recharge.FirstBonusClaimable)
-	require.Equal(t, welfareReasonAlreadyClaimed, result.Recharge.Reason)
-	require.Equal(t, []float64{5}, userRepo.grants)
-	require.Len(t, redeemRepo.created, 1)
-	require.Equal(t, "first recharge bonus order "+strconv.FormatInt(order.ID, 10), redeemRepo.created[0].Notes)
-	require.Equal(t, 1, firstRechargeBonusAuditCount(t, ctx, client, order.ID))
+	require.ErrorIs(t, err, ErrWelfareFirstRechargeBonusNotClaimable)
+	require.Nil(t, result)
+	require.Empty(t, userRepo.grants)
+	require.Empty(t, redeemRepo.created)
+	require.Equal(t, 0, firstRechargeBonusAuditCount(t, ctx, client, order.ID))
 }
 
 func TestWelfareClaimFirstRechargeBonusRejectsWithoutHistoricalOrder(t *testing.T) {
@@ -264,7 +258,7 @@ func TestWelfareClaimFirstRechargeBonusRejectsWithoutHistoricalOrder(t *testing.
 	var apiErr *infraerrors.ApplicationError
 	require.True(t, errors.As(err, &apiErr))
 	require.Equal(t, "WELFARE_FIRST_RECHARGE_BONUS_NOT_CLAIMABLE", apiErr.Reason)
-	require.Equal(t, welfareReasonNotReached, apiErr.Metadata["reason"])
+	require.Equal(t, welfareReasonDisabled, apiErr.Metadata["reason"])
 }
 
 func TestPaymentSubscriptionFulfillmentAppliesFirstRechargeBonus(t *testing.T) {

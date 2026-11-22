@@ -105,46 +105,7 @@
           </div>
         </section>
 
-        <section v-if="rechargeVisible" class="card p-5">
-          <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div class="flex min-w-0 gap-3">
-              <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[#9ab3a0]/20 text-[#5f7f68] dark:bg-[#9ab3a0]/10 dark:text-[#9ab3a0]">
-                <Icon name="gift" size="sm" :stroke-width="2" />
-              </span>
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                  <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('welfare.recharge.title') }}</h2>
-                  <span class="w-fit rounded-full px-3 py-1 text-xs font-medium" :class="rechargeStatusClass">
-                    {{ rechargeStatusText }}
-                  </span>
-                </div>
-                <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                  {{ t('welfare.recharge.description', { amount: formatAmount(recharge?.first_bonus_amount) }) }}
-                </p>
-                <p v-if="rechargeExpiryText" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                  {{ t('welfare.recharge.expiresAt', { time: rechargeExpiryText }) }}
-                </p>
-                <p v-if="recharge?.monthly_bonus_may_block && !recharge?.first_bonus_claimed" class="mt-2 text-xs text-amber-700 dark:text-amber-300">
-                  {{ t('welfare.recharge.monthlyBonusNotice') }}
-                </p>
-                <p v-if="recharge?.first_bonus_claimed && rechargeClaimedAtText" class="mt-2 text-xs text-[#5f7f68] dark:text-[#9ab3a0]">
-                  {{ t('welfare.recharge.claimedAt', { time: rechargeClaimedAtText }) }}
-                </p>
-                <p v-if="rechargeClaimError" class="mt-2 text-sm text-red-600 dark:text-red-400">{{ rechargeClaimError }}</p>
-              </div>
-            </div>
-            <button
-              class="btn h-10 w-full shrink-0 sm:w-auto"
-              :class="recharge?.enabled && !recharge?.first_bonus_claimed ? 'btn-primary' : 'btn-secondary'"
-              type="button"
-              :disabled="!recharge?.enabled || recharge?.first_bonus_claimed || claimingRechargeBonus"
-              data-testid="welfare-recharge-go"
-              @click="handleRechargeAction"
-            >
-              {{ rechargeButtonText }}
-            </button>
-          </div>
-        </section>
+
 
         <section v-if="daily && daily.enabled" class="grid gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
           <div class="card p-5">
@@ -293,7 +254,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { welfareAPI } from '@/api/welfare'
 import { useWelfareStore } from '@/stores/welfare'
-import type { WelfareDailyCheckin, WelfareDailyCheckinMilestone, WelfareNewUserTrial, WelfareOverview, WelfareRecharge, WelfareVoucherWallet } from '@/types'
+import type { WelfareDailyCheckin, WelfareDailyCheckinMilestone, WelfareNewUserTrial, WelfareOverview, WelfareVoucherWallet } from '@/types'
 import { formatCreditAmount } from '@/utils/credits'
 
 const { t } = useI18n()
@@ -305,27 +266,15 @@ const loading = ref(false)
 const error = ref('')
 const claimError = ref('')
 const trialClaimError = ref('')
-const rechargeClaimError = ref('')
 const claimingDaily = ref(false)
 const claimingMilestoneDay = ref<number | null>(null)
 const claimingTrialReward = ref(false)
-const claimingRechargeBonus = ref(false)
 
 const daily = computed(() => overview.value?.daily_checkin ?? null)
 const trial = computed(() => overview.value?.new_user_trial ?? null)
-const recharge = computed<WelfareRecharge | null>(() => overview.value?.recharge ?? null)
 const wallet = computed<WelfareVoucherWallet | null>(() => overview.value?.voucher_wallet ?? null)
 const walletVisible = computed(() => Boolean(wallet.value && (wallet.value.voucher_available > 0 || wallet.value.balance > 0)))
-const rechargeVisible = computed(() => {
-  const state = recharge.value
-  return Boolean(state && (
-    state.enabled ||
-    state.first_bonus_claimed ||
-    (state.first_recharge_completed && state.reason === 'not_reached') ||
-    state.reason === 'expired'
-  ))
-})
-const hasVisibleModule = computed(() => Boolean(walletVisible.value || trial.value?.enabled || rechargeVisible.value || daily.value?.enabled))
+const hasVisibleModule = computed(() => Boolean(walletVisible.value || trial.value?.enabled || daily.value?.enabled))
 
 const checkedDateSet = computed(() => new Set(daily.value?.checkin_dates ?? []))
 
@@ -451,39 +400,6 @@ const trialStatusClass = computed(() => {
   return 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'
 })
 
-const rechargeStatusText = computed(() => {
-  const state = recharge.value
-  if (!state) return t('welfare.notOpen')
-  if (state.first_bonus_claimed) return t('welfare.recharge.claimed')
-  if (state.reason === 'expired') return reasonText(state.reason)
-  if (state.first_bonus_claimable) return t('welfare.recharge.claimable')
-  if (state.first_recharge_completed && state.reason === 'not_reached') return t('welfare.recharge.missed')
-  if (state.enabled) return t('welfare.recharge.pending')
-  return reasonText(state.reason)
-})
-
-const rechargeStatusClass = computed(() => {
-  const state = recharge.value
-  if (state?.first_bonus_claimed) return 'bg-[#9ab3a0]/20 text-[#5f7f68] dark:bg-[#9ab3a0]/10 dark:text-[#9ab3a0]'
-  if (state?.first_bonus_claimable) return 'bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
-  if (state?.first_recharge_completed) return 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'
-  if (state?.enabled) return 'bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
-  return 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'
-})
-
-const rechargeButtonText = computed(() => {
-  const state = recharge.value
-  if (claimingRechargeBonus.value) return t('welfare.recharge.claiming')
-  if (state?.first_bonus_claimed) return t('welfare.recharge.claimed')
-  if (state?.reason === 'expired') return reasonText(state.reason)
-  if (state?.first_bonus_claimable) return t('welfare.recharge.claim')
-  if (state?.first_recharge_completed && state.reason === 'not_reached') return t('welfare.recharge.missed')
-  if (state?.enabled) return t('welfare.recharge.cta')
-  return reasonText(state?.reason)
-})
-
-const rechargeClaimedAtText = computed(() => formatDateTime(recharge.value?.first_bonus_claimed_at))
-const rechargeExpiryText = computed(() => formatDateTime(recharge.value?.expires_at))
 const walletNextExpiryText = computed(() => formatDateTime(wallet.value?.next_expires_at))
 
 function formatAmount(value: number | null | undefined): string {
@@ -559,17 +475,7 @@ function goToTrialActivation(): void {
   void router.push('/keys')
 }
 
-function goToRecharge(): void {
-  void router.push('/purchase')
-}
 
-function handleRechargeAction(): void {
-  if (recharge.value?.first_bonus_claimable) {
-    void claimRechargeBonus()
-    return
-  }
-  goToRecharge()
-}
 
 function extractErrorMessage(err: unknown, fallback: string): string {
   if (err && typeof err === 'object' && 'message' in err) {
@@ -584,7 +490,6 @@ async function loadOverview(): Promise<void> {
   error.value = ''
   claimError.value = ''
   trialClaimError.value = ''
-  rechargeClaimError.value = ''
   try {
     const nextOverview = await welfareAPI.getWelfareOverview()
     welfareStore.setOverview(nextOverview)
@@ -639,19 +544,7 @@ async function claimTrialReward(): Promise<void> {
   }
 }
 
-async function claimRechargeBonus(): Promise<void> {
-  if (!recharge.value?.first_bonus_claimable || claimingRechargeBonus.value) return
-  claimingRechargeBonus.value = true
-  rechargeClaimError.value = ''
-  try {
-    const result = await welfareAPI.claimWelfareFirstRechargeBonus()
-    updateRecharge(result.recharge)
-  } catch (err) {
-    rechargeClaimError.value = extractErrorMessage(err, t('welfare.recharge.claimFailed'))
-  } finally {
-    claimingRechargeBonus.value = false
-  }
-}
+
 
 function updateDaily(nextDaily: WelfareDailyCheckin): void {
   if (!overview.value) return
@@ -663,10 +556,7 @@ function updateTrial(nextTrial: WelfareNewUserTrial): void {
   welfareStore.updateTrial(nextTrial)
 }
 
-function updateRecharge(nextRecharge: WelfareRecharge): void {
-  if (!overview.value) return
-  welfareStore.updateRecharge(nextRecharge)
-}
+
 
 onMounted(() => {
   void loadOverview()

@@ -223,6 +223,25 @@ func TestNormalizeRechargePackages(t *testing.T) {
 	}
 }
 
+func TestRechargePackageLegacyTermsRoundTrip(t *testing.T) {
+	legacy := parseRechargePackages(`[{"id":"legacy","enabled":true,"pay_amount":999.99,"credited_amount":1000}]`)[0]
+	if legacy.FixedBonusAmount == nil || *legacy.FixedBonusAmount != 0 || legacy.FirstBonusPercent == nil || *legacy.FirstBonusPercent <= 0 {
+		t.Fatalf("legacy difference must become only the first purchase percentage: %+v", legacy)
+	}
+	normalized, err := NormalizeRechargePackages([]RechargePackage{legacy})
+	if err != nil || normalized[0].credit(false) != 999.99 || normalized[0].credit(true) != 1000 {
+		t.Fatalf("legacy cent must be preserved: %+v (%v)", normalized, err)
+	}
+	explicit := parseRechargePackages(`[{"id":"zero","enabled":true,"pay_amount":999.99,"credited_amount":1000,"fixed_bonus_amount":0,"first_bonus_percent":0}]`)[0]
+	if explicit.credit(true) != 999.99 {
+		t.Fatal("explicit zero must override legacy terms")
+	}
+	halfCent := parseRechargePackages(`[{"id":"half","enabled":true,"pay_amount":5.15,"first_bonus_percent":10}]`)[0]
+	if halfCent.firstBonusAmount() != 0.52 {
+		t.Fatal("first bonus should round a half cent up")
+	}
+}
+
 func TestNormalizeRechargePackagesRejectsInvalidConfig(t *testing.T) {
 	t.Parallel()
 

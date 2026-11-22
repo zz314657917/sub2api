@@ -5733,19 +5733,6 @@
               <div class="rounded-md bg-gray-50 p-3 dark:bg-dark-800">
                 <div class="flex items-start justify-between gap-3">
                   <div class="min-w-0">
-                    <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      {{ t('admin.settings.features.welfare.rechargeEnabled') }}
-                    </label>
-                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                      {{ t('admin.settings.features.welfare.rechargeEnabledHint') }}
-                    </p>
-                  </div>
-                  <Toggle v-model="form.welfare_recharge_enabled" />
-                </div>
-              </div>
-              <div class="rounded-md bg-gray-50 p-3 dark:bg-dark-800">
-                <div class="flex items-start justify-between gap-3">
-                  <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-2">
                       <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
                         {{ t('admin.settings.features.welfare.vipEnabled') }}
@@ -5759,58 +5746,6 @@
                     </p>
                   </div>
                   <Toggle v-model="form.welfare_vip_enabled" />
-                </div>
-              </div>
-            </div>
-
-            <div v-if="form.welfare_recharge_enabled" class="space-y-4 rounded-md border border-gray-200 p-4 dark:border-dark-700">
-              <div>
-                <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
-                  {{ t('admin.settings.features.welfare.rechargeReward') }}
-                </h3>
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  {{ t('admin.settings.features.welfare.rechargeRewardHint') }}
-                </p>
-              </div>
-              <div class="grid gap-4 md:grid-cols-3">
-                <div>
-                  <label class="input-label">{{ t('admin.settings.features.welfare.firstRechargeBonusAmount') }}</label>
-                  <input
-                    v-model.number="form.welfare_first_recharge_bonus_amount"
-                    type="number"
-                    min="0"
-                    step="0.00000001"
-                    class="input"
-                  />
-                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    {{ t('admin.settings.features.welfare.firstRechargeBonusAmountHint') }}
-                  </p>
-                </div>
-                <div>
-                  <label class="input-label">{{ t('admin.settings.features.welfare.firstRechargeBonusValidDays') }}</label>
-                  <input
-                    v-model.number="form.welfare_first_recharge_bonus_valid_days"
-                    type="number"
-                    min="0"
-                    step="1"
-                    class="input"
-                  />
-                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    {{ t('admin.settings.features.welfare.firstRechargeBonusValidDaysHint') }}
-                  </p>
-                </div>
-                <div class="rounded-md bg-gray-50 p-3 dark:bg-dark-800">
-                  <div class="flex items-start justify-between gap-3">
-                    <div class="min-w-0">
-                      <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                        {{ t('admin.settings.features.welfare.firstRechargeBonusStackMonthly') }}
-                      </label>
-                      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                        {{ t('admin.settings.features.welfare.firstRechargeBonusStackMonthlyHint') }}
-                      </p>
-                    </div>
-                    <Toggle v-model="form.welfare_first_recharge_bonus_stack_monthly" />
-                  </div>
                 </div>
               </div>
             </div>
@@ -7347,8 +7282,9 @@
                           <th class="whitespace-nowrap px-2 py-2">{{ t("admin.settings.payment.rechargePackageEnabled") }}</th>
                           <th class="min-w-36 px-2 py-2">{{ t("admin.settings.payment.rechargePackageLabel") }}</th>
                           <th class="min-w-32 px-2 py-2">{{ t("admin.settings.payment.rechargePackagePayAmount") }}</th>
-                          <th class="min-w-32 px-2 py-2">{{ t("admin.settings.payment.rechargePackageCreditedAmount") }}</th>
-                          <th class="min-w-28 px-2 py-2">{{ t("admin.settings.payment.rechargePackageBonusAmount") }}</th>
+                          <th class="min-w-32 px-2 py-2">{{ localText("每次固定赠分", "Fixed credits per purchase") }}</th>
+                          <th class="min-w-28 px-2 py-2">{{ localText("首充额外比例 (%)", "First purchase extra (%)") }}</th>
+                          <th class="min-w-32 px-2 py-2">{{ localText("到账预览（首充 / 复购）", "Credits (first / repeat)") }}</th>
                           <th class="min-w-24 px-2 py-2">{{ t("admin.settings.payment.rechargePackageSortOrder") }}</th>
                           <th class="w-20 px-2 py-2"></th>
                         </tr>
@@ -7380,12 +7316,15 @@
                           </td>
                           <td class="px-2 py-2">
                             <input
-                              v-model.number="pkg.credited_amount"
+                              v-model.number="pkg.fixed_bonus_amount"
                               type="number"
                               step="0.01"
-                              min="5"
+                              min="0"
                               class="input"
                             />
+                          </td>
+                          <td class="px-2 py-2">
+                            <input v-model.number="pkg.first_bonus_percent" type="number" min="0" step="any" class="input" />
                           </td>
                           <td class="px-2 py-2 text-gray-700 dark:text-gray-300">
                             {{ rechargePackageBonusPreview(pkg) }}
@@ -8847,6 +8786,10 @@ type SettingsForm = Omit<
   | "wechat_connect_open_enabled"
   | "wechat_connect_mp_enabled"
   | "wechat_connect_mobile_enabled"
+  | "welfare_recharge_enabled"
+  | "welfare_first_recharge_bonus_amount"
+  | "welfare_first_recharge_bonus_valid_days"
+  | "welfare_first_recharge_bonus_stack_monthly"
 > & {
   smtp_password: string;
   turnstile_secret_key: string;
@@ -8950,7 +8893,8 @@ const form = reactive<SettingsForm>({
       label: "5",
       enabled: true,
       pay_amount: 5,
-      credited_amount: 5,
+      fixed_bonus_amount: 0,
+      first_bonus_percent: 0,
       sort_order: 10,
     },
   ],
@@ -9110,7 +9054,6 @@ const form = reactive<SettingsForm>({
   external_capacity_reference_enabled: false,
   welfare_enabled: false,
   welfare_daily_checkin_enabled: false,
-  welfare_recharge_enabled: false,
   welfare_vip_enabled: false,
   welfare_daily_checkin_reward_min: 0,
   welfare_daily_checkin_reward_max: 0,
@@ -9126,9 +9069,6 @@ const form = reactive<SettingsForm>({
   welfare_new_user_trial_success_reward_amount: 0,
   welfare_new_user_trial_daily_site_quota_amount: 5,
   welfare_new_user_trial_daily_ip_activation_limit: 3,
-  welfare_first_recharge_bonus_amount: 5,
-  welfare_first_recharge_bonus_valid_days: 0,
-  welfare_first_recharge_bonus_stack_monthly: false,
   reward_mode: "disabled",
   red_packet_pool_amount: 0,
   red_packet_min_amount: 0,
@@ -9612,7 +9552,18 @@ function membershipGroupName(groupID: number): string {
 function normalizeRechargePackageAmount(value: unknown): number {
   const amount = Number(value);
   if (!Number.isFinite(amount) || amount < 0) return 0;
-  return Math.round(amount * 100) / 100;
+  return roundRechargeDecimal(amount, 100n) / 100;
+}
+
+// Round the decimal input, rather than its binary floating-point product.
+function roundRechargeDecimal(value: number, multiplier: bigint, shift = 0): number {
+  const [coefficient, exponent = '0'] = String(value).split('e');
+  const [whole, fraction = ''] = coefficient.split('.');
+  const units = BigInt(whole + fraction) * multiplier;
+  const places = fraction.length - Number(exponent) + shift;
+  if (places <= 0) return Number(units * (10n ** BigInt(-places)));
+  const divisor = 10n ** BigInt(places);
+  return Number((units + divisor / 2n) / divisor);
 }
 
 function defaultRechargePackage(): PaymentRechargePackage {
@@ -9622,7 +9573,8 @@ function defaultRechargePackage(): PaymentRechargePackage {
     label: "",
     enabled: true,
     pay_amount: 5,
-    credited_amount: 5,
+    fixed_bonus_amount: 0,
+    first_bonus_percent: 0,
     sort_order: nextIndex * 10,
   };
 }
@@ -9639,10 +9591,21 @@ function removeRechargePackage(index: number) {
   form.payment_recharge_packages.splice(index, 1);
 }
 
+const maxRechargePackageCents = 99_999_999_999_999;
+
+function rechargePackageCreditCents(pay: number, fixed: number, percent: number) {
+  if (![pay, fixed, percent].every((amount) => Number.isFinite(amount) && amount >= 0) ||
+      [pay, fixed].some((amount) => amount > maxRechargePackageCents / 100)) return null;
+  const payCents = roundRechargeDecimal(pay, 100n);
+  const repeat = payCents + roundRechargeDecimal(fixed, 100n);
+  const first = repeat + roundRechargeDecimal(percent, BigInt(payCents), 2);
+  return first <= maxRechargePackageCents ? { first, repeat } : null;
+}
+
 function rechargePackageBonusPreview(pkg: PaymentRechargePackage): string {
-  const pay = normalizeRechargePackageAmount(pkg.pay_amount);
-  const credited = normalizeRechargePackageAmount(pkg.credited_amount);
-  return formatCreditAmount(Math.max(0, credited - pay));
+  const credits = rechargePackageCreditCents(Number(pkg.pay_amount), Number(pkg.fixed_bonus_amount ?? 0), Number(pkg.first_bonus_percent ?? 0));
+  if (!credits) return '—';
+  return `${formatCreditAmount(credits.first / 100)} / ${formatCreditAmount(credits.repeat / 100)}`;
 }
 
 function defaultPaymentFAQItems(): PaymentFAQItem[] {
@@ -9724,7 +9687,8 @@ function normalizeRechargePackagesForSave(): PaymentRechargePackage[] | null {
   const normalized: PaymentRechargePackage[] = [];
   for (const [index, pkg] of packages.entries()) {
     const payAmount = normalizeRechargePackageAmount(pkg.pay_amount);
-    const creditedAmount = normalizeRechargePackageAmount(pkg.credited_amount);
+    const fixedBonus = Number(pkg.fixed_bonus_amount ?? 0);
+    const firstPercent = Number(pkg.first_bonus_percent ?? 0);
     let id = String(pkg.id || "").trim();
     if (!id) {
       id = `pkg-${index + 1}`;
@@ -9738,8 +9702,8 @@ function normalizeRechargePackagesForSave(): PaymentRechargePackage[] | null {
       appStore.showError(localText("积分档位支付金额最低为 5 元。", "Credit package pay amount must be at least 5."));
       return null;
     }
-    if (creditedAmount < payAmount) {
-      appStore.showError(localText("积分档位到账积分不能小于支付金额。", "Credited credits cannot be less than pay amount."));
+    if (!rechargePackageCreditCents(Number(pkg.pay_amount), fixedBonus, firstPercent)) {
+      appStore.showError(localText("档位金额和首充比例必须是非负数，首充总到账不得超过 999,999,999,999.99。", "Tier amounts and first recharge percent must be nonnegative; total first credits cannot exceed 999,999,999,999.99."));
       return null;
     }
     const enabled = pkg.enabled === true;
@@ -9749,7 +9713,8 @@ function normalizeRechargePackagesForSave(): PaymentRechargePackage[] | null {
       label: String(pkg.label || "").trim() || String(payAmount),
       enabled,
       pay_amount: payAmount,
-      credited_amount: creditedAmount,
+      fixed_bonus_amount: normalizeRechargePackageAmount(fixedBonus),
+      first_bonus_percent: firstPercent,
       sort_order: Number.isFinite(Number(pkg.sort_order)) ? Math.trunc(Number(pkg.sort_order)) : (index + 1) * 10,
     });
   }
@@ -10420,7 +10385,10 @@ async function loadSettings() {
             label: String(pkg.label || ""),
             enabled: pkg.enabled !== false,
             pay_amount: normalizeRechargePackageAmount(pkg.pay_amount),
-            credited_amount: normalizeRechargePackageAmount(pkg.credited_amount || pkg.pay_amount),
+            fixed_bonus_amount: normalizeRechargePackageAmount(pkg.fixed_bonus_amount ?? 0),
+            first_bonus_percent: pkg.first_bonus_percent ?? (pkg.fixed_bonus_amount == null && pkg.pay_amount > 0
+              ? normalizeRechargePackageAmount((pkg.credited_amount ?? pkg.pay_amount) - pkg.pay_amount) / pkg.pay_amount * 100
+              : 0),
             sort_order: Number.isFinite(Number(pkg.sort_order))
               ? Math.trunc(Number(pkg.sort_order))
               : (index + 1) * 10,
@@ -10822,14 +10790,7 @@ async function saveSettings() {
       0,
       Math.floor(Number(form.welfare_voucher_valid_days) || 0),
     );
-    const welfareFirstRechargeBonusAmount = Math.max(
-      0,
-      Number(form.welfare_first_recharge_bonus_amount) || 0,
-    );
-    const welfareFirstRechargeBonusValidDays = Math.max(
-      0,
-      Math.floor(Number(form.welfare_first_recharge_bonus_valid_days) || 0),
-    );
+
 
     const payload: UpdateSettingsRequest = {
       registration_enabled: form.registration_enabled,
@@ -11097,7 +11058,6 @@ async function saveSettings() {
         form.external_capacity_reference_enabled,
       welfare_enabled: form.welfare_enabled,
       welfare_daily_checkin_enabled: form.welfare_daily_checkin_enabled,
-      welfare_recharge_enabled: form.welfare_recharge_enabled,
       welfare_vip_enabled: form.welfare_vip_enabled,
       welfare_daily_checkin_reward_min: welfareDailyRewardMin,
       welfare_daily_checkin_reward_max: welfareDailyRewardMax,
@@ -11130,10 +11090,6 @@ async function saveSettings() {
         welfareNewUserTrialDailySiteQuotaAmount,
       welfare_new_user_trial_daily_ip_activation_limit:
         welfareNewUserTrialDailyIPActivationLimit,
-      welfare_first_recharge_bonus_amount: welfareFirstRechargeBonusAmount,
-      welfare_first_recharge_bonus_valid_days: welfareFirstRechargeBonusValidDays,
-      welfare_first_recharge_bonus_stack_monthly:
-        form.welfare_first_recharge_bonus_stack_monthly,
       reward_mode: form.reward_mode,
       red_packet_pool_amount: normalizeMoney(form.red_packet_pool_amount),
       red_packet_min_amount: normalizeMoney(form.red_packet_min_amount),

@@ -88,6 +88,9 @@ type CreateOrderRequest struct {
 	Locale                        string
 	RechargePackagePayAmount      float64
 	RechargePackageCreditedAmount float64
+	RechargePackageFixedBonus     float64
+	RechargePackageFirstPercent   float64
+	RechargePackageBonusVersion   int
 	MonthlyRechargeBonusPeriod    string
 }
 

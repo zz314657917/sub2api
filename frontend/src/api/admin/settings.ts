@@ -656,7 +656,9 @@ export interface PaymentRechargePackage {
   label: string;
   enabled: boolean;
   pay_amount: number;
-  credited_amount: number;
+  credited_amount?: number;
+  fixed_bonus_amount?: number;
+  first_bonus_percent?: number;
   sort_order: number;
 }
 

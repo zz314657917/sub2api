@@ -367,48 +367,12 @@ func validatePaymentRedeemCode(o *dbent.PaymentOrder, code *RedeemCode) error {
 }
 
 func (s *PaymentService) doBalance(ctx context.Context, o *dbent.PaymentOrder) error {
-	var err error
-	o, err = s.adjustBalanceOrderForMonthlyRechargePackage(ctx, o)
+	o, err := s.creditBalanceOrder(ctx, o)
 	if err != nil {
 		return err
 	}
-	// Idempotency: check if redeem code already exists (from a previous partial run)
-	existing, lookupErr := s.redeemService.GetByCode(ctx, o.RechargeCode)
-	action, err := resolveRedeemAction(existing, lookupErr)
-	if err != nil {
-		return err
-	}
-	if existing != nil {
-		if err := validatePaymentRedeemCode(o, existing); err != nil {
-			return err
-		}
-	}
-
-	switch action {
-	case redeemActionSkipCompleted:
-		if err := s.applyAffiliateRebateForOrder(ctx, o); err != nil {
-			return err
-		}
-		if err := s.applyFirstRechargeBonusForOrder(ctx, o); err != nil {
-			return err
-		}
-		if err := s.applyAffiliateFirstRechargeRewardForOrder(ctx, o); err != nil {
-			return err
-		}
-		// Code already created and redeemed — just mark completed
-		return s.markCompleted(ctx, o, "RECHARGE_SUCCESS")
-	case redeemActionCreate:
-		rc := &RedeemCode{Code: o.RechargeCode, Type: RedeemTypeBalance, Value: o.Amount, Status: StatusUnused}
-		if err := s.redeemService.CreateCode(ctx, rc); err != nil {
-			s.releaseMonthlyRechargeBonusClaimForOrder(ctx, o)
-			return fmt.Errorf("create redeem code: %w", err)
-		}
-	case redeemActionRedeem:
-		// Code exists but unused — skip creation, proceed to redeem
-	}
-	if _, err := s.redeemService.redeemForPaymentFulfillment(ctx, o.UserID, o.RechargeCode); err != nil {
-		s.releaseMonthlyRechargeBonusClaimForOrder(ctx, o)
-		return fmt.Errorf("redeem balance: %w", err)
+	if s.redeemService != nil {
+		s.redeemService.invalidateRedeemCaches(ctx, o.UserID, &RedeemCode{Type: RedeemTypeBalance})
 	}
 	if err := s.applyAffiliateRebateForOrder(ctx, o); err != nil {
 		return err
@@ -423,7 +387,7 @@ func (s *PaymentService) doBalance(ctx context.Context, o *dbent.PaymentOrder) e
 }
 
 func (s *PaymentService) applyFirstRechargeBonusForOrder(ctx context.Context, o *dbent.PaymentOrder) error {
-	if s == nil || s.welfareService == nil || o == nil {
+	if s == nil || s.welfareService == nil || o == nil || !legacyWelfareFirstRechargeAllowed(o) {
 		return nil
 	}
 	if _, err := s.welfareService.GrantFirstRechargeBonusForOrder(ctx, o.ID); err != nil {

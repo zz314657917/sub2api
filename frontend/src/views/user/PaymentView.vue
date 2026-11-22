@@ -140,12 +140,13 @@
                               <span class="pricing-caption mt-2 block text-xs leading-5">
                                 {{ pt('creditedAmountLine', { amount: formatRechargeCreditAmount(pkg.effective_credited_amount) }) }}
                               </span>
-                              <span class="pricing-caption mt-0.5 block text-[11px] leading-4">
+                              <span class="pricing-caption mt-0.5 block text-[11px] leading-4" :title="!checkout.monthly_recharge_bonus_claimed ? pt('firstGiftEstimate') : undefined">
                                 {{ checkout.monthly_recharge_bonus_claimed
-                                  ? pt('bonusClaimedLine')
-                                  : pkg.bonus_amount > 0
-                                    ? pt('bonusLine', { amount: formatRechargeCreditAmount(pkg.bonus_amount) })
-                                    : pt('noBonusLine')
+                                  ? pt('fixedGift', { amount: formatRechargeCreditAmount(pkg.fixed_bonus_amount ?? 0) })
+                                  : pt('giftBreakdown', {
+                                      fixed: formatRechargeCreditAmount(pkg.fixed_bonus_amount ?? 0),
+                                      first: formatRechargeCreditAmount(pkg.effective_first_bonus_amount ?? pkg.effective_bonus_amount),
+                                    })
                                 }}
                               </span>
                             </button>
@@ -677,7 +678,10 @@ const pricingCatalog = {
     creditTag: '积分用完前，永久有效',
     rechargeStep: '第一步：选择积分档位',
     monthlyBonusAvailable: '首次充值赠送可用',
-    monthlyBonusClaimed: '首次充值赠送已领',
+    monthlyBonusClaimed: '已完成首充',
+    fixedGift: '每次固定赠分 {amount}',
+    giftBreakdown: '固定赠分 {fixed} · 首充另赠约 {first}',
+    firstGiftEstimate: '仅首次成功到账的积分充值可得首充赠分，按档位本金计算，不含手续费。',
     noRechargePackages: '后台暂未配置可用积分档位',
     bonusBadge: '送 {amount}',
     creditedAmountLine: '到账 {amount}',
@@ -763,7 +767,10 @@ const pricingCatalog = {
     creditTag: 'Valid until used up',
     rechargeStep: 'Step 1: choose a credit package',
     monthlyBonusAvailable: 'First recharge bonus available',
-    monthlyBonusClaimed: 'First recharge bonus claimed',
+    monthlyBonusClaimed: 'First recharge completed',
+    fixedGift: 'Fixed gift {amount}',
+    giftBreakdown: 'Fixed {fixed} · First recharge approx. {first}',
+    firstGiftEstimate: 'Only the first successful balance credit qualifies; the extra is based on the tier price before fees.',
     noRechargePackages: 'No credit packages are currently available',
     bonusBadge: '+ {amount}',
     creditedAmountLine: 'Credits {amount}',

@@ -87,6 +87,10 @@ export interface RechargePackage {
   bonus_amount: number
   effective_credited_amount: number
   effective_bonus_amount: number
+  fixed_bonus_amount?: number
+  first_bonus_percent?: number
+  first_bonus_amount?: number
+  effective_first_bonus_amount?: number
   sort_order: number
 }
 

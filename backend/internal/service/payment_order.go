@@ -69,13 +69,12 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 	} else if req.OrderType == payment.OrderTypeBalance {
 		req.Amount = rechargePackage.PayAmount
 		req.RechargePackagePayAmount = rechargePackage.PayAmount
-		req.RechargePackageCreditedAmount = rechargePackage.CreditedAmount
+		req.RechargePackageCreditedAmount = rechargePackage.credit(true)
+		req.RechargePackageFixedBonus, req.RechargePackageFirstPercent = rechargePackage.bonusTerms()
+		req.RechargePackageBonusVersion = rechargePackageBonusVersion
 		req.MonthlyRechargeBonusPeriod = monthlyRechargeBonusPeriod(s.nowTime())
 		limitAmount = rechargePackage.PayAmount
-		orderAmount = rechargePackage.PayAmount
-		if monthlyBonusAvailable {
-			orderAmount = rechargePackage.CreditedAmount
-		}
+		orderAmount = rechargePackage.credit(monthlyBonusAvailable)
 	}
 	feeRate := cfg.RechargeFeeRate
 	methodCurrency := payment.DefaultPaymentCurrency
@@ -183,6 +182,10 @@ func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderReq
 		return nil, err
 	}
 	providerSnapshot := buildPaymentOrderProviderSnapshot(sel, req)
+	if providerSnapshot == nil {
+		providerSnapshot = map[string]any{"schema_version": 2}
+	}
+	providerSnapshot["legacy_welfare_first_recharge_disabled"] = 1
 	if req.OrderType == payment.OrderTypeBalance {
 		providerSnapshot = addRechargePackageSnapshot(providerSnapshot, req)
 	}
@@ -346,6 +349,11 @@ func addRechargePackageSnapshot(snapshot map[string]any, req CreateOrderRequest)
 	}
 	snapshot["recharge_package_pay_amount"] = normalizePaymentPackageAmount(payAmount)
 	snapshot["recharge_package_credited_amount"] = normalizePaymentPackageAmount(creditedAmount)
+	if req.RechargePackageBonusVersion > 0 {
+		snapshot["recharge_package_bonus_version"] = req.RechargePackageBonusVersion
+		snapshot["recharge_package_fixed_bonus_amount"] = req.RechargePackageFixedBonus
+		snapshot["recharge_package_first_bonus_percent"] = req.RechargePackageFirstPercent
+	}
 	if req.MonthlyRechargeBonusPeriod != "" {
 		snapshot["monthly_recharge_bonus_period"] = req.MonthlyRechargeBonusPeriod
 	} else {

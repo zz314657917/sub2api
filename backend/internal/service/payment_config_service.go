@@ -13,6 +13,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/paymentproviderinstance"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/shopspring/decimal"
 )
 
 const (
@@ -119,12 +120,14 @@ func (r UpdatePaymentConfigRequest) HasFAQItems() bool {
 }
 
 type RechargePackage struct {
-	ID             string  `json:"id"`
-	Label          string  `json:"label"`
-	Enabled        bool    `json:"enabled"`
-	PayAmount      float64 `json:"pay_amount"`
-	CreditedAmount float64 `json:"credited_amount"`
-	SortOrder      int     `json:"sort_order"`
+	ID                string   `json:"id"`
+	Label             string   `json:"label"`
+	Enabled           bool     `json:"enabled"`
+	PayAmount         float64  `json:"pay_amount"`
+	CreditedAmount    float64  `json:"credited_amount"`
+	FixedBonusAmount  *float64 `json:"fixed_bonus_amount,omitempty"`
+	FirstBonusPercent *float64 `json:"first_bonus_percent,omitempty"`
+	SortOrder         int      `json:"sort_order"`
 }
 
 type PaymentFAQItem struct {
@@ -133,14 +136,18 @@ type PaymentFAQItem struct {
 }
 
 type RechargePackageCheckoutView struct {
-	ID                      string  `json:"id"`
-	Label                   string  `json:"label"`
-	PayAmount               float64 `json:"pay_amount"`
-	CreditedAmount          float64 `json:"credited_amount"`
-	BonusAmount             float64 `json:"bonus_amount"`
-	EffectiveCreditedAmount float64 `json:"effective_credited_amount"`
-	EffectiveBonusAmount    float64 `json:"effective_bonus_amount"`
-	SortOrder               int     `json:"sort_order"`
+	ID                        string  `json:"id"`
+	Label                     string  `json:"label"`
+	PayAmount                 float64 `json:"pay_amount"`
+	CreditedAmount            float64 `json:"credited_amount"`
+	BonusAmount               float64 `json:"bonus_amount"`
+	EffectiveCreditedAmount   float64 `json:"effective_credited_amount"`
+	EffectiveBonusAmount      float64 `json:"effective_bonus_amount"`
+	FixedBonusAmount          float64 `json:"fixed_bonus_amount"`
+	FirstBonusPercent         float64 `json:"first_bonus_percent"`
+	FirstBonusAmount          float64 `json:"first_bonus_amount"`
+	EffectiveFirstBonusAmount float64 `json:"effective_first_bonus_amount"`
+	SortOrder                 int     `json:"sort_order"`
 }
 
 // MethodLimits holds per-payment-type limits.
@@ -424,16 +431,41 @@ func NormalizeRechargePackages(packages []RechargePackage) ([]RechargePackage, e
 		}
 		seen[pkg.ID] = true
 
+		if !validRechargePackageMoney(pkg.PayAmount) {
+			return nil, rechargePackageAmountOutOfRange(pkg.ID)
+		}
 		pkg.PayAmount = normalizePaymentPackageAmount(pkg.PayAmount)
-		pkg.CreditedAmount = normalizePaymentPackageAmount(pkg.CreditedAmount)
 		if pkg.PayAmount < minRechargePackageAmount {
 			return nil, infraerrors.BadRequest("INVALID_RECHARGE_PACKAGE", "recharge package pay amount must be at least 5").
 				WithMetadata(map[string]string{"id": pkg.ID, "min": fmt.Sprintf("%.2f", minRechargePackageAmount)})
 		}
-		if pkg.CreditedAmount < pkg.PayAmount {
-			return nil, infraerrors.BadRequest("INVALID_RECHARGE_PACKAGE", "recharge package credited amount cannot be less than pay amount").
+		if pkg.FixedBonusAmount == nil && pkg.FirstBonusPercent == nil {
+			if !validRechargePackageMoney(pkg.CreditedAmount) {
+				return nil, rechargePackageAmountOutOfRange(pkg.ID)
+			}
+			pkg.CreditedAmount = normalizePaymentPackageAmount(pkg.CreditedAmount)
+			if pkg.CreditedAmount < pkg.PayAmount {
+				return nil, infraerrors.BadRequest("INVALID_RECHARGE_PACKAGE", "recharge package credited amount cannot be less than pay amount").
+					WithMetadata(map[string]string{"id": pkg.ID})
+			}
+		}
+		fixed, percent := pkg.bonusTerms()
+		if !validRechargePackageMoney(fixed) {
+			return nil, rechargePackageAmountOutOfRange(pkg.ID)
+		}
+		if percent < 0 || math.IsNaN(percent) || math.IsInf(percent, 0) {
+			return nil, infraerrors.BadRequest("INVALID_RECHARGE_PACKAGE", "recharge package bonuses must be finite and nonnegative").
 				WithMetadata(map[string]string{"id": pkg.ID})
 		}
+		fixed = normalizePaymentPackageAmount(fixed)
+		pkg.FixedBonusAmount, pkg.FirstBonusPercent = &fixed, &percent
+		// Compare in decimal before any conversion of an oversized result to float64.
+		first := rechargePackageFirstBonus(pkg.PayAmount, percent)
+		total := decimal.NewFromFloat(pkg.PayAmount).Add(decimal.NewFromFloat(fixed)).Add(first)
+		if total.GreaterThan(decimal.NewFromFloat(maxRechargePackageAmount)) {
+			return nil, rechargePackageAmountOutOfRange(pkg.ID)
+		}
+		pkg.CreditedAmount, _ = total.Float64()
 		if strings.TrimSpace(pkg.Label) == "" {
 			pkg.Label = formatRechargePackageLabel(pkg.PayAmount)
 		} else {
@@ -459,11 +491,25 @@ func NormalizeRechargePackages(packages []RechargePackage) ([]RechargePackage, e
 	return normalized, nil
 }
 
+// Wallet and redeem code numeric(20,8) fields have only 12 integer places.
+// Keep cent-valued package amounts below that limit (orders use numeric(20,2)).
+const maxRechargePackageAmount = 999_999_999_999.99
+
+func validRechargePackageMoney(value float64) bool {
+	return value >= 0 && value <= maxRechargePackageAmount
+}
+
+func rechargePackageAmountOutOfRange(id string) error {
+	return infraerrors.BadRequest("INVALID_RECHARGE_PACKAGE", "recharge package amounts including first purchase total must be between 0 and 999999999999.99").
+		WithMetadata(map[string]string{"id": id, "max": fmt.Sprintf("%.2f", maxRechargePackageAmount)})
+}
+
 func normalizePaymentPackageAmount(value float64) float64 {
 	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
 		return 0
 	}
-	return math.Round(value*100) / 100
+	rounded, _ := decimal.NewFromFloat(value).Round(2).Float64()
+	return rounded
 }
 
 func formatRechargePackageLabel(amount float64) string {

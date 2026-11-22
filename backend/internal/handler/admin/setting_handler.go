@@ -890,6 +890,14 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
+	if req.PaymentRechargePackages != nil {
+		// Validate tiers before the general settings write, not just in the
+		// payment config update later in this handler.
+		if _, err := service.NormalizeRechargePackages(req.PaymentRechargePackages); err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	}
 	omitted := omittedSettingKeys(sentFields)
 
 	previousSettings, err := h.settingService.GetAllSettings(c.Request.Context())

@@ -32,6 +32,40 @@ func updateSettingsPayload(t *testing.T, handler *SettingHandler, payload map[st
 	return rec
 }
 
+func TestUpdateSettingsRechargeTierAmountLimits(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name                string
+		pay, fixed, percent float64
+		status              int
+	}{
+		{"fractional-percent", 50, 5, 10.125, http.StatusOK},
+		{"limit-inclusive", 999_999_999_999.99, 0, 0, http.StatusOK},
+		{"excess-principal", 1e12, 0, 0, http.StatusBadRequest},
+		{"excess-fixed", 50, 1e12, 0, http.StatusBadRequest},
+		{"excess-percent", 50, 5, 1e40, http.StatusBadRequest},
+		{"excess-total", 50, 999_999_999_950, 0, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, repo := newPartialPayloadSettingsHandler(map[string]string{service.SettingKeySiteName: "Original"})
+			handler.paymentConfigService = service.NewPaymentConfigService(nil, repo, nil)
+			rec := updateSettingsPayload(t, handler, map[string]any{
+				"site_name": "Changed",
+				"payment_recharge_packages": []map[string]any{{"id": "tier", "enabled": true,
+					"pay_amount": tc.pay, "fixed_bonus_amount": tc.fixed, "first_bonus_percent": tc.percent}},
+			})
+			require.Equal(t, tc.status, rec.Code, rec.Body.String())
+			if tc.status == http.StatusBadRequest {
+				require.Equal(t, "Original", repo.values[service.SettingKeySiteName])
+				require.Empty(t, repo.values[service.SettingRechargePackages])
+			} else if tc.name == "fractional-percent" {
+				require.Contains(t, repo.values[service.SettingRechargePackages], `"first_bonus_percent":10.125`)
+				require.Contains(t, repo.values[service.SettingRechargePackages], `"credited_amount":60.06`)
+			}
+		})
+	}
+}
+
 func TestUpdateSettingsPartialPayloadKeepsUnsentKeys(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	handler, repo := newPartialPayloadSettingsHandler(map[string]string{
