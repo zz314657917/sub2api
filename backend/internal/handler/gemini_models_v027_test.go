@@ -46,6 +46,40 @@ func (s *geminiV027AccountRepo) ListSchedulableByGroupIDAndPlatforms(_ context.C
 	return accounts, nil
 }
 
+func TestGeminiNativeModelsUsesDeclaredMappings(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	groupID := int64(505)
+	repo := &geminiV027AccountRepo{byGroup: map[int64][]service.Account{groupID: {
+		{ID: 1, Platform: service.PlatformGemini, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{"api_key": "fake", "model_mapping": map[string]any{"gemini-4-argon": "gemini-4-argon"}}},
+		{ID: 2, Platform: service.PlatformGemini, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{"api_key": "fake", "model_mapping": map[string]any{"gemini-3.8-*": "gemini-3.8-flash"}}},
+	}}}
+	h := &GatewayHandler{geminiCompatService: service.NewGeminiMessagesCompatService(repo, nil, nil, nil, nil, nil, nil, nil, &config.Config{})}
+	for _, tt := range []struct {
+		model    string
+		status   int
+		contains string
+	}{
+		{"", http.StatusOK, "models/gemini-3.8-*"},
+		{"gemini-3.8-flash", http.StatusOK, "models/gemini-3.8-flash"},
+		{"gemini-4-argon", http.StatusOK, "models/gemini-4-argon"},
+		{"gemini-4-argon-high", http.StatusNotFound, "models/gemini-4-argon-high is not found"},
+	} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models", nil)
+		c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{GroupID: &groupID, Group: &service.Group{ID: groupID, Platform: service.PlatformGemini}})
+		if tt.model == "" {
+			h.GeminiV1BetaListModels(c)
+			require.Contains(t, rec.Body.String(), "models/gemini-4-argon")
+		} else {
+			c.Params = gin.Params{{Key: "model", Value: tt.model}}
+			h.GeminiV1BetaGetModel(c)
+		}
+		require.Equal(t, tt.status, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), tt.contains)
+	}
+}
+
 func TestV027GeminiModelListMixedOptOutAndGroupIsolation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	groupID, otherGroupID := int64(502), int64(503)

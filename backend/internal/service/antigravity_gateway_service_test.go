@@ -66,16 +66,15 @@ func TestHandleGeminiStreamingResponse_EventSeparatorIsExactlyOneBlankLine(t *te
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	body := rec.Body.String()
-	require.Equal(t, "data: "+first+"\n\nevent: notice\n: upstream-heartbeat\ndata: "+second+"\n\n", body)
+	// The upstream comment frame must remain separate from the next data event,
+	// otherwise the preceding event field changes the next event's type.
+	require.Equal(t, []string{
+		"data: " + first,
+		"event: notice\n: upstream-heartbeat",
+		"data: " + second,
+	}, strings.Split(strings.TrimSuffix(body, "\n\n"), "\n\n"))
+	require.True(t, strings.HasSuffix(body, "\n\n"))
 	require.NotContains(t, body, "\n\n\n")
-	require.Contains(t, body, "event: notice\n: upstream-heartbeat\n")
-	for _, frame := range strings.Split(strings.TrimSuffix(body, "\n\n"), "\n\n") {
-		if strings.HasPrefix(frame, "event: notice") {
-			require.Contains(t, frame, ": upstream-heartbeat\ndata: "+second)
-			continue
-		}
-		require.True(t, strings.HasPrefix(frame, "data: "), "unexpected SSE frame %q", frame)
-	}
 }
 
 func TestHandleGeminiStreamingResponse_EmitsKeepaliveWhileUpstreamIsIdle(t *testing.T) {
@@ -1718,4 +1717,77 @@ func generateLargeUnwrapJSON(minSize int) []byte {
 	outer := map[string]any{"response": inner}
 	b, _ := json.Marshal(outer)
 	return b
+}
+
+func TestHandleGeminiStreamingResponse_ForwardedCommentFrames(t *testing.T) {
+	svc := newAntigravityTestService(&config.Config{})
+	const first = `data: {"candidates":[{"content":{"parts":[{"text":"first"}]}}]}` + "\n\n"
+	const second = `data: {"candidates":[{"content":{"parts":[{"text":"second"}]}}]}` + "\n\n"
+	for _, tc := range []struct{ ua, comment string }{
+		{"google-genai-sdk/3.6.0 gl-node/v26.13.1", ": upstream\n\n"},
+		{"google-genai-sdk/1.71.0 gl-go/go1.27.4", ""},
+		{"google-genai-sdk/1.20.0 gl-python/3.12.4", ""},
+	} {
+		t.Run(tc.ua, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			c.Request.Header.Set("User-Agent", tc.ua)
+			res, err := svc.handleGeminiStreamingResponse(c, &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(first + ": upstream\r\n\r\n" + second))}, time.Now())
+			require.NoError(t, err)
+			require.NotNil(t, res)
+			require.Equal(t, first+tc.comment+second, rec.Body.String())
+		})
+	}
+}
+
+func TestAntigravityCommittedEmptyStreamDoesNotReplay(t *testing.T) {
+	svc := newAntigravityTestService(&config.Config{})
+	for _, committed := range []bool{false, true} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+		if committed {
+			c.Writer.Flush()
+		}
+		_, err := svc.handleClaudeStreamingResponse(c, &http.Response{Body: io.NopCloser(strings.NewReader(": empty\n\n"))}, time.Now(), "gemini-4-argon")
+		require.Error(t, err)
+		require.Equal(t, committed, IsAntigravityCompatCommittedNoContent(err))
+		require.Empty(t, rec.Body.String())
+	}
+}
+
+func TestReleaseStickySessionAfterCommittedNoContent(t *testing.T) {
+	ctx := context.Background()
+	groupID := int64(10)
+	committed := &antigravityCompatCommittedNoContentError{msg: "empty Antigravity compatibility stream after keepalive"}
+
+	t.Run("unbinds the session from the account that failed", func(t *testing.T) {
+		cache := &stubGatewayCache{sessionBindings: map[string]int64{"sess": 5}}
+		svc := &GatewayService{cache: cache}
+		require.True(t, svc.ReleaseStickySessionAfterCommittedNoContent(ctx, &groupID, "sess", 5, committed))
+		_, bound := cache.sessionBindings["sess"]
+		require.False(t, bound)
+	})
+
+	t.Run("keeps a binding that already moved to another account", func(t *testing.T) {
+		cache := &stubGatewayCache{sessionBindings: map[string]int64{"sess": 6}}
+		svc := &GatewayService{cache: cache}
+		require.False(t, svc.ReleaseStickySessionAfterCommittedNoContent(ctx, &groupID, "sess", 5, committed))
+		require.Equal(t, int64(6), cache.sessionBindings["sess"])
+	})
+
+	t.Run("ignores other errors", func(t *testing.T) {
+		cache := &stubGatewayCache{sessionBindings: map[string]int64{"sess": 5}}
+		svc := &GatewayService{cache: cache}
+		require.False(t, svc.ReleaseStickySessionAfterCommittedNoContent(ctx, &groupID, "sess", 5, errors.New("stream data interval timeout")))
+		require.Equal(t, int64(5), cache.sessionBindings["sess"])
+	})
+
+	t.Run("no session hash is a no-op", func(t *testing.T) {
+		cache := &stubGatewayCache{sessionBindings: map[string]int64{"sess": 5}}
+		svc := &GatewayService{cache: cache}
+		require.False(t, svc.ReleaseStickySessionAfterCommittedNoContent(ctx, &groupID, "", 5, committed))
+		require.Equal(t, int64(5), cache.sessionBindings["sess"])
+	})
 }

@@ -95,7 +95,7 @@ func TestGatewayModels_GeminiGroupFallsBackToGeminiModels(t *testing.T) {
 	var got gatewayModelsResponseForTest
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Equal(t, "list", got.Object)
-	require.Contains(t, modelIDsForTest(got.Data), "gemini-2.5-flash")
+	require.Contains(t, modelIDsForTest(got.Data), "gemini-3.5-flash")
 	require.NotContains(t, modelIDsForTest(got.Data), "claude-sonnet-4-6")
 }
 
@@ -370,7 +370,7 @@ func TestGatewayModels_ForcedPlatformSkipsMultiGroupRouteAggregation(t *testing.
 	var got gatewayModelsResponseForTest
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	ids := modelIDsForTest(got.Data)
-	require.Contains(t, ids, "gemini-2.5-flash")
+	require.Contains(t, ids, "gemini-3.5-flash")
 	require.NotContains(t, ids, "gpt-5.4")
 	require.NotContains(t, ids, "gpt-image-2")
 }

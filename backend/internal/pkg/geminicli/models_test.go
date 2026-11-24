@@ -31,9 +31,17 @@ func TestDefaultModels_ContainsImageModels(t *testing.T) {
 		byID[model.ID] = model
 	}
 
+	for _, id := range []string{"gemini-2.5-flash-image", "gemini-4-hydrogen"} {
+		if _, ok := byID[id]; ok {
+			t.Fatalf("did not expect %q in curated Gemini catalog", id)
+		}
+	}
 	required := []string{
-		"gemini-2.5-flash-image",
 		"gemini-3.1-flash-image",
+		"gemini-3.1-flash-lite-image",
+		"gemini-3-pro-image-preview",
+		"gemini-4-argon",
+		"gemini-4-carbon",
 	}
 
 	for _, id := range required {

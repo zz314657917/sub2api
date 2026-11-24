@@ -144,6 +144,9 @@ func (s *AccountTestService) FetchUpstreamSupportedModels(ctx context.Context, a
 }
 
 func (s *AccountTestService) fetchVertexGeminiUpstreamModels(ctx context.Context, account *Account) ([]string, error) {
+	if account.IsVertexAPIKey() {
+		return nil, newUpstreamModelSyncUnsupportedError("Vertex API key accounts do not support upstream model listing", nil)
+	}
 	location := vertexDiscoveryLocation(account.VertexLocation(""))
 	if err := validateVertexPublisherAccount(account, location); err != nil {
 		return nil, newUpstreamModelSyncConfigError("Invalid Vertex service account configuration", err)

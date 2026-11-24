@@ -13,10 +13,7 @@ func geminiSameAccountMaxAttempts(cfg *config.Config) int {
 	return cfg.Gateway.MaxSameAccountRetriesGemini + 1
 }
 
-func isGeminiThoughtPart(part map[string]any) bool {
-	thought, ok := part["thought"].(bool)
-	return ok && thought
-}
+
 
 // These are pinned upstream catalog values, not endpoint capability declarations.
 // Return fresh cards so callers cannot mutate a shared fallback.

@@ -27,6 +27,7 @@ const (
 	EndpointVideosGenerations     = "/v1/videos/generations"
 	EndpointTasks                 = "/v1/tasks"
 	EndpointGeminiModels          = "/v1beta/models"
+	EndpointGeminiCachedContents  = "/v1beta/cachedContents"
 )
 
 // gin.Context keys used by the middleware and helpers below.
@@ -97,6 +98,8 @@ func NormalizeInboundEndpoint(path string) string {
 		return EndpointResponsesCompact
 	case strings.Contains(path, EndpointResponses) || isResponsesRootAliasPath(path):
 		return EndpointResponses
+	case path == EndpointGeminiCachedContents || strings.HasPrefix(path, EndpointGeminiCachedContents+"/"):
+		return EndpointGeminiCachedContents
 	case strings.Contains(path, EndpointGeminiModels):
 		return EndpointGeminiModels
 	default:
@@ -203,6 +206,9 @@ func DeriveUpstreamEndpoint(inbound, rawRequestPath, platform string) string {
 
 	case service.PlatformAntigravity:
 		// Antigravity accounts serve both Claude and Gemini.
+		if inbound == EndpointGeminiCachedContents {
+			return EndpointGeminiCachedContents
+		}
 		if inbound == EndpointGeminiModels {
 			return EndpointGeminiModels
 		}

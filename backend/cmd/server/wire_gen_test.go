@@ -88,6 +88,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // upstreamBillingProbe
 		nil, // cnProviderBalanceCheck
 		&service.UsageBillingSettlementService{},
+		nil, // Gemini cache recovery was not started by this test
 	)
 
 	require.NotPanics(t, func() {

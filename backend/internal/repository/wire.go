@@ -73,7 +73,7 @@ var ProviderSet = wire.NewSet(
 	NewCompositeModelRouteRepository,
 	NewAccountRepository,
 	NewCafeRoomRepository,
-	NewScheduledTestPlanRepository,   // 定时测试计划仓储
+	NewScheduledTestPlanRepository, // 定时测试计划仓储
 	NewPelicanTestRepository,
 	NewScheduledTestResultRepository, // 定时测试结果仓储
 	NewProxyRepository,
@@ -135,6 +135,7 @@ var ProviderSet = wire.NewSet(
 	NewStudioBridgeStore,
 	NewUpdateCache,
 	NewGeminiTokenCache,
+	NewGeminiCachedContentRepository,
 	NewImageTaskStore,
 	ProvideSchedulerCache,
 	NewSchedulerOutboxRepository,

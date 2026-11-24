@@ -109,7 +109,7 @@ func TestVertexMultiRegionNativeAndCompatRouting(t *testing.T) {
 			case "messages":
 				result, err = svc.Forward(ctx, c, account, claude)
 			case "chat":
-				result, err = svc.forwardClaudeBodyAsChatCompletions(ctx, c, account, claude, "alias", false, false, time.Now(), nil)
+				result, err = svc.forwardClaudeBodyAsChatCompletions(ctx, c, account, claude, nil, "alias", false, false, time.Now())
 			}
 			require.NoError(t, err)
 			require.Equal(t, 1, calls)
@@ -441,4 +441,11 @@ func TestGeminiModelsSelectionHydratesCredentialsAndProxy(t *testing.T) {
 	require.Same(t, full, got)
 	require.NotEmpty(t, got.GetCredential("service_account_json"))
 	require.Same(t, full.Proxy, got.Proxy)
+}
+
+func TestDeclaredModelsCoverGemini(t *testing.T) {
+	declared := []string{"gemini-3.8-*", "gemini-3.1-pro-preview"}
+	require.True(t, DeclaredModelsCover(declared, "gemini-3.8-flash"))
+	require.True(t, DeclaredModelsCover(declared, "gemini-3.1-pro-preview-customtools"))
+	require.False(t, DeclaredModelsCover(declared, "gemini-4-argon"))
 }

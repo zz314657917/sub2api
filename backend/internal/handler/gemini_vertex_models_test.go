@@ -137,6 +137,9 @@ func TestGeminiVertexModelsHandlerStatusAndAIStudioFallback(t *testing.T) {
 						nil, upstream, nil, &config.Config{})
 					h := &GatewayHandler{geminiCompatService: svc}
 					c, rec := vertexHandlerContext(t, detail)
+					if !vertex && detail {
+						c.Params = gin.Params{{Key: "model", Value: "gemini-3.5-flash"}}
+					}
 					runVertexModelsHandler(h, c, detail)
 					require.Equal(t, 1, calls)
 					fallback := !vertex && (status == 401 || status == 403 || (status == 404 && detail))
@@ -146,7 +149,7 @@ func TestGeminiVertexModelsHandlerStatusAndAIStudioFallback(t *testing.T) {
 					}
 					require.Equal(t, wantStatus, rec.Code, rec.Body.String())
 					if fallback {
-						require.Contains(t, rec.Body.String(), "models/gemini-2.5-pro")
+						require.Contains(t, rec.Body.String(), "models/gemini-3.5-flash")
 					} else if status != 200 || !vertex {
 						require.Equal(t, body, rec.Body.String())
 						require.Equal(t, "fixture-id", rec.Header().Get("X-Request-Id"))
@@ -188,6 +191,11 @@ func TestGeminiVertexModelsHandlerMixedPreferenceAndPinnedProtection(t *testing.
 			ag.ID, ag.Platform = 3, service.PlatformAntigravity
 			ag.Extra = map[string]any{"mixed_scheduling": true}
 			ag.Credentials = map[string]any{"model_mapping": map[string]any{"gemini-ag": "upstream"}}
+			if kind != "mixed" {
+				// Even if every eligible account declares mappings, a pinned request must validate the pin.
+				vertex.Credentials["model_mapping"] = map[string]any{"gemini-pinned": "upstream"}
+				native.Credentials["model_mapping"] = map[string]any{"gemini-shared": "upstream"}
+			}
 			if strings.Contains(kind, "unavailable") {
 				vertex.Schedulable = false
 			}

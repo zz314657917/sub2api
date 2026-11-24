@@ -2067,6 +2067,16 @@ func requiredAccountCapabilityForGroup(group *Group) AccountCapability {
 	return ""
 }
 
+// DefaultAllowImageGenerationForPlatform reports whether new groups opt in by default.
+func DefaultAllowImageGenerationForPlatform(platform string) bool {
+	switch platform {
+	case PlatformGrok, PlatformGemini, PlatformAntigravity:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupInput) (*Group, error) {
 	modelMatchPatterns, err := ValidateGroupModelMatchPatterns(input.ModelMatchPatterns)
 	if err != nil {
@@ -2184,6 +2194,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		}
 	}
 
+	allowImageGeneration := input.AllowImageGeneration || DefaultAllowImageGenerationForPlatform(platform)
 	group := &Group{
 		Name:                            input.Name,
 		Description:                     input.Description,
@@ -2199,7 +2210,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		MonthlyLimitUSD:                 monthlyLimit,
 		LongContextPricingEnabled:       longContextPricingEnabled,
 		ModelPricing:                    modelPricing,
-		AllowImageGeneration:            input.AllowImageGeneration,
+		AllowImageGeneration:            allowImageGeneration,
 		ImageRateIndependent:            input.ImageRateIndependent,
 		ImageRateMultiplier:             imageRateMultiplier,
 		PeakRateEnabled:                 peakRateEnabled,

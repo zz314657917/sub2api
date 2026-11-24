@@ -75,7 +75,11 @@ func TestGeminiRetry20261111(t *testing.T) {
 					upstream := &geminiRetry20261111Upstream{statuses: []int{503, 503}, bodies: []string{`{"error":{"message":"unavailable"}}`, `{"error":{"message":"unavailable"}}`}, transport: transport}
 					err := geminiRetry20261111Forward(t, route, retries, upstream)
 					require.Error(t, err)
-					require.Equal(t, retries+1, upstream.calls)
+					wantCalls := retries + 1
+					if transport {
+						wantCalls = 1
+					}
+					require.Equal(t, wantCalls, upstream.calls)
 				})
 			}
 		}
@@ -152,7 +156,7 @@ func TestGeminiRetry20261111MixedSignatureBudget(t *testing.T) {
 		wantError   bool
 	}{
 		{"status_then_downgrades", []int{503, 400, 400, 200}, []string{unavailable, signature, signature, success}, nil, false},
-		{"downgrade_transport_downgrade_terminal", []int{400, 0, 400, 503}, []string{signature, "", signature, unavailable}, map[int]bool{1: true}, true},
+		{"downgrade_transport_exits_immediately", []int{400, 0, 400, 503}, []string{signature, "", signature, unavailable}, map[int]bool{1: true}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := &geminiRetry20261111Upstream{statuses: tc.statuses, bodies: tc.bodies, transportAt: tc.transportAt}
@@ -162,7 +166,11 @@ func TestGeminiRetry20261111MixedSignatureBudget(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			require.Equal(t, 4, upstream.calls)
+			wantCalls := 4
+			if tc.transportAt != nil {
+				wantCalls = 2
+			}
+			require.Equal(t, wantCalls, upstream.calls)
 		})
 	}
 }

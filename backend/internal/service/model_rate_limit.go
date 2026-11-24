@@ -4,11 +4,15 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 )
 
 const (
-	modelRateLimitsKey              = "model_rate_limits"
-	openAICodexSparkRateLimitReason = "openai_codex_spark_rate_limit"
+	antigravityGeminiModelRateLimitKey = "antigravity:gemini"
+	antigravityArgonModelRateLimitKey  = "antigravity:gemini:argon"
+	modelRateLimitsKey                 = "model_rate_limits"
+	openAICodexSparkRateLimitReason    = "openai_codex_spark_rate_limit"
 	// anthropicFableRateLimitKey 是 7d_oi（Fable 专属窗口）的家族级 scope。
 	// 命中后所有 Fable 变体（含 5.1 和 TTL 后缀）都不再调度到该账号。
 	anthropicFableRateLimitKey = "claude-fable-5"
@@ -80,6 +84,9 @@ func (a *Account) modelRateLimitKeysForRequest(ctx context.Context, requestedMod
 		return nil
 	}
 
+	if a.Platform == PlatformAntigravity {
+		return antigravityModelRateLimitKeys(a, modelKey)
+	}
 	keys := []string{modelKey}
 	if a.Platform == PlatformAnthropic && isAnthropicFableModel(modelKey) && modelKey != anthropicFableRateLimitKey {
 		keys = append(keys, anthropicFableRateLimitKey)
@@ -92,7 +99,10 @@ func isAnthropicFableModel(model string) bool {
 }
 
 func resolveFinalAntigravityModelKey(ctx context.Context, account *Account, requestedModel string) string {
-	modelKey := mapAntigravityModel(account, requestedModel)
+	modelKey, ok := resolveGeminiThinkingVariantForLevel(account, requestedModel, "high")
+	if !ok {
+		modelKey = mapAntigravityModel(account, requestedModel)
+	}
 	if modelKey == "" {
 		return ""
 	}
@@ -101,6 +111,36 @@ func resolveFinalAntigravityModelKey(ctx context.Context, account *Account, requ
 		modelKey = applyThinkingModelSuffix(modelKey, enabled)
 	}
 	return modelKey
+}
+
+func isAntigravityGeminiModel(model string) bool {
+	return strings.HasPrefix(normalizeAntigravityModelName(model), "gemini-")
+}
+
+func antigravityModelRateLimitKeys(account *Account, model string) []string {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return nil
+	}
+	keys := []string{model}
+	if isAntigravityGeminiModel(model) && !isAntigravityGeminiImageModel(model) && model != antigravityGeminiModelRateLimitKey {
+		familyKey := antigravityGeminiModelRateLimitKey
+		// Pro has a separate Argon quota pool. Ultra and unknown plans retain
+		// the shared Gemini scope; Argon variants still cool down together.
+		if account != nil && strings.EqualFold(strings.TrimSpace(antigravity.TierIDToPlanType(account.GetCredential("plan_type"))), "Pro") {
+			normalized := normalizeAntigravityModelName(model)
+			if normalized == "gemini-4-argon" || strings.HasPrefix(normalized, "gemini-4-argon-") {
+				familyKey = antigravityArgonModelRateLimitKey
+			}
+		}
+		keys = append(keys, familyKey)
+	}
+	return keys
+}
+
+func isAntigravityGeminiImageModel(model string) bool {
+	normalized := normalizeAntigravityModelName(model)
+	return strings.HasPrefix(normalized, "gemini-") && strings.Contains(normalized, "-image")
 }
 
 func (a *Account) modelRateLimitResetAt(scope string) *time.Time {

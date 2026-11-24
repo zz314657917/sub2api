@@ -113,6 +113,7 @@ func provideCleanup(
 	upstreamBillingProbe *service.UpstreamBillingProbeService,
 	cnProviderBalanceCheck *service.CNProviderBalanceCheckService,
 	billingSettlement *service.UsageBillingSettlementService,
+	geminiCachedContent *service.GeminiCachedContentService,
 ) func() {
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -128,6 +129,12 @@ func provideCleanup(
 			{"PelicanTestService", func() error {
 				if pelicanTests != nil {
 					return pelicanTests.Stop(ctx)
+				}
+				return nil
+			}},
+			{"GeminiCachedContentService", func() error {
+				if geminiCachedContent != nil {
+					geminiCachedContent.Stop()
 				}
 				return nil
 			}},

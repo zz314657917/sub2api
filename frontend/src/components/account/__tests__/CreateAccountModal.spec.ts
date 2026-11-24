@@ -68,6 +68,29 @@ function mountModal() {
   })
 }
 
+describe('CreateAccountModal Gemini Vertex API key', () => {
+  it.each(['', 'demo-project'])('supports Express and project auth (%s)', async (projectId) => {
+    createAccount.mockReset().mockResolvedValue({ id: 44 })
+    const wrapper = mountModal()
+    await wrapper.findAll('[data-tour="account-form-platform"] button').find(button => button.text() === 'Gemini')!.trigger('click')
+    await wrapper.findAll('button').find(button => button.text().includes('admin.accounts.vertexLabel'))!.trigger('click')
+    await wrapper.get('[data-testid="vertex-auth-mode-apikey"]').setValue(true)
+    await wrapper.get('[data-tour="account-form-name"]').setValue('Gemini Vertex')
+    await wrapper.get('[data-testid="vertex-api-key-input"]').setValue(' vertex-fixture ')
+    if (projectId) {
+      await wrapper.get('[data-testid="vertex-api-key-project-id-input"]').setValue(projectId)
+    }
+    await wrapper.get('#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccount).toHaveBeenCalledWith(expect.objectContaining({
+      platform: 'gemini',
+      type: 'service_account',
+      credentials: { auth_mode: 'apikey', api_key: 'vertex-fixture', location: 'global', tier_id: 'vertex', ...(projectId && { project_id: projectId }) }
+    }))
+    wrapper.unmount()
+  })
+})
+
 describe('CreateAccountModal Grok API key', () => {
   it('defaults to OAuth, then creates an API key account with the xAI URL and a trimmed key', async () => {
     createAccount.mockReset().mockResolvedValue({ id: 7 })

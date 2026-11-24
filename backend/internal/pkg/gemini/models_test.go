@@ -11,10 +11,17 @@ func TestDefaultModels_ContainsFallbackCatalogModels(t *testing.T) {
 		byName[model.Name] = model
 	}
 
+	for _, name := range []string{"models/gemini-2.5-flash-image", "models/gemini-4-hydrogen"} {
+		if _, ok := byName[name]; ok {
+			t.Fatalf("did not expect %q in fallback catalog", name)
+		}
+	}
 	required := []string{
-		"models/gemini-2.5-flash-image",
 		"models/gemini-3.1-pro-preview-customtools",
 		"models/gemini-3.1-flash-image",
+		"models/gemini-3.1-flash-lite-image",
+		"models/gemini-4-argon",
+		"models/gemini-4-carbon",
 	}
 
 	for _, name := range required {

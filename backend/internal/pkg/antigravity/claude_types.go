@@ -187,6 +187,9 @@ var claudeModels = []modelDef{
 // Antigravity 支持的 Gemini 模型
 var geminiModels = []modelDef{
 	{ID: "gemini-4-carbon", DisplayName: "Gemini 4 Carbon", CreatedAt: "2026-11-10T00:00:00Z", IsReasoning: true},
+	{ID: "gemini-4-argon-high", DisplayName: "Gemini 4 Argon (High)", CreatedAt: "2026-10-13T00:00:00Z", IsReasoning: true},
+	{ID: "gemini-4-argon-low", DisplayName: "Gemini 4 Argon (Low)", CreatedAt: "2026-10-13T00:00:00Z", IsReasoning: true},
+	{ID: "gemini-4-argon-medium", DisplayName: "Gemini 4 Argon (Medium)", CreatedAt: "2026-10-13T00:00:00Z", IsReasoning: true},
 	{ID: "gemini-2.5-flash", DisplayName: "Gemini 2.5 Flash", CreatedAt: "2025-01-01T00:00:00Z"},
 	{ID: "gemini-2.5-flash-image", DisplayName: "Gemini 2.5 Flash Image", CreatedAt: "2025-01-01T00:00:00Z"},
 	{ID: "gemini-2.5-flash-image-preview", DisplayName: "Gemini 2.5 Flash Image Preview", CreatedAt: "2025-01-01T00:00:00Z"},
@@ -267,6 +270,9 @@ func FallbackGeminiModel(model string) GeminiModel {
 
 // IsGeminiReasoningModel 判断是否为不支持部分生成参数和强制 ToolConfig 的 Gemini 推理模型。
 func IsGeminiReasoningModel(modelID string) bool {
+	if model := strings.ToLower(modelID); strings.Contains(model, "gemini-pro-agent") || strings.Contains(model, "gemini-4-argon") {
+		return true
+	}
 	lowerID := strings.ToLower(modelID)
 	for _, m := range geminiModels {
 		if m.IsReasoning && strings.Contains(lowerID, m.ID) {

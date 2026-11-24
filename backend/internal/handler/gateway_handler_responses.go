@@ -96,6 +96,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 
 	// 解析渠道级模型映射
 	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, reqModel)
+	if geminiImageGenerationRejected(c,apiKey,body,reqModel,channelMapping.MappedModel) { h.responsesErrorResponse(c,http.StatusBadRequest,"invalid_request_error",service.ImageGenerationPermissionMessage()); return }
 
 	// Claude Code only restriction:
 	// /v1/responses is never a Claude Code endpoint.
@@ -307,6 +308,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		}
 
 		if err != nil {
+			h.gatewayService.ReleaseStickySessionAfterCommittedNoContent(context.WithoutCancel(c.Request.Context()), apiKey.GroupID, sessionHash, account.ID, err)
 			var failoverErr *service.UpstreamFailoverError
 			if errors.As(err, &failoverErr) {
 				// Can't failover if streaming content already sent

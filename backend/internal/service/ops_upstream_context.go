@@ -395,3 +395,10 @@ func safeUpstreamURL(rawURL string) string {
 	}
 	return rawURL
 }
+
+const OpsRequestScopedErrorKey = "ops_request_scoped_error"
+
+// MarkOpsRequestScopedError identifies an upstream failure caused by this request.
+func MarkOpsRequestScopedError(c *gin.Context, errType string) {
+ if c == nil { return }; c.Set(OpsRequestScopedErrorKey,true); c.Set("ops_gemini_local_error_type",errType)
+}

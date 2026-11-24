@@ -3813,6 +3813,7 @@ export function createGroupPricingFormEntry(): PricingFormEntry {
 </script>
 
 <script setup lang="ts">
+import { defaultAllowImageGenerationForPlatform } from "./groupsImagePricing";
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
@@ -5735,6 +5736,7 @@ watch(
       createForm.require_privacy_set = false;
     }
     resetModelsListState(createModelsListState);
+    createForm.allow_image_generation = defaultAllowImageGenerationForPlatform(newVal);
     loadModelsListCandidates("create", 0, newVal);
   },
 );

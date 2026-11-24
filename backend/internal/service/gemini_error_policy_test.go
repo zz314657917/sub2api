@@ -30,7 +30,8 @@ func TestGeminiErrorPolicy_CachedContentProbePrecedesPolicy(t *testing.T) {
 	// The restored body still matches the configured policy; ForwardNative must
 	// exit before this mutating call. Keep the local two-result API exercised.
 	policy, restored := svc.checkErrorPolicyInLoop(context.Background(), account, rebuilt)
-	require.Equal(t, ErrorPolicyTempUnscheduled, policy)
+	require.NotNil(t, policy)
+	require.Equal(t, ErrorPolicyTempUnscheduled, *policy)
 	require.Equal(t, 1, repo.temp)
 	body, err := io.ReadAll(restored.Body)
 	require.NoError(t, err)

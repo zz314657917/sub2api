@@ -30,13 +30,23 @@ func TestV027GeminiThinkingVariantRespectsMappings(t *testing.T) {
 	}
 	account.Credentials["model_mapping"] = map[string]any{"gemini-3.8-flash": "explicit", "gemini-3.8-flash-high": "upstream-high"}
 	_, ok := resolveGeminiThinkingVariant(account, "gemini-3.8-flash", []byte(`{}`))
-	require.False(t, ok)
+	require.False(t, ok, "an explicit non-identity mapping takes precedence over an exact variant")
+	require.Equal(t, "explicit", mapAntigravityModel(account, "gemini-3.8-flash"))
+
 	account.Credentials["model_mapping"] = map[string]any{"gemini-3.8-flash": "gemini-3.8-flash", "gemini-3.8-flash-low": "upstream-low", "gemini-3.8-flash-high": "upstream-high"}
 	got, ok := resolveGeminiThinkingVariant(account, "gemini-3.8-flash", []byte(`{"generationConfig":{"thinkingConfig":{"thinkingBudget":1000}}}`))
-	require.False(t, ok, "explicit identity mapping must prevent thinking variant selection")
-	require.Empty(t, got)
+	require.True(t, ok, "a persisted bare identity mapping still allows an exact thinking variant")
+	require.Equal(t, "upstream-low", got)
 	_, ok = resolveGeminiThinkingVariant(account, "gemini-3.8-flash-high", []byte(`{}`))
 	require.False(t, ok)
+
+	account.Credentials["model_mapping"] = map[string]any{
+		"gemini-2.5-flash":  "gemini-2.5-flash",
+		"gemini-2.5-flash*": "wildcard-target",
+	}
+	got, ok = resolveGeminiThinkingVariant(account, "gemini-2.5-flash", []byte(`{}`))
+	require.False(t, ok, "a wildcard must not fabricate a variant for an identity-mapped bare model")
+	require.Empty(t, got)
 	_, ok = resolveGeminiThinkingVariant(account, "claude-sonnet-4-6", []byte(`{}`))
 	require.False(t, ok)
 }

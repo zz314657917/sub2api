@@ -195,6 +195,8 @@ gateway:
   # Enable Gemini upstream response header debug logs (default: false)
   # 是否开启 Gemini 上游响应头调试日志（默认 false）
   gemini_debug_response_headers: false
+  # Maximum TTL set by one Gemini cachedContents create or patch operation (seconds).
+  gemini_cached_content_max_ttl_seconds: 86400
   # Sora max request body size in bytes (0=use max_body_size)
   # Sora 请求体最大字节数（0=使用 max_body_size）
   sora_max_body_size: 268435456
@@ -1110,6 +1112,10 @@ billing:
   # Set to 0 to only require balance > 0.
   # 余额计费请求转发前要求的保守最小余额；设为 0 则仅要求余额 > 0。
   minimum_balance_reserve: 0.000001
+  # Redis reservations for fixed Gemini cache charges until settlement completes.
+  inflight_reservation:
+    enabled: true
+    ttl_seconds: 900
 
 # =============================================================================
 # Turnstile Configuration

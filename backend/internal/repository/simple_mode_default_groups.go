@@ -71,6 +71,7 @@ func createGroupIfNotExists(ctx context.Context, client *dbent.Client, name, pla
 		SetSubscriptionType(service.SubscriptionTypeStandard).
 		SetRateMultiplier(1.0).
 		SetIsExclusive(false).
+		SetAllowImageGeneration(service.DefaultAllowImageGenerationForPlatform(platform)).
 		Save(ctx)
 	if err != nil {
 		if dbent.IsConstraintError(err) {
