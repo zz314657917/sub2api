@@ -1,5 +1,5 @@
 <template>
-  <div class="model-plaza-page public-page-shell relative min-h-screen overflow-hidden">
+  <div class="model-plaza-page public-page-shell relative min-h-screen">
     <PublicRevealBackdrop variant="page" />
     <PublicTopNav />
 
@@ -24,58 +24,79 @@
         </div>
       </section>
 
-      <section class="model-toolbar">
-        <div class="model-search-box">
-          <Icon name="search" size="sm" />
-          <input
-            v-model="searchQuery"
-            data-testid="model-search-input"
-            type="search"
-            aria-label="搜索模型、规格或分组"
-            placeholder="搜索模型、规格或分组..."
-          />
-          <button
-            v-if="searchQuery"
-            class="model-search-clear"
-            type="button"
-            aria-label="清空搜索"
-            title="清空搜索"
-            @click="searchQuery = ''"
-          >
-            <Icon name="x" size="sm" />
-          </button>
-        </div>
-
-        <div class="model-filter-row">
-          <div class="model-category-tabs" aria-label="模型类型筛选">
+      <aside class="model-filter-panel" aria-label="模型筛选">
+        <section class="model-toolbar">
+          <div class="model-search-box">
+            <Icon name="search" size="sm" />
+            <input
+              v-model="searchQuery"
+              data-testid="model-search-input"
+              type="search"
+              aria-label="搜索模型、规格或分组"
+              placeholder="搜索模型、规格或分组..."
+            />
             <button
-              v-for="item in categoryTabs"
-              :key="item.value"
+              v-if="searchQuery"
+              class="model-search-clear"
               type="button"
-              :class="{ 'is-active': selectedCategory === item.value }"
-              :aria-pressed="selectedCategory === item.value"
-              @click="selectedCategory = item.value"
+              aria-label="清空搜索"
+              title="清空搜索"
+              @click="searchQuery = ''"
             >
-              <span>{{ item.label }}</span>
-              <small>{{ item.count }}</small>
+              <Icon name="x" size="sm" />
             </button>
           </div>
-          <p class="model-result-count" data-testid="model-result-count" aria-live="polite">
-            共 <strong>{{ visibleRowCount }}</strong> 个型号/规格，来自
-            <strong>{{ visibleGroups.length }}</strong> 个分组
-          </p>
-        </div>
-      </section>
 
-      <section class="model-price-context" aria-label="价格口径说明">
-        <Icon name="infoCircle" size="md" />
-        <div>
-          <p>
-            <strong>分组价格：</strong>当前选择的账号分组仅用于价格预览，不代表匿名访问者或登录账号的实际分组；最终以控制台显示为准。
-          </p>
-          <p><strong>✪ 单位：</strong>✪ 是本站额度单位，不代表人民币或美元；实际扣费以使用记录为准。</p>
+          <div class="model-filter-row">
+            <div class="model-category-tabs" role="group" aria-label="模型类型筛选">
+              <button
+                v-for="item in categoryTabs"
+                :key="item.value"
+                type="button"
+                :class="{ 'is-active': selectedCategory === item.value }"
+                :aria-pressed="selectedCategory === item.value"
+                @click="selectedCategory = item.value"
+              >
+                <span>{{ item.label }}</span>
+                <small>{{ item.count }}</small>
+              </button>
+            </div>
+            <p class="model-result-count" data-testid="model-result-count" aria-live="polite">
+              共 <strong>{{ visibleRowCount }}</strong> 个型号/规格，来自
+              <strong>{{ visibleGroups.length }}</strong> 个分组
+            </p>
+          </div>
+        </section>
+
+        <div v-if="hasCatalogData" class="model-vendor-panel">
+          <div class="model-vendor-list" role="group" aria-labelledby="model-vendor-heading">
+            <h2 id="model-vendor-heading">厂商</h2>
+            <button
+              v-for="vendor in vendorOptions"
+              :key="vendor.id"
+              type="button"
+              :data-vendor="vendor.id"
+              :aria-pressed="selectedVendor === vendor.id"
+              @click="selectedVendor = vendor.id"
+            >
+              <span class="model-vendor-icon" aria-hidden="true">
+                <ModelIcon v-if="vendor.icon" :model="vendor.icon" size="16px" />
+                <Icon v-else :name="vendor.id === 'all' ? 'sparkles' : 'cube'" size="sm" />
+              </span>
+              <span>{{ vendor.label }}</span>
+              <small>{{ vendor.count }}</small>
+            </button>
+          </div>
+          <label class="model-vendor-select">
+            <span>厂商</span>
+            <select v-model="selectedVendor">
+              <option v-for="vendor in vendorOptions" :key="vendor.id" :value="vendor.id">
+                {{ vendor.label }}（{{ vendor.count }}）
+              </option>
+            </select>
+          </label>
         </div>
-      </section>
+      </aside>
 
       <section v-if="loadError && hasCatalogData" class="model-refresh-warning" role="status">
         <Icon name="exclamationCircle" size="md" />
@@ -242,7 +263,7 @@
         <Icon name="search" size="lg" />
         <div>
           <h2>没有找到匹配的模型</h2>
-          <p>可以调整搜索词或切换分类。</p>
+          <p>可以调整搜索词，或切换厂商和类型。</p>
         </div>
         <button type="button" @click="resetFilters">清空筛选</button>
       </section>
@@ -258,7 +279,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import Icon from '@/components/icons/Icon.vue'
 import ModelIcon from '@/components/common/ModelIcon.vue'
-import { modelMarketAPI, type ModelMarketAccountGroup, type ModelMarketCatalog, type ModelMarketCategory, type ModelMarketGroup } from '@/api/modelMarket'
+import { modelMarketAPI, type ModelMarketAccountGroup, type ModelMarketCatalog, type ModelMarketCategory, type ModelMarketGroup, type ModelMarketPriceRow } from '@/api/modelMarket'
 import { CREDIT_SYMBOL } from '@/utils/credits'
 import { cleanModelDisplayName, displayModelLabel } from '@/utils/modelDisplay'
 import PublicRevealBackdrop from './components/PublicRevealBackdrop.vue'
@@ -275,10 +296,28 @@ type ScrollbarDragState = {
   target: HTMLElement
 }
 
+const vendors = [
+  { id: 'openai', label: 'OpenAI', icon: 'gpt', names: /(?:^|[^a-z0-9])(?:openai|chatgpt|gpt\d*|codex|o[134]|dall[- ]e|sora\d*)(?![a-z0-9])/, platforms: ['openai', 'openai-image'] },
+  { id: 'anthropic', label: 'Anthropic', icon: 'claude', names: /(?:^|[^a-z0-9])(?:anthropic|claude)(?![a-z0-9])/, platforms: ['anthropic', 'claude'] },
+  { id: 'google', label: 'Google', icon: 'gemini', names: /(?:^|[^a-z0-9])(?:google|gemini|gemma|veo\d*|imagen\d*|nano[-_ ]banana)(?![a-z0-9])/, platforms: ['google', 'gemini'] },
+  { id: 'alibaba', label: '阿里云百炼', icon: 'qwen', names: /(?:^|[^a-z0-9])(?:alibaba|dashscope|qwen\d*|qwq|wan\d*)(?![a-z0-9])|阿里云|通义|百炼|万相/, platforms: ['alibaba', 'dashscope', 'qwen', 'wan', '阿里云百炼'] },
+  { id: 'zhipu', label: '智谱', icon: 'glm', names: /(?:^|[^a-z0-9])(?:zhipu|(?:chat)?glm\d*|cogview\d*|cogvideox?\d*)(?![a-z0-9])|智谱/, platforms: ['zhipu', 'glm', '智谱'] },
+  { id: 'xai', label: 'xAI', icon: 'grok', names: /(?:^|[^a-z0-9])(?:xai|grok\d*)(?![a-z0-9])/, platforms: ['xai', 'grok'] },
+  { id: 'deepseek', label: 'DeepSeek', icon: 'deepseek', names: /(?:^|[^a-z0-9])deepseek(?![a-z0-9])/, platforms: ['deepseek'] },
+  { id: 'moonshot', label: 'Moonshot', icon: 'kimi', names: /(?:^|[^a-z0-9])(?:moonshot(?:ai)?|kimi)(?![a-z0-9])|月之暗面/, platforms: ['moonshot', 'moonshotai', 'kimi'] },
+  { id: 'bytedance', label: '字节跳动', icon: 'doubao', names: /(?:^|[^a-z0-9])(?:bytedance|volcengine|doubao|seedance\d*|seedream\d*)(?![a-z0-9])|豆包|火山引擎|字节跳动/, platforms: ['bytedance', 'volcengine', 'doubao', '火山引擎'] },
+  { id: 'kling', label: '快手可灵', icon: 'Kling', names: /(?:^|[^a-z0-9])kling\d*(?![a-z0-9])|可灵|快手/, platforms: ['kling', '快手', '可灵'] },
+  { id: 'minimax', label: 'MiniMax', icon: 'minimax', names: /(?:^|[^a-z0-9])(?:minimax|abab\d*|hailuo\d*)(?![a-z0-9])|海螺/, platforms: ['minimax', 'hailuo'] }
+] as const
+
+type VendorId = (typeof vendors)[number]['id'] | 'other'
+type VendorFilter = VendorId | 'all'
+
 const loading = ref(false)
 const loadError = ref('')
 const searchQuery = ref('')
 const selectedCategory = ref<CategoryFilter>('all')
+const selectedVendor = ref<VendorFilter>('all')
 const scrollIndicators = reactive<Record<string, { height: number; top: number }>>({})
 const selectedRateGroupIds = reactive<Record<string, number>>({})
 const expandedMobileGroupIds = reactive<Record<string, boolean>>({})
@@ -305,19 +344,53 @@ const searchFilteredGroups = computed<ModelMarketGroup[]>(() => enabledGroups.va
   return matchingRows.length > 0 ? [{ ...group, rows: matchingRows }] : []
 }))
 
-const visibleGroups = computed(() => searchFilteredGroups.value.filter((group) => (
-  selectedCategory.value === 'all' || group.category === selectedCategory.value
-)))
+const rowVendors = computed(() => {
+  const result = new Map<ModelMarketPriceRow, VendorId>()
+  for (const group of enabledGroups.value) {
+    const platform = group.platform?.trim().toLowerCase()
+    const fallback = vendorFromName(group.title) ?? vendors.find((vendor) => (
+      vendor.platforms.some((alias) => alias === platform)
+    ))?.id ?? 'other'
+    for (const row of enabledRows(group)) {
+      result.set(row, vendorFromName(row.model) ?? vendorFromName(row.spec) ?? fallback)
+    }
+  }
+  return result
+})
 
+const catalogVendors = computed(() => new Set(rowVendors.value.values()))
+
+const vendorOptions = computed(() => {
+  const counts = new Map<VendorId, number>()
+  const matchingGroups = filterByCategory(searchFilteredGroups.value, selectedCategory.value)
+  for (const group of matchingGroups) {
+    for (const row of group.rows) {
+      const vendor = rowVendors.value.get(row) ?? 'other'
+      counts.set(vendor, (counts.get(vendor) ?? 0) + 1)
+    }
+  }
+  const options = [
+    ...vendors.map(({ id, label, icon }) => ({ id, label, icon })),
+    { id: 'other' as const, label: '其他', icon: '' }
+  ].filter((vendor) => catalogVendors.value.has(vendor.id))
+    .map((vendor) => ({ ...vendor, count: counts.get(vendor.id) ?? 0 }))
+  return [{ id: 'all' as const, label: '全部厂商', icon: '', count: countGroupRows(matchingGroups) }, ...options]
+})
+
+const vendorFilteredGroups = computed(() => {
+  const vendor = selectedVendor.value
+  if (vendor === 'all') return searchFilteredGroups.value
+  return searchFilteredGroups.value.flatMap((group) => {
+    const rows = group.rows.filter((row) => rowVendors.value.get(row) === vendor)
+    return rows.length > 0 ? [{ ...group, rows }] : []
+  })
+})
+
+const visibleGroups = computed(() => filterByCategory(vendorFilteredGroups.value, selectedCategory.value))
 const visibleRowCount = computed(() => countGroupRows(visibleGroups.value))
 
 const categoryTabs = computed(() => {
-  const count = (category: CategoryFilter) => {
-    const groups = category === 'all'
-      ? searchFilteredGroups.value
-      : searchFilteredGroups.value.filter((group) => group.category === category)
-    return countGroupRows(groups)
-  }
+  const count = (category: CategoryFilter) => countGroupRows(filterByCategory(vendorFilteredGroups.value, category))
   return [
     { value: 'all' as const, label: '全部', count: count('all') },
     { value: 'chat' as const, label: '推理', count: count('chat') },
@@ -331,6 +404,9 @@ async function loadCatalog(): Promise<void> {
   loadError.value = ''
   try {
     catalog.value = normalizeCatalog(await modelMarketAPI.getCatalog())
+    if (selectedVendor.value !== 'all' && !catalogVendors.value.has(selectedVendor.value)) {
+      selectedVendor.value = 'all'
+    }
     initializeSelectedRateGroups()
     pruneExpandedMobileGroups()
     await nextTick()
@@ -363,6 +439,17 @@ function enabledRows(group: ModelMarketGroup) {
 
 function countGroupRows(groups: ModelMarketGroup[]): number {
   return groups.reduce((total, group) => total + enabledRows(group).length, 0)
+}
+
+function filterByCategory(groups: ModelMarketGroup[], category: CategoryFilter): ModelMarketGroup[] {
+  return category === 'all' ? groups : groups.filter((group) => group.category === category)
+}
+
+function vendorFromName(value?: string): VendorId | undefined {
+  if (!value) return undefined
+  const name = value.toLowerCase()
+  const matches = vendors.filter((vendor) => vendor.names.test(name))
+  return matches.length === 1 ? matches[0].id : undefined
 }
 
 function groupMatchesSearch(group: ModelMarketGroup, query: string): boolean {
@@ -744,9 +831,10 @@ function categoryDescription(category: ModelMarketCategory): string {
 function resetFilters(): void {
   searchQuery.value = ''
   selectedCategory.value = 'all'
+  selectedVendor.value = 'all'
 }
 
-watch([searchQuery, selectedCategory], collapseMobileGroups)
+watch([searchQuery, selectedCategory, selectedVendor], collapseMobileGroups)
 
 watch(visibleGroups, async () => {
   await nextTick()
@@ -868,6 +956,8 @@ onBeforeUnmount(() => {
 .model-message-card button:focus-visible,
 .model-search-clear:focus-visible,
 .model-category-tabs button:focus-visible,
+.model-vendor-list button:focus-visible,
+.model-vendor-select select:focus-visible,
 .model-group-rate-select select:focus-visible,
 .model-mobile-preview-toggle:focus-visible {
   outline: 2px solid var(--public-accent);
@@ -980,39 +1070,6 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
-.model-price-context {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.65rem;
-  margin-top: 0.75rem;
-  border-left: 3px solid #cc785c;
-  background: rgba(245, 240, 232, 0.72);
-  padding: 0.68rem 0.78rem;
-  color: var(--public-muted-strong);
-}
-
-.model-price-context > svg {
-  margin-top: 0.08rem;
-  flex: 0 0 auto;
-  color: var(--public-accent);
-}
-
-.model-price-context div {
-  display: grid;
-  gap: 0.22rem;
-}
-
-.model-price-context p {
-  font-size: 0.75rem;
-  font-weight: 350;
-  line-height: 1.5;
-}
-
-.model-price-context strong {
-  color: var(--public-text);
-  font-weight: 520;
-}
-
 .model-refresh-warning {
   display: flex;
   align-items: center;
@@ -1051,6 +1108,183 @@ onBeforeUnmount(() => {
   background: #faf9f5;
   color: #783f2d;
   white-space: nowrap;
+}
+
+.model-vendor-panel {
+  margin-top: 1rem;
+  border: 1px solid var(--public-border);
+  border-radius: 8px;
+  background: rgba(250, 249, 245, 0.92);
+  box-shadow: var(--public-shadow-soft);
+}
+
+.model-vendor-list {
+  display: none;
+  gap: 0.18rem;
+  padding: 0.45rem;
+}
+
+.model-vendor-list h2 {
+  border-bottom: 1px solid var(--public-border);
+  margin-bottom: 0.25rem;
+  padding: 0.4rem 0.5rem 0.58rem;
+  color: var(--public-text);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.model-vendor-list button {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 2.15rem;
+  border-radius: 6px;
+  padding: 0.32rem 0.5rem;
+  color: var(--public-muted-strong);
+  font-size: 0.83rem;
+  text-align: left;
+}
+
+.model-vendor-list button:hover {
+  background: #eee8df;
+}
+
+.model-vendor-list button[aria-pressed='true'] {
+  background: #f1e2d8;
+  color: #783f2d;
+  font-weight: 600;
+}
+
+.model-vendor-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.model-vendor-list small {
+  color: var(--public-muted-strong);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.model-vendor-select {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.45rem 0.75rem;
+  color: var(--public-muted-strong);
+  font-size: 0.83rem;
+}
+
+.model-vendor-select > span {
+  flex: 0 0 auto;
+  font-weight: 600;
+}
+
+.model-vendor-select select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 2.15rem;
+  border: 1px solid var(--public-border);
+  border-radius: 6px;
+  background: #faf9f5;
+  padding: 0.2rem 0.45rem;
+  color: var(--public-text);
+}
+
+@media (min-width: 68rem) {
+  .model-plaza-page {
+    overflow: clip;
+  }
+
+  .model-plaza-main {
+    display: grid;
+    grid-template-columns: 15.5rem minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr auto;
+    grid-template-areas:
+      'hero hero'
+      'filters warning'
+      'filters results'
+      '. note';
+    column-gap: 2rem;
+    align-items: start;
+  }
+
+  .model-plaza-hero {
+    grid-area: hero;
+  }
+
+  .model-refresh-warning {
+    grid-area: warning;
+    margin-top: 0;
+  }
+
+  .model-card-grid,
+  .model-message-card {
+    grid-area: results;
+  }
+
+  .model-plaza-note {
+    grid-area: note;
+  }
+
+  .model-filter-panel {
+    grid-area: filters;
+    position: sticky;
+    top: calc(var(--public-nav-height) + 1rem);
+    width: min(100%, 17rem);
+    max-height: calc(100dvh - var(--public-nav-height) - 2rem);
+    overflow-y: auto;
+    margin-top: 1rem;
+    padding: 0.65rem;
+    border: 1px solid var(--public-border);
+    border-radius: 8px;
+    background: var(--public-bg);
+    box-shadow: var(--public-shadow-soft);
+  }
+
+  .model-filter-row {
+    display: grid;
+    gap: 0.45rem;
+  }
+
+  .model-category-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .model-category-tabs button {
+    justify-content: space-between;
+  }
+
+  .model-result-count {
+    text-align: left;
+  }
+
+  .model-vendor-panel {
+    margin-top: 0.65rem;
+    border: 0;
+    border-top: 1px solid var(--public-border);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .model-vendor-list {
+    display: grid;
+    padding-inline: 0;
+  }
+
+  .model-vendor-list h2 {
+    margin-bottom: 0;
+    border: 0;
+    padding-bottom: 0.3rem;
+  }
+
+  .model-vendor-select {
+    display: none;
+  }
 }
 
 .model-card-grid {

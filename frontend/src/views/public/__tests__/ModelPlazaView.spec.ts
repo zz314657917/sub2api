@@ -160,11 +160,15 @@ describe('ModelPlazaView model discovery', () => {
     mountedWrappers.splice(0).forEach((wrapper) => wrapper.unmount())
   })
 
-  it('uses a full-width search row and a flat filter row for tabs and result count', async () => {
+  it('keeps search, types and vendors together outside the results', async () => {
     const wrapper = mountModelPlaza()
     await flushPromises()
 
-    const toolbar = wrapper.get('.model-toolbar')
+    const panel = wrapper.get('aside[aria-label="模型筛选"]')
+    const toolbar = panel.get('.model-toolbar')
+    expect(panel.find('.model-vendor-panel').exists()).toBe(true)
+    expect(panel.find('[aria-label="价格口径说明"]').exists()).toBe(false)
+    expect(panel.find('.model-card-grid').exists()).toBe(false)
     const searchBox = toolbar.get('.model-search-box')
     const filterRow = toolbar.get('.model-filter-row')
 
@@ -206,6 +210,92 @@ describe('ModelPlazaView model discovery', () => {
     expect(wrapper.get('[data-testid="model-result-count"]').text()).toContain('共 1 个型号/规格，来自 1 个分组')
   })
 
+  it('filters vendors by row and combines vendor, search and type counts without changing rate previews', async () => {
+    const catalog = createCatalog()
+    catalog.groups[0].rows.push(
+      { id: 'claude', model: 'anthropic/claude-sonnet-4', our_price: '✪12', sort_order: 4, enabled: true },
+      { id: 'disabled-grok', model: 'grok-4', our_price: '✪1', sort_order: 5, enabled: false }
+    )
+    catalog.groups[2].title = 'veo3.1-fast'
+    catalog.groups[2].rows[0].spec = 'Wan2.7 / 1080p'
+    getCatalogMock.mockResolvedValue(catalog)
+
+    const wrapper = mountModelPlaza()
+    await flushPromises()
+
+    const vendor = (id: string) => wrapper.get(`.model-vendor-list [data-vendor="${id}"]`)
+    const count = (id: string) => vendor(id).get('small').text()
+    const vendorSelect = wrapper.get<HTMLSelectElement>('.model-vendor-select select')
+    const search = wrapper.get('[data-testid="model-search-input"]')
+    const rate = () => wrapper.get<HTMLSelectElement>('.model-group-rate-select select')
+    const type = (label: string) => wrapper.findAll('.model-category-tabs button')
+      .find((button) => button.text().startsWith(label))!
+
+    expect(vendor('all').attributes('aria-pressed')).toBe('true')
+    expect(count('all')).toBe('13')
+    expect(count('openai')).toBe('10')
+    expect(count('anthropic')).toBe('1')
+    expect(count('google')).toBe('1')
+    expect(count('alibaba')).toBe('1')
+    expect(wrapper.find('[data-vendor="xai"]').exists()).toBe(false)
+
+    await rate().setValue('1')
+    await vendor('anthropic').trigger('click')
+    expect(vendorSelect.element.value).toBe('anthropic')
+    const chatCard = wrapper.get('.model-market-card[data-category="chat"]')
+    expect(chatCard.findAll('tbody tr')).toHaveLength(1)
+    expect(chatCard.get('tbody').text()).toContain('anthropic/claude-sonnet-4')
+    expect(chatCard.get('.model-price-value').text()).toBe('✪6')
+    expect(rate().element.value).toBe('1')
+    expect(type('图像').get('small').text()).toBe('0')
+
+    await type('图像').trigger('click')
+    expect(count('anthropic')).toBe('0')
+    expect(count('openai')).toBe('8')
+    expect(wrapper.get('.model-message-card').text()).toContain('没有找到匹配的模型')
+
+    await vendorSelect.setValue('openai')
+    expect(vendor('openai').attributes('aria-pressed')).toBe('true')
+    await search.setValue('高清规格')
+    expect(count('all')).toBe('1')
+    expect(count('openai')).toBe('1')
+    expect(wrapper.findAll('.model-pricing-table tbody tr')).toHaveLength(1)
+    await search.setValue('不存在的规格')
+    await wrapper.get('.model-message-card button').trigger('click')
+    expect(vendorSelect.element.value).toBe('all')
+    expect(type('全部').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('.model-pricing-table tbody tr')).toHaveLength(13)
+    expect(rate().element.value).toBe('1')
+  })
+
+  it('keeps the selected vendor until it disappears from a successful catalog refresh', async () => {
+    const catalog = createCatalog()
+    const withoutOther = { ...catalog, groups: catalog.groups.filter((group) => group.category !== 'video') }
+    getCatalogMock
+      .mockResolvedValueOnce(catalog)
+      .mockRejectedValueOnce(new Error('网络超时'))
+      .mockResolvedValueOnce(createCatalog())
+      .mockResolvedValueOnce(withoutOther)
+
+    const wrapper = mountModelPlaza()
+    await flushPromises()
+    const vendorSelect = wrapper.get<HTMLSelectElement>('.model-vendor-select select')
+    const refresh = async () => {
+      await wrapper.get('.model-refresh-button').trigger('click')
+      await flushPromises()
+    }
+    await vendorSelect.setValue('other')
+    expect(wrapper.get('.model-market-card').attributes('data-category')).toBe('video')
+
+    await refresh()
+    expect(vendorSelect.element.value).toBe('other')
+    await refresh()
+    expect(vendorSelect.element.value).toBe('other')
+    await refresh()
+    expect(vendorSelect.element.value).toBe('all')
+    expect(wrapper.find('[data-vendor="other"]').exists()).toBe(false)
+  })
+
   it('provides a finite mobile preview with explicit expand and collapse controls', async () => {
     const wrapper = mountModelPlaza()
     await flushPromises()
@@ -231,14 +321,11 @@ describe('ModelPlazaView model discovery', () => {
     expect(modelPlazaSource).toMatch(/\.model-table-wrap\.is-scrollable \{\s*max-height: none;\s*overflow-y: visible;/)
   })
 
-  it('labels group pricing as a preview, explains credits, and links to the tutorial', async () => {
+  it('shows the selected group price and links to the tutorial', async () => {
     const wrapper = mountModelPlaza()
     await flushPromises()
 
     expect(wrapper.get('.model-tutorial-link').attributes('href')).toBe('/tutorial/getting-started')
-    expect(wrapper.get('.model-price-context').text()).toContain('当前选择的账号分组仅用于价格预览')
-    expect(wrapper.get('.model-price-context').text()).toContain('不代表匿名访问者或登录账号的实际分组')
-    expect(wrapper.get('.model-price-context').text()).toContain('✪ 是本站额度单位，不代表人民币或美元')
     expect(wrapper.get('.model-plaza-description').text()).toContain('分组定价以管理员发布的可见规则为准。')
     expect((wrapper.get('.model-group-rate-select select').element as HTMLSelectElement).value).toBe('2')
     expect(wrapper.get('.model-market-card[data-category="chat"] .model-price-value').text()).toBe('✪10 / 百万 tokens')
