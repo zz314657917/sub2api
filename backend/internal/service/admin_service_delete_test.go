@@ -394,6 +394,7 @@ func (s *proxyRepoStub) ListAccountSummariesByProxyID(ctx context.Context, proxy
 }
 
 type redeemRepoStub struct {
+	BalanceChangeReader
 	deleteErrByID map[int64]error
 	deletedIDs    []int64
 

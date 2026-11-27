@@ -6,6 +6,7 @@ import (
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
 	"github.com/Wei-Shaw/sub2api/ent/redeemcode"
 	"github.com/Wei-Shaw/sub2api/ent/user"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -356,6 +357,69 @@ func (r *redeemCodeRepository) ListByUser(ctx context.Context, userID int64, lim
 	}
 
 	return redeemCodeEntitiesToService(codes), nil
+}
+
+// ListBalanceChanges pages credited evidence, not orders. A package bonus marker
+// is not a second credit: its amount is already included in the balance code.
+func (r *redeemCodeRepository) ListBalanceChanges(ctx context.Context, userID int64, params pagination.PaginationParams) ([]service.BalanceChangeItem, int64, error) {
+	client := clientFromContext(ctx, r.client)
+	q := client.RedeemCode.Query().Where(
+		redeemcode.UsedByEQ(userID), redeemcode.StatusEQ(service.StatusUsed), redeemcode.UsedAtNotNil(),
+		redeemcode.Or(
+			redeemcode.And(redeemcode.TypeEQ(service.AdjustmentTypeAdminBalance), redeemcode.ValueNEQ(0)),
+			redeemcode.And(redeemcode.TypeEQ(service.RedeemTypeBalance), redeemcode.ValueGT(0)),
+		),
+	)
+	total, err := q.Count(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	var rows []struct {
+		ID     int64
+		UsedAt time.Time `json:"used_at"`
+		Type   string
+		Value  float64
+		Code   string
+	}
+	err = q.Order(dbent.Desc(redeemcode.FieldUsedAt), dbent.Desc(redeemcode.FieldID)).
+		Offset(params.Offset()).Limit(params.Limit()).
+		Select(redeemcode.FieldID, redeemcode.FieldUsedAt, redeemcode.FieldType, redeemcode.FieldValue, redeemcode.FieldCode).Scan(ctx, &rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	// Match only codes on this page and for this user. Multiple matching orders
+	// must neither duplicate a row nor affect pagination.
+	var candidates []string
+	for _, row := range rows {
+		if row.Type == service.RedeemTypeBalance {
+			candidates = append(candidates, row.Code)
+		}
+	}
+	paymentCodes := make(map[string]bool)
+	if len(candidates) > 0 {
+		codes, err := client.PaymentOrder.Query().Where(paymentorder.UserIDEQ(userID), paymentorder.RechargeCodeIn(candidates...)).
+			Unique(true).Select(paymentorder.FieldRechargeCode).Strings(ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, code := range codes {
+			paymentCodes[code] = true
+		}
+	}
+	items := make([]service.BalanceChangeItem, 0, len(rows))
+	for _, row := range rows {
+		source := "redeem"
+		switch {
+		case row.Type == service.AdjustmentTypeAdminBalance && row.Value < 0:
+			source = "admin_debit"
+		case row.Type == service.AdjustmentTypeAdminBalance:
+			source = "admin_credit"
+		case paymentCodes[row.Code]:
+			source = "payment"
+		}
+		items = append(items, service.BalanceChangeItem{ID: row.ID, UsedAt: row.UsedAt, Source: source, Amount: row.Value})
+	}
+	return items, int64(total), nil
 }
 
 // ListByUserPaginated returns paginated balance/concurrency history for a user.

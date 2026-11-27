@@ -39,6 +39,7 @@ const (
 const (
 	SystemTicketEventGroupChanged                 = "group_changed"
 	SystemTicketEventCafeReservationChanged       = "cafe_reservation_changed"
+	SystemTicketEventAdminBalanceAdded            = "admin_balance_added"
 	SystemTicketEventPaymentCompleted             = "payment_completed"
 	SystemTicketEventInvoiceIssued                = "invoice_issued"
 	SystemTicketEventAffiliateFirstAPIReward      = "affiliate_first_api_reward"

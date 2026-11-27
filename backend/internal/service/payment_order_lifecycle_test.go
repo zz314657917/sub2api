@@ -31,6 +31,7 @@ type paymentOrderLifecycleQueryProvider struct {
 }
 
 type paymentOrderLifecycleRedeemRepo struct {
+	BalanceChangeReader
 	codesByCode map[string]*RedeemCode
 	useCalls    []struct {
 		id     int64

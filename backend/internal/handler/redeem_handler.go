@@ -2,6 +2,7 @@ package handler
 
 import (
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -57,6 +58,25 @@ func (h *RedeemHandler) Redeem(c *gin.Context) {
 	}
 
 	response.Success(c, dto.RedeemCodeFromService(result))
+}
+
+// GetBalanceChanges returns paginated changes for the authenticated user.
+func (h *RedeemHandler) GetBalanceChanges(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	page, size := response.ParsePagination(c)
+	if c.Query("page_size") == "" && c.Query("limit") == "" {
+		size = 10
+	}
+	items, total, err := h.redeemService.GetBalanceChanges(c.Request.Context(), subject.UserID, pagination.PaginationParams{Page: page, PageSize: size})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Paginated(c, items, total, page, size)
 }
 
 // GetHistory returns the user's redemption history

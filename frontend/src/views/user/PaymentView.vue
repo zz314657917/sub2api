@@ -440,6 +440,36 @@
                 <OrderTable :orders="recentOrders" :loading="ordersLoading" :show-actions="false" />
               </div>
             </section>
+
+            <section id="payment-balance-changes" aria-labelledby="balance-changes-title" class="pricing-card min-w-0 rounded-3xl p-5 sm:p-6">
+              <h2 id="balance-changes-title" class="pricing-section-title text-xl font-black">{{ t('payment.balanceChanges.title') }}</h2>
+              <p class="pricing-muted mt-1 text-sm">
+                {{ t('payment.balanceChanges.description') }}
+                <RouterLink to="/usage" class="font-semibold underline">{{ t('payment.balanceChanges.usageLink') }}</RouterLink>
+              </p>
+              <p v-if="balanceChangesLoading" role="status" class="pricing-muted mt-4 text-sm">{{ t('common.loading') }}</p>
+              <div v-else-if="balanceChangesFailed" class="mt-4 flex flex-wrap items-center gap-3 text-sm">
+                <span role="alert">{{ t('payment.balanceChanges.error') }}</span>
+                <button type="button" class="btn btn-secondary" @click="fetchBalanceChanges(balancePage)">{{ t('payment.balanceChanges.retry') }}</button>
+              </div>
+              <p v-else-if="!balanceChanges.length" class="pricing-muted mt-4 text-sm">{{ t('payment.balanceChanges.empty') }}</p>
+              <ul v-else class="mt-4 divide-y divide-gray-200 dark:divide-gray-700">
+                <li v-for="change in balanceChanges" :key="change.id" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 text-sm">
+                  <div>
+                    <span class="pricing-strong font-semibold">{{ t(`payment.balanceChanges.source.${change.source}`) }}</span>
+                    <time :datetime="change.used_at" class="pricing-muted block text-xs">{{ formatDateTimeToMinute(change.used_at, localeCode) }}</time>
+                  </div>
+                  <span class="min-w-0 break-all font-bold tabular-nums" :class="change.amount < 0 ? 'text-red-700 dark:text-red-300' : 'pricing-strong'">
+                    {{ formatCreditAmount(change.amount, { signDisplay: 'exceptZero', maximumFractionDigits: 8 }) }}
+                  </span>
+                </li>
+              </ul>
+              <nav v-if="balancePages > 1" :aria-label="t('payment.balanceChanges.title')" class="mt-4 flex flex-wrap items-center justify-end gap-3 text-sm">
+                <button type="button" class="btn btn-secondary" :disabled="balanceChangesLoading || balancePage <= 1" @click="fetchBalanceChanges(balancePage - 1)">{{ t('pagination.previous') }}</button>
+                <span class="pricing-muted">{{ t('pagination.pageOf', { page: balancePage, total: balancePages }) }}</span>
+                <button type="button" class="btn btn-secondary" :disabled="balanceChangesLoading || balancePage >= balancePages" @click="fetchBalanceChanges(balancePage + 1)">{{ t('pagination.next') }}</button>
+              </nav>
+            </section>
           </template>
         </template>
       </div>
@@ -607,13 +637,14 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { usePaymentStore } from '@/stores/payment'
 import { useSubscriptionStore } from '@/stores/subscriptions'
 import { useAppStore } from '@/stores'
 import { paymentAPI } from '@/api/payment'
-import { redeemAPI } from '@/api/redeem'
+import { redeemAPI, type BalanceChangeItem } from '@/api/redeem'
+import { formatDateTimeToMinute } from '@/utils/format'
 import { extractApiErrorMessage, extractI18nErrorMessage } from '@/utils/apiError'
 import { isMobileDevice } from '@/utils/device'
 import { hasPeakRate, formatPeakRateWindow, serverTimezoneLabel, type PeakRateFields } from '@/utils/peak-rate'
@@ -883,6 +914,12 @@ const redeemFeedback = ref<{ kind: 'success' | 'error'; message: string } | null
 const recentOrders = ref<PaymentOrder[]>([])
 const ordersLoading = ref(false)
 const ordersErrorMessage = ref('')
+const balanceChanges = ref<BalanceChangeItem[]>([])
+const balancePage = ref(1)
+const balancePages = ref(0)
+const balanceChangesLoading = ref(false)
+const balanceChangesFailed = ref(false)
+let balanceRequest = 0
 const invoiceSummaryLoading = ref(false)
 const invoiceSubmitting = ref(false)
 const showInvoiceDialog = ref(false)
@@ -1008,6 +1045,24 @@ async function fetchRecentOrders() {
   }
 }
 
+async function fetchBalanceChanges(page: number) {
+  const request = ++balanceRequest
+  balancePage.value = page
+  balanceChangesLoading.value = true
+  balanceChangesFailed.value = false
+  try {
+    const result = await redeemAPI.getBalanceChanges(page, 10)
+    if (request !== balanceRequest) return
+    balanceChanges.value = result.items
+    balancePage.value = result.page
+    balancePages.value = result.pages
+  } catch {
+    if (request === balanceRequest) balanceChangesFailed.value = true
+  } finally {
+    if (request === balanceRequest) balanceChangesLoading.value = false
+  }
+}
+
 function scrollToOrderHistory() {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   document.getElementById('payment-order-history')?.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'start' })
@@ -1020,6 +1075,7 @@ async function handleInlineRedeem() {
   redeemFeedback.value = null
   try {
     const result = await redeemAPI.redeem(code)
+    if (result.type === 'balance') void fetchBalanceChanges(1)
     redeemCode.value = ''
     redeemFeedback.value = {
       kind: 'success',
@@ -1111,6 +1167,7 @@ function buildWechatOAuthAuthorizeUrl(
 
 function onPaymentDone() {
   const wasSubscription = paymentState.value.orderType === 'subscription'
+  if (!wasSubscription) void fetchBalanceChanges(1)
   resetPayment()
   selectedPlan.value = null
   fetchRecentOrders().catch(() => {})
@@ -1988,6 +2045,7 @@ async function resumeWechatPaymentFromQuery() {
 }
 
 onMounted(async () => {
+  void fetchBalanceChanges(1)
   try {
     await Promise.all([
       loadCheckoutInfo(false),

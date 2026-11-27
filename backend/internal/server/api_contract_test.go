@@ -408,6 +408,20 @@ func TestAPIContracts(t *testing.T) {
 			}`,
 		},
 		{
+			name: "GET /api/v1/redeem/balance-changes",
+			setup: func(t *testing.T, deps *contractDeps) {
+				deps.redeemRepo.BalanceChangeReader = balanceChangeReaderFunc(func(_ context.Context, userID int64, p pagination.PaginationParams) ([]service.BalanceChangeItem, int64, error) {
+					require.EqualValues(t, 1, userID)
+					require.Equal(t, pagination.PaginationParams{Page: 2, PageSize: 10}, p)
+					return []service.BalanceChangeItem{{ID: 71, UsedAt: deps.now, Source: "admin_debit", Amount: -2.5}}, 11, nil
+				})
+			},
+			method:     http.MethodGet,
+			path:       "/api/v1/redeem/balance-changes?page=2&page_size=10&user_id=99",
+			wantStatus: http.StatusOK,
+			wantJSON:   `{"code":0,"message":"success","data":{"items":[{"id":71,"used_at":"2025-01-02T03:04:05Z","source":"admin_debit","amount":-2.5}],"total":11,"page":2,"page_size":10,"pages":2}}`,
+		},
+		{
 			name: "GET /api/v1/redeem/history",
 			setup: func(t *testing.T, deps *contractDeps) {
 				t.Helper()
@@ -1424,6 +1438,7 @@ func newContractDeps(t *testing.T) *contractDeps {
 	v1Redeem := v1.Group("")
 	v1Redeem.Use(jwtAuth)
 	v1Redeem.GET("/redeem/history", redeemHandler.GetHistory)
+	v1Redeem.GET("/redeem/balance-changes", redeemHandler.GetBalanceChanges)
 
 	v1Admin := v1.Group("/admin")
 	v1Admin.Use(adminAuth)
@@ -2044,7 +2059,14 @@ func (stubProxyRepo) ListAccountSummariesByProxyID(ctx context.Context, proxyID 
 	return nil, errors.New("not implemented")
 }
 
+type balanceChangeReaderFunc func(context.Context, int64, pagination.PaginationParams) ([]service.BalanceChangeItem, int64, error)
+
+func (f balanceChangeReaderFunc) ListBalanceChanges(ctx context.Context, userID int64, p pagination.PaginationParams) ([]service.BalanceChangeItem, int64, error) {
+	return f(ctx, userID, p)
+}
+
 type stubRedeemCodeRepo struct {
+	service.BalanceChangeReader
 	byUser map[int64][]service.RedeemCode
 }
 

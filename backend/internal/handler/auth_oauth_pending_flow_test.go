@@ -2512,6 +2512,7 @@ func (s *oauthPendingFlowRefreshTokenCacheStub) IsTokenInFamily(context.Context,
 }
 
 type oauthPendingFlowRedeemCodeRepo struct {
+	service.BalanceChangeReader
 	client *dbent.Client
 }
 

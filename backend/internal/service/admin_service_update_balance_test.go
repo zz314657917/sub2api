@@ -104,6 +104,34 @@ func TestAdminService_UpdateUserBalance_UsesAtomicPrimitives(t *testing.T) {
 	}
 }
 
+func TestAdminService_UpdateUserBalance_NotifiesManualCreditOnly(t *testing.T) {
+	tickets := newFakeTicketRepo()
+	svc := &adminServiceImpl{
+		userRepo:        &balanceUserRepoStub{userRepoStub: &userRepoStub{user: &User{ID: 7, Balance: 10}}},
+		redeemCodeRepo:  &balanceRedeemRepoStub{},
+		systemTicketSvc: NewSystemTicketService(tickets),
+	}
+	ctx := context.Background()
+	_, err := svc.UpdateUserBalance(ctx, 7, 10, "set", "")
+	require.NoError(t, err)
+	_, err = svc.UpdateUserBalance(ctx, 7, 2, "subtract", "")
+	require.NoError(t, err)
+	_, err = svc.UpdateUserBalance(ctx, 7, 0, "add", "")
+	require.NoError(t, err)
+	require.Zero(t, tickets.systemByUser[7])
+
+	_, err = svc.UpdateUserBalance(ctx, 7, 3.5, "add", "")
+	require.NoError(t, err)
+	got := requireSystemTicketNotification(t, tickets, 7, SystemTicketEventAdminBalanceAdded, "")
+	require.Equal(t, 3.5, got.Metadata["amount"])
+	require.Equal(t, 11.5, got.Metadata["balance_after"])
+	ticketID := tickets.systemByUser[7]
+	require.Contains(t, tickets.messages[ticketID][0].Content, "3.5000，本次加款后余额为 11.5000")
+	_, err = svc.UpdateUserBalance(ctx, 7, 3.5, "add", "")
+	require.NoError(t, err)
+	require.Len(t, tickets.messages[ticketID], 2)
+}
+
 func TestAdminService_UpdateUserBalance_RejectsNegativeResult(t *testing.T) {
 	repo := &balanceUserRepoStub{userRepoStub: &userRepoStub{user: &User{ID: 7, Balance: 3}}}
 	svc := &adminServiceImpl{

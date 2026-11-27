@@ -55,7 +55,20 @@ type RedeemCache interface {
 	ReleaseRedeemLock(ctx context.Context, code string) error
 }
 
+// BalanceChangeItem contains only fields visible in the user's balance history.
+type BalanceChangeItem struct {
+	ID     int64     `json:"id"`
+	UsedAt time.Time `json:"used_at"`
+	Source string    `json:"source"`
+	Amount float64   `json:"amount"`
+}
+
+type BalanceChangeReader interface {
+	ListBalanceChanges(ctx context.Context, userID int64, params pagination.PaginationParams) ([]BalanceChangeItem, int64, error)
+}
+
 type RedeemCodeRepository interface {
+	BalanceChangeReader
 	Create(ctx context.Context, code *RedeemCode) error
 	CreateBatch(ctx context.Context, codes []RedeemCode) error
 	GetByID(ctx context.Context, id int64) (*RedeemCode, error)
@@ -668,6 +681,10 @@ func (s *RedeemService) GetStats(ctx context.Context) (map[string]any, error) {
 	}
 
 	return stats, nil
+}
+
+func (s *RedeemService) GetBalanceChanges(ctx context.Context, userID int64, params pagination.PaginationParams) ([]BalanceChangeItem, int64, error) {
+	return s.redeemRepo.ListBalanceChanges(ctx, userID, params)
 }
 
 // GetUserHistory 获取用户的兑换历史

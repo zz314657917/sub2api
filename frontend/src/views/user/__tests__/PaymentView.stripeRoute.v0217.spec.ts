@@ -41,6 +41,9 @@ vi.mock('@/api/payment', () => ({
     getInvoiceSummary: async () => ({ data: { available_amount: 0 } }),
   },
 }))
+vi.mock('@/api/redeem', () => ({
+  redeemAPI: { getBalanceChanges: async () => ({ items: [], total: 0, page: 1, page_size: 10, pages: 0 }) },
+}))
 vi.mock('@/utils/device', () => ({ isMobileDevice: () => mocks.mobile }))
 enableAutoUnmount(afterEach)
 afterEach(() => {

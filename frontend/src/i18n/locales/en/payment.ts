@@ -10,6 +10,20 @@ export default {
     fee: 'Fee',
     actualPay: 'Actual Payment',
     createOrder: 'Confirm Payment',
+    balanceChanges: {
+      title: 'Credit balance changes',
+      description: 'Only recorded admin adjustments, online top-ups and credit redemptions are shown. API usage charges are not included.',
+      usageLink: 'View API usage',
+      empty: 'No credit balance changes recorded.',
+      error: 'Could not load credit balance changes.',
+      retry: 'Retry',
+      source: {
+        admin_credit: 'Credits added by admin',
+        admin_debit: 'Credits deducted by admin',
+        payment: 'Online top-up',
+        redeem: 'Credit redemption',
+      },
+    },
     pricing: {
       title: 'Pricing',
       subtitle: 'Buy credits as needed or choose a subscription to call all available models at a lower cost.',

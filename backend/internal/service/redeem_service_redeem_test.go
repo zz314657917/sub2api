@@ -10,6 +10,7 @@ import (
 )
 
 type redeemRejectRepo struct {
+	BalanceChangeReader
 	code      RedeemCode
 	useCalled bool
 }

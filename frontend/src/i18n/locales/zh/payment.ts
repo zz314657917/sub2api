@@ -10,6 +10,20 @@ export default {
     fee: '手续费',
     actualPay: '实付金额',
     createOrder: '确认支付',
+    balanceChanges: {
+      title: '额度变动明细',
+      description: '这里只列出有记录的管理员调整、在线充值和余额兑换，不含 API 调用消耗。',
+      usageLink: '查看 API 用量',
+      empty: '暂无额度变动记录。',
+      error: '额度变动明细加载失败。',
+      retry: '重试',
+      source: {
+        admin_credit: '管理员增加额度',
+        admin_debit: '管理员扣减额度',
+        payment: '在线充值',
+        redeem: '余额兑换',
+      },
+    },
     pricing: {
       title: '定价方案',
       subtitle: '按需购买积分或选择超值订阅，以更低成本调用全网大模型。',

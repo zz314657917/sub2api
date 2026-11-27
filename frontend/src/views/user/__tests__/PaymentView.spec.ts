@@ -28,6 +28,7 @@ const getMyOrders = vi.hoisted(() => vi.fn())
 const getInvoiceSummary = vi.hoisted(() => vi.fn())
 const createInvoice = vi.hoisted(() => vi.fn())
 const redeem = vi.hoisted(() => vi.fn())
+const getBalanceChanges = vi.hoisted(() => vi.fn())
 const bridgeInvoke = vi.hoisted(() => vi.fn())
 
 vi.mock('vue-router', async () => {
@@ -98,6 +99,7 @@ vi.mock('@/api/payment', () => ({
 vi.mock('@/api/redeem', () => ({
   redeemAPI: {
     redeem,
+    getBalanceChanges,
   },
 }))
 
@@ -230,6 +232,7 @@ describe('PaymentView WeChat JSAPI flow', () => {
       },
     })
     createInvoice.mockReset().mockResolvedValue({ data: {} })
+    getBalanceChanges.mockReset().mockResolvedValue({ items: [], total: 0, page: 1, page_size: 10, pages: 0 })
     redeem.mockReset()
     bridgeInvoke.mockReset()
     window.localStorage.clear()
@@ -279,6 +282,85 @@ describe('PaymentView WeChat JSAPI flow', () => {
       await flushPromises()
       expect(wrapper.find('button[aria-controls="payment-order-history"]').exists()).toBe(false)
       expect(wrapper.find('#payment-order-history').exists()).toBe(true)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('paginates signed balance changes without replacing orders or their navigation', async () => {
+    routeState.query = {}
+    const orders = [{ id: 11 }, { id: 12 }]
+    getMyOrders.mockResolvedValue({ data: { items: orders, total: 42 } })
+    const row = (id: number, source: string, amount: number) => ({ id, source, amount, used_at: '2026-01-02T12:00:00Z' })
+    const firstPage = {
+      items: [row(1, 'admin_credit', 5), row(2, 'admin_debit', -1.25), row(3, 'redeem', 2),
+        ...Array.from({ length: 7 }, (_, i) => row(4 + i, 'payment', 10))],
+      total: 11, page: 1, page_size: 10, pages: 2,
+    }
+    getBalanceChanges.mockResolvedValueOnce(firstPage).mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...firstPage, items: [row(11, 'redeem', 99)], page: 2 }).mockResolvedValueOnce(firstPage)
+    const wrapper = shallowMount(PaymentView, {
+      global: { stubs: { AppLayout: { template: '<div><slot /></div>' } } },
+    })
+    try {
+      await flushPromises()
+      const changes = wrapper.get('#payment-balance-changes')
+      const history = wrapper.get('#payment-order-history')
+      expect(history.element.nextElementSibling).toBe(changes.element)
+      expect(changes.get('router-link-stub').attributes('to')).toBe('/usage')
+      expect(getBalanceChanges).toHaveBeenNthCalledWith(1, 1, 10)
+      expect(changes.findAll('li')).toHaveLength(10)
+      for (const source of ['admin_credit', 'admin_debit', 'payment', 'redeem']) {
+        expect(changes.text()).toContain(`payment.balanceChanges.source.${source}`)
+      }
+      expect(changes.text()).toContain('+5.00')
+      expect(changes.text()).toContain('-1.25')
+      expect(changes.get('time').attributes('datetime')).toBe(firstPage.items[0].used_at)
+      const [previous, next] = changes.findAll('nav button')
+      expect(previous.element.disabled).toBe(true)
+      await next.trigger('click')
+      await flushPromises()
+      expect(changes.get('[role="alert"]').text()).toBe('payment.balanceChanges.error')
+      expect(changes.find('li').exists()).toBe(false)
+      expect(changes.text()).not.toContain('payment.balanceChanges.empty')
+      expect(wrapper.getComponent({ name: 'OrderTable' }).props('orders')).toEqual(orders)
+      await history.get('button.btn-secondary').trigger('click')
+      expect(routerPush).toHaveBeenCalledWith('/orders')
+      await changes.get('[role="alert"] + button').trigger('click')
+      await flushPromises()
+      expect(getBalanceChanges.mock.calls).toEqual([[1, 10], [2, 10], [2, 10]])
+      expect(changes.findAll('li')).toHaveLength(1)
+      expect(changes.text()).toContain('+99.00')
+      expect(next.element.disabled).toBe(true)
+      await previous.trigger('click')
+      await flushPromises()
+      expect(changes.findAll('li')).toHaveLength(10)
+      expect(getBalanceChanges).toHaveBeenLastCalledWith(1, 10)
+      expect(getMyOrders).toHaveBeenCalledTimes(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('renders orders while balance changes load, then shows their own empty state', async () => {
+    routeState.query = {}
+    let finish!: () => void
+    getBalanceChanges.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ items: [], total: 0, page: 1, page_size: 10, pages: 0 })
+    }))
+    const wrapper = shallowMount(PaymentView, {
+      global: { stubs: { AppLayout: { template: '<div><slot /></div>' } } },
+    })
+    try {
+      await flushPromises()
+      expect(wrapper.get('#payment-order-history').exists()).toBe(true)
+      const changes = wrapper.get('#payment-balance-changes')
+      expect(changes.get('[role="status"]').text()).toBe('common.loading')
+      finish()
+      await flushPromises()
+      expect(changes.text()).toContain('payment.balanceChanges.empty')
+      expect(changes.find('nav').exists()).toBe(false)
+      expect(changes.find('[role="alert"]').exists()).toBe(false)
     } finally {
       wrapper.unmount()
     }
@@ -570,6 +652,13 @@ describe('PaymentView pricing layout', () => {
       expect(messages.payment.pricing.faq.bulkDiscount.title).toBeTruthy()
       expect(messages.payment.pricing.faq.bulkDiscount.body).toBeTruthy()
       expect(messages.payment.pricing.historyTitle).toBeTruthy()
+      const changes = messages.payment.balanceChanges
+      expect(changes.title).toBeTruthy()
+      expect(changes.description).toMatch(/不含 API 调用消耗|API usage charges are not included/)
+      expect(changes.usageLink).toContain('API')
+      for (const source of ['admin_credit', 'admin_debit', 'payment', 'redeem'] as const) {
+        expect(changes.source[source]).toBeTruthy()
+      }
     }
   })
 

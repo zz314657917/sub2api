@@ -14,6 +14,7 @@ import (
 )
 
 type redeemCodeRepoStub struct {
+	BalanceChangeReader
 	codesByCode map[string]*RedeemCode
 	useCalls    []struct {
 		id     int64

@@ -4,7 +4,21 @@
  */
 
 import { apiClient } from './client'
-import type { RedeemCodeRequest } from '@/types'
+import type { PaginatedResponse, RedeemCodeRequest } from '@/types'
+
+export interface BalanceChangeItem {
+  id: number
+  used_at: string
+  source: 'admin_credit' | 'admin_debit' | 'payment' | 'redeem'
+  amount: number
+}
+
+export async function getBalanceChanges(page: number, pageSize: number): Promise<PaginatedResponse<BalanceChangeItem>> {
+  const { data } = await apiClient.get<PaginatedResponse<BalanceChangeItem>>('/redeem/balance-changes', {
+    params: { page, page_size: pageSize },
+  })
+  return data
+}
 
 export interface RedeemHistoryItem {
   id: number
@@ -61,7 +75,8 @@ export async function getHistory(): Promise<RedeemHistoryItem[]> {
 
 export const redeemAPI = {
   redeem,
-  getHistory
+  getHistory,
+  getBalanceChanges
 }
 
 export default redeemAPI

@@ -1224,6 +1224,16 @@ func (s *adminServiceImpl) UpdateUserBalance(ctx context.Context, userID int64, 
 		}()
 	}
 
+	if operation == "add" && balanceDiff > 0 && s.systemTicketSvc != nil {
+		event := SystemTicketNotification{
+			EventType: SystemTicketEventAdminBalanceAdded,
+			EventKey:  fmt.Sprintf("%s:%d:%d", SystemTicketEventAdminBalanceAdded, userID, time.Now().UnixNano()),
+			Content:   fmt.Sprintf("管理员已为你增加额度 %.4f，本次加款后余额为 %.4f。", balanceDiff, change.New),
+			Metadata:  map[string]any{"action_type": SystemTicketEventAdminBalanceAdded, "amount": balanceDiff, "balance_after": change.New},
+		}
+		s.systemTicketSvc.NotifyEventBestEffort(ctx, "service.admin", userID, event)
+	}
+
 	if balanceDiff != 0 {
 		code, err := GenerateRedeemCode()
 		if err != nil {
