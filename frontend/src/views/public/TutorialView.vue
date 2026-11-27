@@ -68,7 +68,7 @@
 
         <div v-if="useWindowsHelper" class="tutorial-beginner">
           <p class="tutorial-quickstart-hint">
-            <strong>先安装，再配置：</strong>官方 ChatGPT 是你要使用的应用；“ChatGPT 配置助手”是本站提供的独立工具，实际配置的是 Codex 桌面功能。先完成第 1 步安装，再使用助手填写设置。
+            <strong>先安装，再配置：</strong>官方 ChatGPT 是你要使用的应用；落叶配置助手是本站提供的独立工具，可配置 ChatGPT 的 Codex 桌面功能，也可同时配置 Claude Code。先完成第 1 步安装，再使用助手填写设置。
           </p>
           <div class="tutorial-helper-steps">
             <article class="tutorial-helper-step">
@@ -107,9 +107,9 @@
               </header>
               <div class="tutorial-helper-product">
                 <img src="/onboarding/config-helper-logo.png" alt="" width="40" height="40">
-                <div><strong>ChatGPT 配置助手</strong><span>Windows · 单个 EXE 文件</span></div>
+                <div><strong>落叶配置助手</strong><span>Windows · 单个 EXE 文件</span></div>
               </div>
-              <a :href="helperDownloadUrl" download="ChatGPT配置助手.exe" class="tutorial-helper-action" data-testid="tutorial-helper-download">下载 Windows 配置助手</a>
+              <a :href="helperDownloadUrl" download="落叶配置助手.exe" class="tutorial-helper-action" data-testid="tutorial-helper-download">下载 Windows 配置助手</a>
               <p class="tutorial-helper-note">助手未签名，可能被系统或安全软件拦截。遇到拦截请联系客服，或切换上方“手动配置”。</p>
               <figure
                 class="tutorial-helper-screenshot"

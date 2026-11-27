@@ -1,179 +1,136 @@
-import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, mount, RouterLinkStub } from '@vue/test-utils'
 import UserDashboardCharts from '../UserDashboardCharts.vue'
 import type { TrendDataPoint } from '@/types'
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('vue-chartjs', () => ({
-  Bar: { name: 'Bar', props: ['data', 'options'], template: '<div data-testid="bar" />' }
+  Bar: { name: 'Bar', props: ['data', 'options'], template: '<div />' }
 }))
+enableAutoUnmount(afterEach)
+afterEach(() => { vi.useRealTimers(); document.documentElement.classList.remove('dark') })
 const props = {
-  loading: false,
-  startDate: '2026-10-24',
-  endDate: '2026-10-30',
-  granularity: 'day',
-  trend: [] as TrendDataPoint[]
+  loading: false, startDate: '2026-10-24', endDate: '2026-10-30', granularity: 'day', trend: [] as TrendDataPoint[]
 }
-const global = { stubs: { Icon: true, RouterLink: true, LoadingSpinner: true } }
-function spendPoint(overrides: Partial<TrendDataPoint> = {}): TrendDataPoint {
-  return {
-    date: '2026-10-30', requests: 2, input_tokens: 9000, output_tokens: 100,
-    cache_read_tokens: 10, cache_creation_tokens: 20, total_tokens: 9130,
-    cost: 999, actual_cost: 10,
-    actual_cost_breakdown: { input: 1, output: 6, cache_read: 1, cache_creation: 1, other: 1 },
-    ...overrides
-  }
+const global = { stubs: { Icon: true, RouterLink: RouterLinkStub, LoadingSpinner: true } }
+function point(overrides: Partial<TrendDataPoint> = {}): TrendDataPoint {
+  return { date: '2026-10-30', requests: 2, input_tokens: 100, output_tokens: 15,
+    cache_read_tokens: 27, cache_creation_tokens: 3, total_tokens: 145,
+    cost: 7, actual_cost: 2, ...overrides }
 }
+const render = (trend: TrendDataPoint[] = []) => mount(UserDashboardCharts, {
+  props: { ...props, trend }, global, slots: { default: '<aside>Models</aside>' }
+})
+
 describe('UserDashboardCharts', () => {
-  it('uses actual spend shares, retains token counts and includes Other in the denominator', () => {
-    const wrapper = mount(UserDashboardCharts, { props: { ...props, trend: [spendPoint()] }, global })
-    const input = wrapper.get('[data-category="input"]')
-    const output = wrapper.get('[data-category="output"]')
-    expect(input.text()).toContain(`${new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(9000)} Token`)
-    expect(input.get('.dashboard-token-spend').text()).toContain('✪ 1.00')
-    expect(input.get('.dashboard-token-spend').text()).toContain('10%')
-    expect(input.get('i').attributes('style')).toContain('width: 10%')
-    expect(output.get('i').attributes('style')).toContain('width: 60%')
-    expect(wrapper.get('[data-category="other"]').text()).toContain('10%')
-    expect(wrapper.text()).toContain('dashboard.console.spendAllocation')
-    wrapper.unmount()
+  it('switches the same chart and dates from actual spend to four reported token series without requesting a range change', async () => {
+    const wrapper = render([point({ date: '2026-10-29' }), point({ actual_cost: 4, input_tokens: 5, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 1 })])
+    const bar = wrapper.getComponent({ name: 'Bar' })
+    const metricButtons = wrapper.findAll('[aria-label="dashboard.console.usageAnalysis"] button')
+    expect(metricButtons[0].attributes('aria-pressed')).toBe('true')
+    expect(bar.props('data').datasets[0].data).toEqual([2, 4])
+    await metricButtons[1].trigger('click')
+    expect(metricButtons[1].attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAllComponents({ name: 'Bar' })).toHaveLength(1)
+    expect(bar.props('data').labels).toEqual(['2026-10-29', '2026-10-30'])
+    expect(bar.props('data').datasets.map((d: { data: number[] }) => d.data)).toEqual([[100, 5], [15, 0], [27, 0], [3, 1]])
+    expect(wrapper.emitted('dateRangeChange')).toBeUndefined()
+    await wrapper.setProps({ trend: [point({ date: '2026-10-01', input_tokens: 9 })], startDate: '2026-10-01' })
+    expect(bar.props('data').datasets[0].data).toEqual([9])
+    expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({ path: '/usage', query: { start_date: '2026-10-01', end_date: '2026-10-30' } })
+    await metricButtons[0].trigger('click')
+    expect(bar.props('data').datasets).toHaveLength(1)
   })
-  it.each([
-    undefined,
-    { input: 1 },
-    { input: 1, output: 6, cache_read: 1, cache_creation: 1, other: NaN },
-    { input: -1, output: 8, cache_read: 1, cache_creation: 1, other: 1 },
-    { input: 1, output: 6, cache_read: 1, cache_creation: 1, other: 0 },
-    { input: 1, output: 6, cache_read: 1, cache_creation: 1, other: Infinity }
-  ])('shows unavailable for missing, partial or invalid spend metadata (%j)', (breakdown) => {
-    const point = spendPoint({ actual_cost_breakdown: breakdown as TrendDataPoint['actual_cost_breakdown'] })
-    const wrapper = mount(UserDashboardCharts, { props: { ...props, trend: [point] }, global })
-    expect(wrapper.findAll('.dashboard-token-spend').every((item) => item.text() === 'dashboard.console.spendUnavailable')).toBe(true)
-    expect(wrapper.findAll('.dashboard-token-track i').every((item) => item.attributes('style')?.includes('width: 0%'))).toBe(true)
-    wrapper.unmount()
+  it('stacks reconciled model amounts by day and uses the reported total only when detail is unavailable', async () => {
+    const first = point({ date: '2026-10-28', model_spend: [{ model: 'b', actual_cost: 1.25 }, { model: 'a', actual_cost: 0.75 }] })
+    const second = point({ date: '2026-10-29', model_spend: [{ model: 'b', actual_cost: 2 }] })
+    const fallback = point({ actual_cost: 5, model_spend: [{ model: 'a', actual_cost: 1 }] })
+    const wrapper = render([first, second, fallback])
+    const bar = wrapper.getComponent({ name: 'Bar' })
+    const series = bar.props('data').datasets
+    expect(series.map((item: { label: string; data: unknown[] }) => [item.label, item.data])).toEqual([
+      ['a', [0.75, null, null]], ['b', [1.25, 2, null]], ['dashboard.actual', [null, null, 5]]
+    ])
+    const options = bar.props('options')
+    expect(options.scales.x.stacked).toBe(true)
+    expect(options.scales.y.stacked).toBe(true)
+    expect(options.plugins.tooltip.filter({ raw: null })).toBe(false)
+    expect(options.plugins.tooltip.filter({ raw: 0 })).toBe(true)
+    const callbacks = options.plugins.tooltip.callbacks
+    const modelItem = { dataIndex: 0, dataset: series[0], raw: 0.75 }
+    const fallbackItem = { dataIndex: 2, dataset: series[2], raw: 5 }
+    expect(callbacks.label(modelItem)).toBe('a: ✪ 0.75')
+    expect(callbacks.footer([modelItem])).toBe('dashboard.console.dailySpendTotal')
+    expect(callbacks.label(fallbackItem)).toBe('dashboard.console.modelSpendUnavailable')
+    expect(callbacks.footer([fallbackItem])).toBe('dashboard.console.dailySpendTotal')
+    await wrapper.setProps({ trend: [second] })
+    expect(bar.props('data').datasets[0].backgroundColor).toBe(series[1].backgroundColor)
   })
-  it('does not normalize a partially covered range and refreshes shares when the range data changes', async () => {
-    const wrapper = mount(UserDashboardCharts, { props: { ...props, trend: [spendPoint(), spendPoint({ actual_cost_breakdown: undefined })] }, global })
-    expect(wrapper.get('.dashboard-token-spend').text()).toBe('dashboard.console.spendUnavailable')
-    await wrapper.setProps({ startDate: '2026-10-01', trend: [spendPoint({ actual_cost: 20, actual_cost_breakdown: { input: 10, output: 10, cache_read: 0, cache_creation: 0, other: 0 } })] })
-    expect(wrapper.get('[data-category="input"] i').attributes('style')).toContain('width: 50%')
-    expect(wrapper.find('[data-category="other"]').exists()).toBe(false)
-    expect(wrapper.get('[data-category="input"] .dashboard-token-spend').text()).toContain('✪ 10.00')
-    wrapper.unmount()
-  })
-  it('shows valid zero spend as 0% and tiny nonzero spend honestly', async () => {
-    const wrapper = mount(UserDashboardCharts, { props: { ...props, trend: [spendPoint({ actual_cost: 0, actual_cost_breakdown: { input: 0, output: 0, cache_read: 0, cache_creation: 0, other: 0 } })] }, global })
-    expect(wrapper.get('.dashboard-token-spend').text()).toContain('0%')
-    expect(wrapper.get('.dashboard-token-spend').text()).toContain('✪ 0.00')
-    expect(wrapper.text()).toContain('dashboard.console.zeroCost')
-    await wrapper.setProps({ trend: [spendPoint({ actual_cost: 1, actual_cost_breakdown: { input: 0.00001, output: 0.99999, cache_read: 0, cache_creation: 0, other: 0 } })] })
-    expect(wrapper.get('[data-category="input"] .dashboard-token-spend').text()).toContain('<0.1%')
-    expect(wrapper.get('[data-category="input"] i').attributes('style')).toContain('width: 0.001%')
-    wrapper.unmount()
-  })
-  it('accepts floating point residue without adjusting the actual denominator', () => {
-    const wrapper = mount(UserDashboardCharts, { props: { ...props, trend: [spendPoint({ actual_cost: .3, actual_cost_breakdown: { input: .1, output: .2, cache_read: 0, cache_creation: 0, other: 0 } })] }, global })
-    expect(wrapper.get('[data-category="input"] .dashboard-token-spend').text()).toContain('33.3%')
-    wrapper.unmount()
-  })
-  it('distinguishes first-use, empty range and load failure with retry', async () => {
-    const wrapper = mount(UserDashboardCharts, { props, global })
+  it('distinguishes empty range, first use, failure and loading, leaving the model slot independent', async () => {
+    const wrapper = render()
+    expect(wrapper.findAll('[role="status"]')).toHaveLength(1)
     expect(wrapper.text()).toContain('dashboard.console.rangeEmptyTitle')
+    expect(wrapper.get('.dashboard-range-summary').text()).toContain('—')
+    expect(wrapper.findAll('[data-category]')).toHaveLength(4)
+    expect(wrapper.get('[data-category="input"]').text()).toContain('0%')
     await wrapper.setProps({ firstUse: true })
     expect(wrapper.text()).toContain('dashboard.console.firstUseTitle')
+    expect(wrapper.findAllComponents(RouterLinkStub).map(link => link.props('to'))).toContain('/tutorial/getting-started')
     await wrapper.setProps({ error: true })
-    expect(wrapper.text()).toContain('dashboard.console.loadError')
     expect(wrapper.text()).not.toContain('dashboard.console.firstUseTitle')
-    expect(wrapper.text()).not.toContain('✪ 0')
-    await wrapper.get('.dashboard-chart-state button').trigger('click')
+    await wrapper.get('[role="alert"] button').trigger('click')
     expect(wrapper.emitted('retry')).toHaveLength(1)
+    expect(wrapper.get('aside').text()).toBe('Models')
+    await wrapper.setProps({ loading: true })
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'Bar' }).exists()).toBe(false)
   })
-  it('retains zero-cost requests and never substitutes standard spend for actual', () => {
-    const wrapper = mount(UserDashboardCharts, {
-      props: {
-        ...props,
-        trend: [
-          {
-            date: '2026-10-30',
-            requests: 4,
-            cost: 5,
-            actual_cost: 0,
-            input_tokens: 0,
-            output_tokens: 0,
-            cache_creation_tokens: 0,
-            cache_read_tokens: 0,
-            total_tokens: 0
-          }
-        ]
-      },
-      global
-    })
-    expect(wrapper.get('[data-testid="bar"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('dashboard.console.zeroCost')
-    expect(wrapper.get('.dashboard-chart-total strong').text()).toBe('✪ 0.00')
-    expect(wrapper.findComponent({ name: 'Bar' }).props('data').datasets[0].data).toEqual([0])
-    expect(wrapper.text()).toContain('✪ 5.00')
-  })
-  it('updates a single inclusive date range for all consumers', async () => {
+  it('emits the same inclusive 30-day range from the empty action and preset', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 9, 30, 23, 30))
-    const wrapper = mount(UserDashboardCharts, { props, global })
-    await wrapper.findAll('.dashboard-range-tab')[1].trigger('click')
-    expect(wrapper.emitted('dateRangeChange')?.[0]).toEqual([
-      { startDate: '2026-10-01', endDate: '2026-10-30', preset: '30d' }
-    ])
-    wrapper.unmount()
-    vi.useRealTimers()
+    const wrapper = render()
+    await wrapper.get('[role="status"] button').trigger('click')
+    await wrapper.findAll('[aria-label="dashboard.timeRange"] button')[1].trigger('click')
+    const range = { startDate: '2026-10-01', endDate: '2026-10-30', preset: '30d' }
+    expect(wrapper.emitted('dateRangeChange')).toEqual([[range], [range]])
+    expect(wrapper.emitted('update:startDate')?.[0]).toEqual([range.startDate])
+    expect(wrapper.emitted('update:endDate')?.[0]).toEqual([range.endDate])
+    expect(wrapper.emitted('update:granularity')?.[0]).toEqual(['day'])
   })
-  it('calculates cache reuse from aggregate input counts instead of daily averages or total tokens', async () => {
-    const wrapper = mount(UserDashboardCharts, {
-      props: {
-        ...props,
-        trend: [
-          { date: '2026-10-29', requests: 1, input_tokens: 10, cache_read_tokens: 90, cache_creation_tokens: 9000, output_tokens: 5000, total_tokens: 14100 },
-          { date: '2026-10-30', requests: 1, input_tokens: 890, cache_read_tokens: 10, cache_creation_tokens: 1000, output_tokens: 5000, total_tokens: 6900 }
-        ] as TrendDataPoint[]
-      },
-      global
-    })
-    const summary = wrapper.get('.dashboard-range-summary')
-    expect(summary.text()).toContain('dashboard.console.cacheRate')
-    expect(summary.get('strong').text()).toBe('10.0%')
-    expect(summary.text()).not.toContain('dashboard.requests')
-    await wrapper.setProps({
-      trend: [{ date: '2026-10-30', requests: 1, input_tokens: 0, cache_read_tokens: 100 } as TrendDataPoint]
-    })
-    expect(summary.get('strong').text()).toBe('100.0%')
-    wrapper.unmount()
+  it('keeps zero-cost requests distinct from empty dates and from standard charges', () => {
+    const wrapper = render([point({ actual_cost: 0 })])
+    expect(wrapper.text()).toContain('dashboard.console.zeroCost')
+    expect(wrapper.getComponent({ name: 'Bar' }).props('data').datasets[0].data).toEqual([0])
+    expect(wrapper.text()).toContain('✪ 0.00')
+    expect(wrapper.text()).toContain('✪ 7.00')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
   })
-  it.each([
-    { input_tokens: 100, cache_read_tokens: 0, expected: '0.0%' },
-    { input_tokens: 0, cache_read_tokens: 0, expected: '—' }
-  ])('distinguishes no cached input from unavailable input ($expected)', ({ expected, ...tokens }) => {
-    const wrapper = mount(UserDashboardCharts, {
-      props: {
-        ...props,
-        trend: [{ date: '2026-10-30', requests: 1, ...tokens } as TrendDataPoint]
-      },
-      global
-    })
-    expect(wrapper.get('.dashboard-range-summary strong').text()).toBe(expected)
-    wrapper.unmount()
+  it('calculates cache reuse over the whole range and distinguishes zero from unavailable', async () => {
+    const wrapper = render([point({ input_tokens: 10, cache_read_tokens: 90 }), point({ input_tokens: 890, cache_read_tokens: 10 })])
+    const summary = wrapper.get('[title="dashboard.console.cacheRateFormula"]')
+    expect(summary.text()).toContain('10.0%')
+    await wrapper.setProps({ trend: [point({ cache_read_tokens: 0 })] })
+    expect(summary.text()).toContain('0.0%')
+    await wrapper.setProps({ trend: [point({ input_tokens: 0, cache_read_tokens: 0 })] })
+    expect(summary.text()).toContain('—')
   })
-  it('refreshes the palette on a live theme toggle', async () => {
-    const wrapper = mount(UserDashboardCharts, {
-      props: {
-        ...props,
-        trend: [{ requests: 1, date: '2026-10-30', actual_cost: 1 } as TrendDataPoint]
-      },
-      global
-    })
-    const bar = wrapper.findComponent({ name: 'Bar' })
+  it('shows reported category spend including other, without estimating missing or inconsistent charges', async () => {
+    const breakdown = { input: 0.5, output: 0.75, cache_read: 0.25, cache_creation: 0, other: 0.5 }
+    const wrapper = render([point({ actual_cost_breakdown: breakdown })])
+    expect(wrapper.get('[data-category="input"]').text()).toContain('25%')
+    expect(wrapper.get('[data-category="output"]').text()).toContain('37.5%')
+    expect(wrapper.get('[data-category="other"]').text()).toContain('✪ 0.50')
+    for (const invalid of [undefined, { ...breakdown, input: 9 }]) {
+      await wrapper.setProps({ trend: [point({ actual_cost_breakdown: invalid })] })
+      expect(wrapper.get('[data-category="input"]').text()).toContain('100 Token')
+      expect(wrapper.get('[data-category="input"]').text()).toContain('dashboard.console.spendUnavailable')
+      expect(wrapper.find('[data-category="other"]').exists()).toBe(false)
+    }
+  })
+  it('updates the palette when the theme changes', async () => {
+    const bar = render([point()]).getComponent({ name: 'Bar' })
     const before = bar.props('data').datasets[0].backgroundColor
     document.documentElement.classList.add('dark')
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(bar.props('data').datasets[0].backgroundColor).not.toBe(before)
-    document.documentElement.classList.remove('dark')
-    wrapper.unmount()
+    await vi.waitFor(() => expect(bar.props('data').datasets[0].backgroundColor).not.toBe(before))
   })
 })

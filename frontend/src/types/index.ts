@@ -373,6 +373,8 @@ export interface PublicSettings {
   home_hero_title_top?: string
   home_hero_title_bottom?: string
   home_hero_subtitles?: string
+  home_announcement_text?: string
+  home_announcement_url?: string
   api_base_url: string
   contact_info: string
   support_popup_title?: string
@@ -2148,6 +2150,7 @@ export interface TrendDataPoint {
   total_tokens: number
   cost: number // 标准计费
   actual_cost: number // 实际扣除
+  model_spend?: { model: string; actual_cost: number }[] | null
   actual_cost_breakdown?: {
     input: number
     output: number

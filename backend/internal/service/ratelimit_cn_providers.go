@@ -124,7 +124,7 @@ func cnProviderResponseIndicatesInsufficientBalance(body []byte) bool {
 
 // A frequency-only response may use the existing short 429 fallback, but only
 // when every observed local quota window is usable and comfortably below 90%.
-func cnProviderResponseIndicatesFrequencyLimit(body []byte) bool {
+func cnProviderResponseIndicatesFrequencyLimit(platform string, body []byte) bool {
 	message := strings.ToLower(string(body))
 	for _, marker := range []string{
 		"额度", "配额", "限额", "用量", "已用尽", "耗尽", "用完", "余额", "欠费",
@@ -133,6 +133,10 @@ func cnProviderResponseIndicatesFrequencyLimit(body []byte) bool {
 		if strings.Contains(message, marker) {
 			return false
 		}
+	}
+	// 智谱 1305 的平台过载与账号额度无关，沿用限频的短冷却护栏。
+	if platform == PlatformZhipu && strings.Contains(message, "访问量过大") {
+		return true
 	}
 	for _, marker := range []string{
 		"速率限制", "请求频率", "访问频率", "请求过于频繁", "请求太频繁",
@@ -276,7 +280,7 @@ func (s *RateLimitService) applyCNProviderReactive429(
 	// 2) Frequency-only Coding Plan 429s with safe snapshots use the configured
 	// short fallback in handle429 instead of pausing until a window reset.
 	if cnAccountIsCodingPlan(account) &&
-		cnProviderResponseIndicatesFrequencyLimit(responseBody) &&
+		cnProviderResponseIndicatesFrequencyLimit(account.Platform, responseBody) &&
 		cnProviderQuotaSnapshotAllowsFrequencyCooldown(account) {
 		return false
 	}

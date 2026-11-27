@@ -42,8 +42,8 @@ export default {
     pricingSummary: 'Model rates, balance, and usage details follow live dashboard configuration and can be reviewed by model and time.',
     trustSignalsLabel: 'Integration assurances',
     trustSignals: {
-      compatible: 'OpenAI-compatible API',
-      routing: 'Unified model routing',
+      compatible: 'Compatible with OpenAI and Anthropic APIs',
+      routing: 'Pay as you go, no subscription',
       traceable: 'Traceable usage and billing'
     },
     heroStats: {
@@ -88,7 +88,7 @@ export default {
       ariaLabel: 'Unified API gateway explanation',
       kicker: 'What a unified model gateway does',
       title: 'One entry point for models, accounts, and usage.',
-      description: 'Connect to one OpenAI-compatible API URL. The gateway handles model selection, group rates, account routing, and usage records, so your product code does not need a new integration for every upstream provider.',
+      description: 'Write code, create images, and make videos with the models you need.',
       mapLabel: 'Diagram showing one API gateway connected to a model pool, account pool, and usage records',
       gatewayLabel: 'Unified entry',
       gatewayName: 'API Gateway',
@@ -96,6 +96,15 @@ export default {
       accountPoolName: 'Account Pool',
       poolLabel: 'Multi-model routing',
       poolName: 'Model Pool'
+    },
+    desktopClient: 'Luoye AI client',
+    gatewayCatalog: {
+      scroll: 'Explore the unified model gateway',
+      overview: 'Language models, visual generation models, and providers in the public catalog',
+      hint: 'Public catalog snapshot · Select a provider to see its models',
+      chat: 'Language models', visual: 'Visual models', providers: 'Providers',
+      image: 'Image generation', video: 'Video generation',
+      modelsFor: '{provider} models', close: 'Close', viewAll: 'View all models'
     },
     modelCarousel: {
       ariaLabel: 'Supported model carousel',

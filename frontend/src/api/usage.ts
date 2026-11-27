@@ -73,6 +73,7 @@ export interface UserDashboardStats {
 }
 
 export interface TrendParams {
+  include_model_spend?: 1
   start_date?: string
   end_date?: string
   granularity?: 'day' | 'hour'

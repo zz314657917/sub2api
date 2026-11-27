@@ -11,10 +11,10 @@
         @click.self="handleClose"
       >
         <!-- Modal panel -->
-        <div ref="dialogRef" :class="['modal-content console-modal-content', widthClasses]" @click.stop>
+        <div :class="['modal-content console-modal-content', widthClasses]" @click.stop>
           <!-- Header -->
           <div class="modal-header">
-            <h3 :id="dialogId" class="modal-title">
+            <h3 ref="titleRef" :id="dialogId" tabindex="-1" class="modal-title" style="outline: none">
               {{ title }}
             </h3>
             <button
@@ -53,11 +53,11 @@ import Icon from '@/components/icons/Icon.vue'
 const dialogId = `modal-title-${++dialogIdCounter}`
 
 // 焦点管理
-const dialogRef = ref<HTMLElement | null>(null)
+const titleRef = ref<HTMLElement | null>(null)
 const modalBodyRef = ref<HTMLElement | null>(null)
 let previousActiveElement: HTMLElement | null = null
 
-type DialogWidth = 'narrow' | 'normal' | 'wide' | 'extra-wide' | 'full'
+type DialogWidth = 'narrow' | 'normal' | 'medium' | 'wide' | 'extra-wide' | 'full'
 
 interface Props {
   show: boolean
@@ -93,6 +93,7 @@ const widthClasses = computed(() => {
   const widths: Record<DialogWidth, string> = {
     narrow: 'max-w-md',
     normal: 'max-w-lg',
+    medium: 'w-full max-w-2xl',
     wide: 'w-full sm:max-w-2xl md:max-w-3xl lg:max-w-4xl',
     'extra-wide': 'w-full sm:max-w-3xl md:max-w-4xl lg:max-w-5xl xl:max-w-6xl',
     full: 'w-full sm:max-w-4xl md:max-w-5xl lg:max-w-6xl xl:max-w-7xl'
@@ -128,12 +129,7 @@ watch(
       if (modalBodyRef.value) {
         modalBodyRef.value.scrollTop = 0
       }
-      if (dialogRef.value) {
-        const firstFocusable = dialogRef.value.querySelector<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-        )
-        firstFocusable?.focus()
-      }
+      titleRef.value?.focus({ preventScroll: true })
     } else {
       openDialogs.delete(dialogId)
       if (openDialogs.size === 0) document.body.classList.remove('modal-open')

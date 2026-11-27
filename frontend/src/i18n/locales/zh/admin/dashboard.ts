@@ -1,5 +1,6 @@
 export default {
       title: '管理控制台',
+      openPersonalDashboard: '切换到个人仪表盘',
       description: '系统概览与统计数据',
       apiKeys: 'API 密钥',
       totalApiKeys: 'API 密钥总数',

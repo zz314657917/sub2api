@@ -321,6 +321,9 @@ describe('User DashboardView data loading', () => {
     const wrapper = mount(DashboardView, { global: { stubs: dataStubs } })
     await flushPromises()
     const trendParams = mocks.getDashboardTrend.mock.calls[0][0]
+    expect(trendParams.include_model_spend).toBe(1)
+    expect(wrapper.find('details').exists()).toBe(false)
+    expect(wrapper.get('#dashboard-detailed-stats').exists()).toBe(true)
     const start = Date.parse(`${trendParams.start_date}T00:00:00Z`)
     const end = Date.parse(`${trendParams.end_date}T00:00:00Z`)
     expect((end - start) / 86400000 + 1).toBe(7)

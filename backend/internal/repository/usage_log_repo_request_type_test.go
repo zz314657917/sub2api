@@ -379,6 +379,19 @@ func TestUsageLogRepositoryListWithFiltersRequestID(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestUsageTrendBucketsUseRequestedTimezone(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := &usageLogRepository{sql: db}
+	start := time.Date(2026, 11, 1, 7, 0, 0, 0, time.UTC)
+	end := start.Add(25 * time.Hour) // Los Angeles fall-back day.
+	mock.ExpectQuery(`TO_CHAR\(created_at AT TIME ZONE \$3, 'YYYY-MM-DD'\).*user_id = \$4`).
+		WithArgs(start, end, "America/Los_Angeles", int64(1)).
+		WillReturnRows(sqlmock.NewRows([]string{"date"}))
+	_, err := repo.GetUsageTrendWithUsageFilters(context.Background(), start, end, "day", UsageLogFilters{UserID: 1, TrendTimezone: "America/Los_Angeles"})
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestUsageLogRepositoryGetUsageTrendWithFiltersRequestTypePriority(t *testing.T) {
 	db, mock := newSQLMock(t)
 	repo := &usageLogRepository{sql: db}

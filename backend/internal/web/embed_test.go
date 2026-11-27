@@ -5,10 +5,14 @@ package web
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/gin-gonic/gin"
@@ -543,6 +547,96 @@ func TestFrontendServer_Middleware(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Contains(t, w.Header().Get("Content-Type"), "image/png")
 	})
+}
+
+func TestLuoyeAiDownload(t *testing.T) {
+	const downloadPath = "/downloads/luoyeai-windows-x64.exe"
+	const payload = "MZ-fixture-installer"
+	for _, legacy := range []bool{false, true} {
+		name := "injected"
+		if legacy {
+			name = "legacy"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Chdir(root)
+			downloadDir := filepath.Join(root, "data", "public", "downloads")
+			require.NoError(t, os.MkdirAll(downloadDir, 0700))
+			installer := filepath.Join(downloadDir, "luoyeai-windows-x64.exe")
+			require.NoError(t, os.WriteFile(installer, []byte(payload), 0600))
+			modified := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+			require.NoError(t, os.Chtimes(installer, modified, modified))
+			require.NoError(t, os.WriteFile(filepath.Join(downloadDir, "private.txt"), []byte("private-download-fixture"), 0600))
+
+			router := gin.New()
+			if legacy {
+				router.Use(ServeEmbeddedFrontend())
+			} else {
+				server, err := NewFrontendServer(&mockSettingsProvider{settings: map[string]string{"site_name": "Fixture"}})
+				require.NoError(t, err)
+				router.Use(server.Middleware())
+			}
+			request := func(method, target, header, value string) *httptest.ResponseRecorder {
+				t.Helper()
+				req := httptest.NewRequest(method, target, nil)
+				if header != "" {
+					req.Header.Set(header, value)
+				}
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, req)
+				return w
+			}
+
+			get := request(http.MethodGet, downloadPath, "", "")
+			require.Equal(t, http.StatusOK, get.Code)
+			assert.Equal(t, payload, get.Body.String())
+			assert.Equal(t, "application/octet-stream", get.Header().Get("Content-Type"))
+			assert.Equal(t, `attachment; filename="LuoyeAI-0.8.1-Windows-x64-Setup.exe"`, get.Header().Get("Content-Disposition"))
+			assert.Equal(t, "no-cache", get.Header().Get("Cache-Control"))
+			head := request(http.MethodHead, downloadPath, "", "")
+			assert.Equal(t, http.StatusOK, head.Code)
+			assert.Empty(t, head.Body.String())
+			assert.Equal(t, get.Header().Get("Content-Length"), head.Header().Get("Content-Length"))
+			ranged := request(http.MethodGet, downloadPath, "Range", "bytes=0-1")
+			assert.Equal(t, http.StatusPartialContent, ranged.Code)
+			assert.Equal(t, "MZ", ranged.Body.String())
+			assert.Equal(t, "bytes 0-1/20", ranged.Header().Get("Content-Range"))
+			assert.Equal(t, http.StatusRequestedRangeNotSatisfiable, request(http.MethodGet, downloadPath, "Range", "bytes=999-1000").Code)
+			assert.Equal(t, http.StatusNotModified, request(http.MethodGet, downloadPath, "If-Modified-Since", get.Header().Get("Last-Modified")).Code)
+			post := request(http.MethodPost, downloadPath, "", "")
+			assert.Equal(t, http.StatusMethodNotAllowed, post.Code)
+			assert.Equal(t, "GET, HEAD", post.Header().Get("Allow"))
+			assert.NotContains(t, post.Body.String(), payload)
+
+			for _, target := range []string{"/downloads/private.txt", "/downloads/../downloads/private.txt", "/downloads/%2e%2e/downloads/private.txt", "/downloads/%5c..%5cprivate.txt", downloadPath + ".other"} {
+				w := request(http.MethodGet, target, "", "")
+				assert.NotContains(t, w.Body.String(), "private-download-fixture", target)
+				assert.NotContains(t, w.Body.String(), payload, target)
+			}
+			assert.Contains(t, request(http.MethodGet, "/keys", "", "").Header().Get("Content-Type"), "text/html")
+			helper := request(http.MethodHead, "/downloads/chatgpt-config-windows.exe", "", "")
+			assert.Equal(t, http.StatusOK, helper.Code)
+			assert.NotContains(t, helper.Header().Get("Content-Type"), "text/html")
+
+			// Exercise the actual loopback HTTP transport, not only a response recorder.
+			live := httptest.NewServer(router)
+			defer live.Close()
+			response, err := live.Client().Get(live.URL + downloadPath)
+			require.NoError(t, err)
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, response.Body.Close())
+			require.NoError(t, err)
+			assert.Equal(t, payload, string(body))
+			assert.Equal(t, int64(len(payload)), response.ContentLength)
+
+			require.NoError(t, os.Remove(installer))
+			missing := request(http.MethodGet, downloadPath, "", "")
+			assert.Equal(t, http.StatusNotFound, missing.Code)
+			assert.NotContains(t, missing.Header().Get("Content-Type"), "text/html")
+			require.NoError(t, os.Mkdir(installer, 0700))
+			assert.Equal(t, http.StatusNotFound, request(http.MethodGet, downloadPath, "", "").Code)
+		})
+	}
 }
 
 func TestNewFrontendServer(t *testing.T) {

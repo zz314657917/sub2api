@@ -174,6 +174,54 @@ func TestUpstreamAFixesCNFrequency429WordingAndBalance(t *testing.T) {
 	}
 }
 
+func TestZhipuOverload1305Cooldown(t *testing.T) {
+	const overload = `{"error":{"code":"1305","message":"该模型当前访问量过大，请您稍后再试"}}`
+	for _, tc := range []struct {
+		name, platform, body string
+		used                 any
+		short, balance       bool
+	}{
+		{"safe", PlatformZhipu, overload, 12, true, false},
+		{"threshold", PlatformZhipu, overload, 90, false, false},
+		{"missing", PlatformZhipu, overload, nil, false, false},
+		{"malformed", PlatformZhipu, overload, "broken", false, false},
+		{"quota wins", PlatformZhipu, `{"error":{"message":"访问量过大，额度已耗尽"}}`, 12, false, false},
+		{"balance wins", PlatformZhipu, `{"error":{"message":"访问量过大，余额不足"}}`, 12, false, true},
+		{"other provider", PlatformKimi, overload, 12, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reset := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+			account := newV027CNQuotaAccount(reset, time.Time{})
+			account.Platform = tc.platform
+			account.Extra = map[string]any{cnExtraKey(tc.platform, cnExtraSuffix5hReset): reset}
+			if tc.used != nil {
+				account.Extra[cnExtraKey(tc.platform, cnExtraSuffix5hUsed)] = tc.used
+			}
+			repo := &upstreamACNFrequencyRepo{}
+			blocker := &v027CNQuotaRuntimeBlocker{}
+			svc := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
+			svc.SetAccountRuntimeBlocker(blocker)
+			before := time.Now()
+			svc.HandleUpstreamError(context.Background(), account, http.StatusTooManyRequests, http.Header{}, []byte(tc.body))
+			require.Zero(t, repo.errorCalls)
+			if tc.balance {
+				require.Zero(t, repo.rateCalls)
+				require.Equal(t, 1, repo.tempCalls)
+				require.Equal(t, true, repo.extra[cnExtraKey(tc.platform, cnBalanceExtraSuffixLow)])
+				return
+			}
+			require.Zero(t, repo.tempCalls)
+			require.Equal(t, 1, repo.rateCalls)
+			if tc.short {
+				require.WithinDuration(t, before.Add(5*time.Second), repo.rateUntil, time.Second)
+				require.Equal(t, []string{"429_fallback"}, blocker.reasons)
+			} else {
+				require.Equal(t, reset, repo.rateUntil)
+			}
+		})
+	}
+}
+
 func TestUpstreamAFixesCNFrequency429UnrelatedAccounts(t *testing.T) {
 	for _, tc := range []struct{ platform, mode string }{
 		{PlatformZhipu, AccountModePayG}, {PlatformOpenAI, AccountModeCoding},

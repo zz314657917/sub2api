@@ -1,6 +1,12 @@
 <template>
   <AppLayout>
     <div class="dashboard-overview space-y-6">
+      <div class="flex justify-end">
+        <RouterLink to="/dashboard" class="btn btn-secondary">
+          {{ t('admin.dashboard.openPersonalDashboard') }}
+          <Icon name="arrowRight" size="sm" aria-hidden="true" />
+        </RouterLink>
+      </div>
       <!-- Loading State -->
       <div v-if="loading" class="flex items-center justify-center py-12">
         <LoadingSpinner />

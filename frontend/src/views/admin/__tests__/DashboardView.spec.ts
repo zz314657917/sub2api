@@ -115,6 +115,19 @@ describe('admin DashboardView', () => {
     })
   })
 
+  it('links to the personal dashboard before admin statistics load', async () => {
+    const wrapper = mount(DashboardView, {
+      global: { stubs: {
+        AppLayout: { template: '<main><slot /></main>' },
+        RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
+        LoadingSpinner: true, Icon: true
+      } }
+    })
+    expect(wrapper.get('a[href="/dashboard"]').text()).toBe('admin.dashboard.openPersonalDashboard')
+    wrapper.unmount()
+    await flushPromises()
+  })
+
   it('uses last 24 hours as default dashboard range', async () => {
     mount(DashboardView, {
       global: {

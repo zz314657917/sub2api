@@ -83,6 +83,7 @@ import { useAppStore, useAuthStore } from '@/stores'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { openSupportPopup } from '@/utils/supportPopup'
+import { sanitizeUrl } from '@/utils/url'
 
 const appStore = useAppStore()
 const authStore = useAuthStore()
@@ -90,7 +91,10 @@ const route = useRoute()
 const { t } = useI18n()
 
 const siteName = computed(() => appStore.cachedPublicSettings?.site_name || appStore.siteName || 'Sub2API')
-const docUrl = computed(() => appStore.cachedPublicSettings?.doc_url || appStore.docUrl || '')
+const docUrl = computed(() => {
+  const url = appStore.cachedPublicSettings?.doc_url || appStore.docUrl || ''
+  return /[\\\s]/.test(url.trim()) ? '' : sanitizeUrl(url, { allowRelative: true })
+})
 const isAuthenticated = computed(() => authStore.isAuthenticated)
 const dashboardPath = computed(() => (authStore.isAdmin ? '/admin/dashboard' : '/dashboard'))
 const isHomeRoute = computed(() => route.path === '/home' || route.path === '/')

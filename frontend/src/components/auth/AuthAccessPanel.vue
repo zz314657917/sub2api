@@ -5,7 +5,7 @@
       <p class="auth-access-subtitle">{{ panelSubtitle }}</p>
     </header>
 
-    <div class="auth-access-tabs" role="tablist" :aria-label="t('auth.accessPanelLabel')">
+    <div v-if="registrationEnabled" class="auth-access-tabs" role="tablist" :aria-label="t('auth.accessPanelLabel')">
       <button
         type="button"
         class="auth-access-tab"
@@ -77,15 +77,21 @@ import { toLegalDocumentLink, type LegalDocumentLink } from '@/utils/legalDocume
 
 const props = withDefaults(defineProps<{
   initialMode?: 'login' | 'register'
+  registrationEnabled?: boolean
   embedded?: boolean
 }>(), {
   initialMode: 'register',
+  registrationEnabled: true,
   embedded: false
 })
 
 const { t } = useI18n()
 const appStore = useAppStore()
-const activeMode = ref<'login' | 'register'>(props.initialMode)
+const selectedMode = ref<'login' | 'register'>(props.initialMode)
+const activeMode = computed<'login' | 'register'>({
+  get: () => props.registrationEnabled ? selectedMode.value : 'login',
+  set: mode => { selectedMode.value = mode }
+})
 
 const panelTitle = computed(() =>
   activeMode.value === 'login' ? t('auth.accessLoginTitle') : t('auth.accessRegisterTitle')

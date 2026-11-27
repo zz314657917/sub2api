@@ -886,16 +886,34 @@ func TestExtractGeminiUsage(t *testing.T) {
 			wantNil: true,
 		},
 		{
-			// gjson 对 null 返回 Exists()=true，因此函数不会返回 nil，
-			// 而是返回全零的 ClaudeUsage。
-			name:    "null usageMetadata — gjson Exists 为 true",
+			name:    "null usageMetadata",
 			input:   `{"usageMetadata":null}`,
-			wantNil: false,
-			wantUsage: &ClaudeUsage{
-				InputTokens:          0,
-				OutputTokens:         0,
-				CacheReadInputTokens: 0,
-			},
+			wantNil: true,
+		},
+		{
+			name:    "empty usageMetadata",
+			input:   `{"usageMetadata":{}}`,
+			wantNil: true,
+		},
+		{
+			name:    "non-object usageMetadata",
+			input:   `{"usageMetadata":[]}`,
+			wantNil: true,
+		},
+		{
+			name:    "null counters and ancillary metadata",
+			input:   `{"usageMetadata":{"promptTokenCount":null,"trafficType":"ON_DEMAND","candidatesTokensDetails":[{"modality":"TEXT","tokenCount":3},{"modality":"IMAGE","tokenCount":null}]}}`,
+			wantNil: true,
+		},
+		{
+			name:      "image-only usage",
+			input:     `{"usageMetadata":{"candidatesTokensDetails":[{"modality":"IMAGE","tokenCount":12}]}}`,
+			wantUsage: &ClaudeUsage{ImageOutputTokens: 12},
+		},
+		{
+			name:      "explicit image-only zero",
+			input:     `{"usageMetadata":{"candidatesTokensDetails":[{"modality":"IMAGE","tokenCount":0}]}}`,
+			wantUsage: &ClaudeUsage{},
 		},
 		{
 			name:    "零值字段",
@@ -930,7 +948,39 @@ func TestExtractGeminiUsage(t *testing.T) {
 			if got.CacheReadInputTokens != tt.wantUsage.CacheReadInputTokens {
 				t.Errorf("CacheReadInputTokens: 期望 %d，实际 %d", tt.wantUsage.CacheReadInputTokens, got.CacheReadInputTokens)
 			}
+			require.Equal(t, tt.wantUsage.ImageOutputTokens, got.ImageOutputTokens)
 		})
+	}
+}
+
+func TestGeminiStreamsPreserveUsageAfterEmptyMetadata(t *testing.T) {
+	const model = "gemini-2.5-flash"
+	const measured = `data: {"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":13,"cachedContentTokenCount":3,"candidatesTokenCount":4,"thoughtsTokenCount":1}}` + "\n\n"
+	wantMeasured := ClaudeUsage{InputTokens: 10, OutputTokens: 5, CacheReadInputTokens: 3}
+	for _, tc := range []struct {
+		name, tail string
+		want       ClaudeUsage
+	}{
+		{"empty object", `{"usageMetadata":{}}`, wantMeasured},
+		{"null", `{"usageMetadata":null}`, wantMeasured},
+		{"ancillary fields", `{"usageMetadata":{"promptTokenCount":null,"trafficType":"ON_DEMAND"}}`, wantMeasured},
+		{"explicit zero", `{"usageMetadata":{"promptTokenCount":0,"cachedContentTokenCount":0,"candidatesTokenCount":0}}`, ClaudeUsage{}},
+	} {
+		sse := measured + "data: " + tc.tail + "\n\ndata: [DONE]\n\n"
+		for _, route := range []string{"messages", "chat", "native", "collected"} {
+			t.Run(tc.name+"/"+route, func(t *testing.T) {
+				if route == "collected" {
+					_, usage, err := collectGeminiSSE(strings.NewReader(sse), false)
+					require.NoError(t, err)
+					require.Equal(t, &tc.want, usage)
+					return
+				}
+				svc, c, _, _, _ := streamBillingGeminiSetup(t, route, model, sse, io.EOF, false)
+				result, err := streamBillingGeminiForward(svc, c, route, model)
+				require.NoError(t, err)
+				require.Equal(t, tc.want, result.Usage)
+			})
+		}
 	}
 }
 

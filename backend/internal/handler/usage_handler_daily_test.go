@@ -46,6 +46,45 @@ func (s *dailyUsageRepoStub) GetUsageTrendWithFilters(
 	return s.trend, nil
 }
 
+type modelSpendTrendRepoStub struct {
+	service.UsageLogRepository
+	filters usagestats.UsageLogFilters
+}
+
+func (s *modelSpendTrendRepoStub) GetUsageTrendWithUsageFilters(_ context.Context, _, _ time.Time, _ string, filters usagestats.UsageLogFilters) ([]usagestats.TrendDataPoint, error) {
+	s.filters = filters
+	point := usagestats.TrendDataPoint{Date: "2026-11-25", ActualCost: 3}
+	if filters.IncludeModelSpend {
+		point.ModelSpend = []usagestats.TrendModelSpend{{Model: "requested", ActualCost: 3}}
+	}
+	return []usagestats.TrendDataPoint{point}, nil
+}
+
+func TestDashboardTrendModelSpendOptIn(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := &modelSpendTrendRepoStub{}
+	handler := NewUsageHandler(service.NewUsageService(repo, nil, nil, nil), nil, nil, nil)
+	router := gin.New()
+	router.GET("/usage/dashboard/trend", func(c *gin.Context) {
+		c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 42})
+		handler.DashboardTrend(c)
+	})
+	for _, flag := range []string{"", "0", "1"} {
+		path := "/usage/dashboard/trend?start_date=2026-11-25&end_date=2026-11-25&timezone=America%2FLos_Angeles&user_id=7&include_model_spend=" + flag
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Equal(t, int64(42), repo.filters.UserID)
+		require.Equal(t, "America/Los_Angeles", repo.filters.TrendTimezone)
+		require.Equal(t, flag == "1", repo.filters.IncludeModelSpend)
+		if flag == "1" {
+			require.Contains(t, w.Body.String(), `"model_spend":[{"model":"requested","actual_cost":3}]`)
+		} else {
+			require.NotContains(t, w.Body.String(), `"model_spend"`)
+		}
+	}
+}
+
 type dailyUsageAPIKeyRepoStub struct {
 	service.APIKeyRepository
 	keys map[int64]*service.APIKey

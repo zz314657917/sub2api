@@ -17,6 +17,20 @@ vi.mock('@/composables/useClipboard', () => ({
 import UseKeyModal from '../UseKeyModal.vue'
 
 describe('UseKeyModal', () => {
+  it('offers the Windows desktop client without embedding the selected API key in its link', () => {
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey: 'sk-download-test', baseUrl: 'https://example.test', platform: 'anthropic' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' }, Icon: { template: '<span />' } } }
+    })
+    const download = wrapper.get('a[href="/downloads/luoyeai-windows-x64.exe"]')
+    expect(download.attributes('download')).toBe('LuoyeAI-0.8.1-Windows-x64-Setup.exe')
+    expect(download.text()).toContain('keys.downloadLuoyeAi')
+    expect(download.attributes('href')).not.toContain('sk-download-test')
+    expect(wrapper.text()).toContain('keys.luoyeAiDownloadHint')
+    expect(wrapper.findAll('pre code').length).toBeGreaterThan(0)
+    wrapper.unmount()
+  })
+
   it.each(['anthropic', 'grok'])('preserves Claude attribution for %s shell and settings variants', async (platform) => {
     const wrapper = mount(UseKeyModal, {
       props: {

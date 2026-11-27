@@ -1,5 +1,6 @@
 export default {
       title: 'Admin Dashboard',
+      openPersonalDashboard: 'Open personal dashboard',
       description: 'System overview and real-time statistics',
       apiKeys: 'API Keys',
       accounts: 'Accounts',

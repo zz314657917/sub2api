@@ -25,7 +25,15 @@
               />
             </div>
 
-            <div class="flex w-full flex-shrink-0 items-center justify-end gap-3 lg:w-auto">
+            <div class="flex w-full flex-shrink-0 flex-wrap items-center justify-end gap-3 lg:w-auto">
+              <a
+                href="/downloads/luoyeai-windows-x64.exe"
+                download="LuoyeAI-0.8.1-Windows-x64-Setup.exe"
+                class="btn btn-secondary"
+              >
+                <Icon name="download" size="md" class="mr-2" />
+                {{ t('keys.downloadLuoyeAi') }}
+              </a>
               <button
                 @click="loadApiKeys"
                 :disabled="loading"

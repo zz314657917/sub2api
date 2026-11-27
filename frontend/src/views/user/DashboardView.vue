@@ -7,16 +7,7 @@
           <h1>{{ t('dashboard.title') }}</h1>
           <p>{{ t('dashboard.welcomeMessage') }}</p>
         </div>
-        <button
-          v-if="user?.role !== 'admin'"
-          type="button"
-          class="btn btn-secondary inline-flex items-center gap-2"
-          data-testid="quick-setup"
-          @click="quickSetupOpen = true"
-        >
-          <Icon name="bolt" size="sm" />
-          {{ t('dashboard.onboarding.quickSetup') }}
-        </button>
+        <UserDashboardSetupGuide @setup="quickSetupOpen = true" />
       </div>
       <div v-if="loading" class="dashboard-loading-state">
         <LoadingSpinner />
@@ -56,7 +47,7 @@
           />
         </div>
         <div class="dashboard-section-heading">
-          <h2>{{ t('dashboard.performance') }}</h2>
+          <h2 id="dashboard-detailed-stats">{{ t('dashboard.console.detailedStats') }}</h2>
           <p>{{ t('dashboard.console.performanceDescription') }}</p>
         </div>
         <UserDashboardPerformanceStats :stats="stats" />
@@ -119,7 +110,7 @@ import { userAPI } from '@/api/user'
 import { welfareAPI } from '@/api/welfare'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
-import Icon from '@/components/icons/Icon.vue'
+import UserDashboardSetupGuide from '@/components/user/dashboard/UserDashboardSetupGuide.vue'
 import UserDashboardStats from '@/components/user/dashboard/UserDashboardStats.vue'
 import UserDashboardPerformanceStats from '@/components/user/dashboard/UserDashboardPerformanceStats.vue'
 import UserDashboardCharts from '@/components/user/dashboard/UserDashboardCharts.vue'
@@ -211,6 +202,7 @@ const loadCharts = async () => {
   trendData.value = []
   try {
     const trend = await usageAPI.getDashboardTrend({
+      include_model_spend: 1,
       start_date: startDate.value,
       end_date: endDate.value,
       granularity: granularity.value as 'day' | 'hour',

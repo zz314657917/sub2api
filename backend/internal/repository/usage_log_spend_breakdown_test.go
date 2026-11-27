@@ -83,6 +83,53 @@ func TestSpendBreakdownUserTrendQueries(t *testing.T) {
 	}
 }
 
+func TestUserTrendModelSpendUsesSingleScopedAggregation(t *testing.T) {
+	matcher := sqlmock.QueryMatcherFunc(func(_, query string) error {
+		for _, fragment := range []string{
+			"WITH model_totals AS", "TO_CHAR(created_at AT TIME ZONE $3",
+			"COALESCE(NULLIF(TRIM(requested_model), ''), model) AS requested_model_name",
+			usageLogAppliedActualCostExpr + " as actual_cost", "created_at >= $1 AND created_at < $2",
+			"user_id = $4 AND api_key_id = $5 AND group_id = $6", "GROUP BY date, requested_model_name",
+			"SUM(actual_cost)", "json_build_object('model', requested_model_name, 'actual_cost', actual_cost)",
+			"FROM model_totals GROUP BY date ORDER BY date ASC",
+		} {
+			require.Contains(t, query, fragment)
+		}
+		require.Equal(t, 1, strings.Count(query, "FROM usage_logs"))
+		require.NotContains(t, query, "upstream_model")
+		return nil
+	})
+	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(matcher))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	start := time.Date(2026, 11, 25, 8, 0, 0, 0, time.UTC)
+	end := start.Add(48 * time.Hour)
+	mock.ExpectQuery("model spend").WithArgs(start, end, "America/Los_Angeles", int64(7), int64(9), int64(11)).
+		WillReturnRows(sqlmock.NewRows(append(append([]string(nil), spendTrendColumns...), "model_spend")).
+			AddRow("2026-11-25", 3, 1, 2, 0, 0, 3, 10, 5, 1, 4, 0, 0, 0,
+				`[{"model":"requested-a","actual_cost":0},{"model":"requested-b","actual_cost":5}]`).
+			AddRow("2026-11-26", 1, 1, 2, 0, 0, 3, 1, 1, 1, 0, 0, 0, 0,
+				`[{"model":"requested-a","actual_cost":1}]`))
+	repo := &usageLogRepository{sql: db}
+	points, err := repo.GetUsageTrendWithUsageFilters(context.Background(), start, end, "day", UsageLogFilters{
+		UserID: 7, APIKeyID: 9, GroupID: 11, TrendTimezone: "America/Los_Angeles", IncludeModelSpend: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, points, 2)
+	require.Equal(t, []usagestats.TrendModelSpend{{Model: "requested-a"}, {Model: "requested-b", ActualCost: 5}}, points[0].ModelSpend)
+	for _, point := range points {
+		var total float64
+		for _, model := range point.ModelSpend {
+			total += model.ActualCost
+		}
+		require.Equal(t, point.ActualCost, total)
+	}
+	data, err := json.Marshal(points[0])
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"model_spend":[{"model":"requested-a","actual_cost":0}`)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestSpendBreakdownAdminTrendKeepsNineColumns(t *testing.T) {
 	for _, granularity := range []string{"day", "hour", "month"} {
 		t.Run(granularity, func(t *testing.T) {

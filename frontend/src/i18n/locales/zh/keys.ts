@@ -13,6 +13,8 @@ export default {
     allGroups: '全部分组',
     allStatus: '全部状态',
     createKey: '创建密钥',
+    downloadLuoyeAi: '下载落叶AI（Windows x64）',
+    luoyeAiDownloadHint: '下载安装后，打开落叶AI并粘贴你的 API Key 即可配置可用模型，无需额外配置器。',
     editKey: '编辑密钥',
     deleteKey: '删除密钥',
     deleteConfirmMessage: "确定要删除 '{name}' 吗？此操作无法撤销。",

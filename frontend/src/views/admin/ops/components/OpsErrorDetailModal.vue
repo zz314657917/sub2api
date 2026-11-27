@@ -28,20 +28,23 @@
           </div>
         </div>
 
-        <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
-          <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
-            {{ isUpstreamError(detail) ? t('admin.ops.errorDetail.account') : t('admin.ops.errorDetail.user') }}
-          </div>
+        <div
+          v-if="!isUpstreamError(detail) || (errorType === 'request' && (detail.user_email || detail.user_id != null))"
+          class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900"
+        >
+          <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('admin.ops.errorDetail.user') }}</div>
           <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
-            <template v-if="isUpstreamError(detail)">
-              {{ accountDisplay }}
-              <div v-if="detail.account_notes" class="mt-1 truncate text-xs font-normal text-gray-500 dark:text-gray-400" :title="detail.account_notes">
-                {{ detail.account_notes }}
-              </div>
-            </template>
-            <template v-else>
-              {{ detail.user_email || (detail.user_id != null ? String(detail.user_id) : '—') }}
-            </template>
+            {{ detail.user_email || (detail.user_id != null ? String(detail.user_id) : '—') }}
+          </div>
+        </div>
+
+        <div v-if="isUpstreamError(detail)" class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
+          <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{ t('admin.ops.errorDetail.account') }}</div>
+          <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
+            {{ accountDisplay }}
+            <div v-if="detail.account_notes" class="mt-1 truncate text-xs font-normal text-gray-500 dark:text-gray-400" :title="detail.account_notes">
+              {{ detail.account_notes }}
+            </div>
           </div>
         </div>
 
@@ -252,10 +255,11 @@ const emptyText = computed(() => t('admin.ops.errorDetail.noErrorSelected'))
 
 const accountDisplay = computed(() => {
   const d = detail.value
-  if (!d || d.account_id == null) return '—'
+  if (!d) return '—'
   const name = String(d.account_name || '').trim()
+  if (d.account_id == null) return (props.errorType === 'request' && name) || '—'
   const notes = String(d.account_notes || '').trim()
-  const label = name || notes
+  const label = name || (props.errorType === 'request' ? '' : notes)
   return label ? `${label} (#${d.account_id})` : String(d.account_id)
 })
 

@@ -1166,7 +1166,11 @@ func (h *UsageHandler) DashboardTrend(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if c.Query("timezone") != "" && parsed.StartTime.Location() != time.Local {
+		parsed.Filters.TrendTimezone = parsed.StartTime.Location().String()
+	}
 	granularity := c.DefaultQuery("granularity", "day")
+	parsed.Filters.IncludeModelSpend = c.Query("include_model_spend") == "1"
 
 	trend, err := h.usageService.GetUsageTrendWithFilters(c.Request.Context(), parsed.StartTime, parsed.EndTime, granularity, parsed.Filters)
 	if err != nil {

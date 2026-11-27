@@ -100,6 +100,13 @@ type TrendDataPoint struct {
 	Cost                float64              `json:"cost"`        // 标准计费
 	ActualCost          float64              `json:"actual_cost"` // 实际扣除
 	ActualCostBreakdown *ActualCostBreakdown `json:"actual_cost_breakdown,omitempty"`
+	ModelSpend          []TrendModelSpend    `json:"model_spend,omitempty"`
+}
+
+// TrendModelSpend is applied spend attributed to the user's requested model.
+type TrendModelSpend struct {
+	Model      string  `json:"model"`
+	ActualCost float64 `json:"actual_cost"`
 }
 
 // ActualCostBreakdown allocates applied spend using each request's stored reference costs.
@@ -444,6 +451,8 @@ type UsageLogFilters struct {
 	Model     string
 	// ModelFilterSource controls how Model is matched. Empty preserves raw usage_logs.model semantics.
 	ModelFilterSource  string
+	TrendTimezone      string // Resolved calendar timezone for trend buckets.
+	IncludeModelSpend  bool   // Opt-in requested-model attribution for user trends.
 	RequestType        *int16
 	Stream             *bool
 	NativeCompactionV2 *bool

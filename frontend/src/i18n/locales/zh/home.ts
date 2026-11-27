@@ -42,8 +42,8 @@ export default {
     pricingSummary: '模型倍率、余额和用量明细以后台实时配置为准，账单可按模型与时间核对。',
     trustSignalsLabel: '接入保障',
     trustSignals: {
-      compatible: '兼容 OpenAI 接口',
-      routing: '多模型统一路由',
+      compatible: '兼容 OpenAI 与 Anthropic 接口',
+      routing: '按量计费，无需订阅',
       traceable: '用量与账单可查'
     },
     heroStats: {
@@ -88,7 +88,7 @@ export default {
       ariaLabel: '统一 API 网关说明',
       kicker: '什么是统一模型网关',
       title: '一个入口，连接多种模型与账号池。',
-      description: '你只需要接入一个兼容 OpenAI 的 API 地址；模型选择、分组倍率、账号路由和用量记录都交给网关处理，业务代码不用为每个上游重新改一遍。',
+      description: '写代码、画图、做视频，为创意插上翅膀。',
       mapLabel: '统一 API 网关连接模型池、账号池和用量记录的关系图',
       gatewayLabel: '统一入口',
       gatewayName: 'API Gateway',
@@ -96,6 +96,15 @@ export default {
       accountPoolName: 'Account Pool',
       poolLabel: '多模型路由',
       poolName: 'Model Pool'
+    },
+    desktopClient: '落叶AI客户端',
+    gatewayCatalog: {
+      scroll: '向下了解统一模型网关',
+      overview: '公开目录中的大语言模型、视觉生成模型与服务商',
+      hint: '公开目录快照 · 点击服务商图标查看模型列表',
+      chat: '大语言模型', visual: '视觉生成模型', providers: '服务商',
+      image: '图像生成', video: '视频生成',
+      modelsFor: '{provider} · 模型列表', close: '关闭', viewAll: '查看全部模型'
     },
     modelCarousel: {
       ariaLabel: '可接入模型轮播展示',

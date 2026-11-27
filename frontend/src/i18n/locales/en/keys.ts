@@ -13,6 +13,8 @@ export default {
     allGroups: 'All Groups',
     allStatus: 'All Status',
     createKey: 'Create API Key',
+    downloadLuoyeAi: 'Download LuoyeAI (Windows x64)',
+    luoyeAiDownloadHint: 'Install and open LuoyeAI, then paste your API key to configure available models. No separate configuration tool is needed.',
     editKey: 'Edit API Key',
     deleteKey: 'Delete API Key',
     deleteConfirmMessage: "Are you sure you want to delete '{name}'? This action cannot be undone.",

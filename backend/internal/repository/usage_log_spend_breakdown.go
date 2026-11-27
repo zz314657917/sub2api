@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -36,16 +37,43 @@ func userTrendSpendColumns() string {
 	return ",\n" + strings.Join(columns, ",\n")
 }
 
+// Roll the same filtered rows up by bucket and requested model, then derive
+// both the bucket totals and the model stack from that single aggregation.
+func userTrendWithModelSpend(query string) string {
+	return `WITH model_totals AS (` + query + ` GROUP BY date, requested_model_name)
+	SELECT date, SUM(requests), SUM(input_tokens), SUM(output_tokens),
+	       SUM(cache_creation_tokens), SUM(cache_read_tokens), SUM(total_tokens),
+	       SUM(cost), SUM(actual_cost), SUM(actual_input_cost), SUM(actual_output_cost),
+	       SUM(actual_cache_creation_cost), SUM(actual_cache_read_cost), SUM(actual_other_cost),
+	       json_agg(json_build_object('model', requested_model_name, 'actual_cost', actual_cost)
+	                ORDER BY requested_model_name) AS model_spend
+	FROM model_totals GROUP BY date ORDER BY date ASC`
+}
+
 func scanUserTrendRows(rows *sql.Rows) ([]TrendDataPoint, error) {
+	return scanUserTrendRowsWithModelSpend(rows, false)
+}
+
+func scanUserTrendRowsWithModelSpend(rows *sql.Rows, includeModelSpend bool) ([]TrendDataPoint, error) {
 	results := make([]TrendDataPoint, 0)
 	for rows.Next() {
 		var row TrendDataPoint
 		var breakdown usagestats.ActualCostBreakdown
-		if err := rows.Scan(&row.Date, &row.Requests, &row.InputTokens, &row.OutputTokens,
+		var modelSpendJSON []byte
+		dest := []any{&row.Date, &row.Requests, &row.InputTokens, &row.OutputTokens,
 			&row.CacheCreationTokens, &row.CacheReadTokens, &row.TotalTokens,
 			&row.Cost, &row.ActualCost, &breakdown.Input, &breakdown.Output,
-			&breakdown.CacheCreation, &breakdown.CacheRead, &breakdown.Other); err != nil {
+			&breakdown.CacheCreation, &breakdown.CacheRead, &breakdown.Other}
+		if includeModelSpend {
+			dest = append(dest, &modelSpendJSON)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
+		}
+		if includeModelSpend {
+			if err := json.Unmarshal(modelSpendJSON, &row.ModelSpend); err != nil {
+				return nil, fmt.Errorf("decode model spend: %w", err)
+			}
 		}
 		row.ActualCostBreakdown = &breakdown
 		results = append(results, row)

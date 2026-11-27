@@ -93,6 +93,10 @@ func (s *FrontendServer) Middleware() gin.HandlerFunc {
 			return
 		}
 
+		if tryServeLuoyeAiDownload(c, s.overrideDir) {
+			return
+		}
+
 		cleanPath := strings.TrimPrefix(path, "/")
 		if cleanPath == "" {
 			cleanPath = "index.html"
@@ -121,6 +125,47 @@ func (s *FrontendServer) fileExists(path string) bool {
 		return false
 	}
 	_ = file.Close()
+	return true
+}
+
+// The installer lives on the data volume, never in the embedded frontend binary.
+func tryServeLuoyeAiDownload(c *gin.Context, overrideDir string) bool {
+	if c.Request.URL.Path != "/downloads/luoyeai-windows-x64.exe" {
+		return false
+	}
+	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+		c.Header("Allow", "GET, HEAD")
+		c.AbortWithStatus(http.StatusMethodNotAllowed)
+		return true
+	}
+	if overrideDir == "" {
+		c.AbortWithStatus(http.StatusNotFound)
+		return true
+	}
+	file, err := os.Open(filepath.Join(overrideDir, "downloads", "luoyeai-windows-x64.exe"))
+	if err != nil {
+		status := http.StatusInternalServerError
+		if os.IsNotExist(err) {
+			status = http.StatusNotFound
+		}
+		c.AbortWithStatus(status)
+		return true
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return true
+	}
+	if !info.Mode().IsRegular() {
+		c.AbortWithStatus(http.StatusNotFound)
+		return true
+	}
+	c.Header("Content-Type", "application/octet-stream")
+	c.Header("Content-Disposition", `attachment; filename="LuoyeAI-0.8.1-Windows-x64-Setup.exe"`)
+	c.Header("Cache-Control", "no-cache")
+	http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), file)
+	c.Abort()
 	return true
 }
 
@@ -249,6 +294,10 @@ func ServeEmbeddedFrontend() gin.HandlerFunc {
 
 		if shouldBypassEmbeddedFrontend(path) || isCodexModelsManifestRequest(c) {
 			c.Next()
+			return
+		}
+
+		if tryServeLuoyeAiDownload(c, overrideDir) {
 			return
 		}
 
