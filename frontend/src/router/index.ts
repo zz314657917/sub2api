@@ -35,6 +35,13 @@ const routes: RouteRecordRaw[] = [
     }
   },
 
+  {
+    path: '/desktop/authorize',
+    name: 'DesktopAuthorize',
+    component: () => import('@/views/auth/DesktopAuthorizeView.vue'),
+    meta: { requiresAuth: true, title: '桌面端授权' }
+  },
+
   // ==================== Public Routes ====================
   {
     path: '/home',

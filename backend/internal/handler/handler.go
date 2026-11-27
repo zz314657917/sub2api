@@ -50,6 +50,7 @@ type AdminHandlers struct {
 
 // Handlers contains all HTTP handlers
 type Handlers struct {
+	Desktop          *DesktopHandler
 	Auth             *AuthHandler
 	User             *UserHandler
 	UserAccount      *UserAccountHandler
