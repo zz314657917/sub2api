@@ -191,6 +191,7 @@ func ProvideAdminSettingHandler(
 
 // ProvideHandlers creates the Handlers struct
 func ProvideHandlers(
+	desktopHandler *DesktopHandler,
 	authHandler *AuthHandler,
 	userHandler *UserHandler,
 	userAccountHandler *UserAccountHandler,
@@ -226,6 +227,7 @@ func ProvideHandlers(
 	_ *service.IdempotencyCleanupService,
 ) *Handlers {
 	return &Handlers{
+		Desktop:          desktopHandler,
 		Auth:             authHandler,
 		User:             userHandler,
 		UserAccount:      userAccountHandler,
@@ -263,6 +265,8 @@ func ProvideHandlers(
 // ProviderSet is the Wire provider set for all handlers
 var ProviderSet = wire.NewSet(
 	// Top-level handlers
+	wire.Bind(new(DesktopModelKeyProvider), new(*service.APIKeyService)),
+	NewDesktopHandler,
 	NewAuthHandler,
 	NewUserHandler,
 	NewUserAccountHandler,

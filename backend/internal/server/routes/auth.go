@@ -26,6 +26,22 @@ func RegisterAuthRoutes(
 ) {
 	// 创建速率限制器
 	rateLimiter := middleware.NewRateLimiter(redisClient)
+	if h.Desktop != nil {
+		desktop := v1.Group("/desktop", handler.DesktopHeaders)
+		limit := func(name string, requests int) gin.HandlerFunc {
+			return rateLimiter.LimitWithOptions("desktop-"+name, requests, time.Minute, middleware.RateLimitOptions{FailureMode: middleware.RateLimitFailClose})
+		}
+		guard := servermiddleware.BackendModeUserGuard(settingService)
+		desktop.POST("/authorize", limit("authorize", 20), gin.HandlerFunc(jwtAuth), guard, h.Desktop.Authorize)
+		desktop.POST("/token", limit("token", 60), h.Desktop.Token)
+		desktop.POST("/revoke", limit("revoke", 60), h.Desktop.Revoke)
+		resources := desktop.Group("", h.Desktop.RequireAccess, guard)
+		resources.GET("/me", h.Desktop.Me)
+		resources.GET("/summary", h.Desktop.Summary)
+		resources.POST("/model-key", limit("model-key", 30), h.Desktop.ModelKey)
+		resources.GET("/announcements", h.Announcement.List)
+		resources.POST("/announcements/:id/read", h.Announcement.MarkRead)
+	}
 	var registrationRiskCfg config.RegistrationRiskLimitConfig
 	if cfg != nil {
 		registrationRiskCfg = cfg.RateLimit.RegistrationRisk
