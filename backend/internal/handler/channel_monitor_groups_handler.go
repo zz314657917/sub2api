@@ -32,12 +32,22 @@ func (h *ChannelMonitorUserHandler) ListGroups(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
+	visible := make([]service.Group, 0, len(groups))
+	for _, group := range groups {
+		if !group.HideFromDashboardGroupStatus {
+			visible = append(visible, group)
+		}
+	}
+	if len(visible) == 0 {
+		response.Success(c, service.GroupMonitorList{AsOf: asOf, BucketSeconds: service.GroupMonitorBucketSeconds, Items: []service.GroupMonitorView{}})
+		return
+	}
 	rates, err := h.groupAccess.GetUserGroupRates(c.Request.Context(), subject.UserID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-	result, err := h.monitorService.ListGroupUserView(c.Request.Context(), groups, rates, asOf)
+	result, err := h.monitorService.ListGroupUserView(c.Request.Context(), visible, rates, asOf)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

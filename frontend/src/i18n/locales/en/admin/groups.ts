@@ -58,6 +58,8 @@ export default {
         rateMultiplier: 'Rate Multiplier',
         status: 'Status',
         exclusive: 'Exclusive Group',
+        hideDashboardGroupStatus: 'Hide from dashboard group status',
+        hideDashboardGroupStatusHint: 'Only affects the group status list on the right side of the dashboard. Probes and API key creation and use are unchanged.',
         rpmLimit: 'Requests Per Minute (RPM)',
         rpmLimitPlaceholder: '0 = unlimited',
         rpmLimitHint: 'Max requests per minute for each user in this group; 0 = unlimited. Once set, it takes over per-user rate limiting in this group (overrides the user-level rpm_limit fallback).'

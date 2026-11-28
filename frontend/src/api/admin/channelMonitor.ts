@@ -64,6 +64,7 @@ export interface ChannelMonitor {
   name: string
   provider: Provider
   api_mode: APIMode
+  stream_probe_enabled?: boolean
   endpoint: string
   api_key_masked: string
   /**
@@ -131,6 +132,7 @@ export interface CreateParams {
   name: string
   provider: Provider
   api_mode?: APIMode
+  stream_probe_enabled?: boolean
   /** 探活模式必填（可含路径前缀的 HTTPS base URL）；quota 模式可留空 */
   endpoint: string
   /** 探活模式必填；quota 模式可留空 */

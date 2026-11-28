@@ -85,6 +85,11 @@ func RateMultiplier(v float64) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldRateMultiplier, v))
 }
 
+// HideFromDashboardGroupStatus applies equality check predicate on the "hide_from_dashboard_group_status" field. It's identical to HideFromDashboardGroupStatusEQ.
+func HideFromDashboardGroupStatus(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldHideFromDashboardGroupStatus, v))
+}
+
 // PeakRateEnabled applies equality check predicate on the "peak_rate_enabled" field. It's identical to PeakRateEnabledEQ.
 func PeakRateEnabled(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldPeakRateEnabled, v))
@@ -573,6 +578,16 @@ func RateMultiplierLT(v float64) predicate.Group {
 // RateMultiplierLTE applies the LTE predicate on the "rate_multiplier" field.
 func RateMultiplierLTE(v float64) predicate.Group {
 	return predicate.Group(sql.FieldLTE(FieldRateMultiplier, v))
+}
+
+// HideFromDashboardGroupStatusEQ applies the EQ predicate on the "hide_from_dashboard_group_status" field.
+func HideFromDashboardGroupStatusEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldHideFromDashboardGroupStatus, v))
+}
+
+// HideFromDashboardGroupStatusNEQ applies the NEQ predicate on the "hide_from_dashboard_group_status" field.
+func HideFromDashboardGroupStatusNEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldHideFromDashboardGroupStatus, v))
 }
 
 // PeakRateEnabledEQ applies the EQ predicate on the "peak_rate_enabled" field.

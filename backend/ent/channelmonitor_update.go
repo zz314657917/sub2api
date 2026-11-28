@@ -222,6 +222,20 @@ func (_u *ChannelMonitorUpdate) ClearGroupName() *ChannelMonitorUpdate {
 	return _u
 }
 
+// SetStreamProbeEnabled sets the "stream_probe_enabled" field.
+func (_u *ChannelMonitorUpdate) SetStreamProbeEnabled(v bool) *ChannelMonitorUpdate {
+	_u.mutation.SetStreamProbeEnabled(v)
+	return _u
+}
+
+// SetNillableStreamProbeEnabled sets the "stream_probe_enabled" field if the given value is not nil.
+func (_u *ChannelMonitorUpdate) SetNillableStreamProbeEnabled(v *bool) *ChannelMonitorUpdate {
+	if v != nil {
+		_u.SetStreamProbeEnabled(*v)
+	}
+	return _u
+}
+
 // SetEnabled sets the "enabled" field.
 func (_u *ChannelMonitorUpdate) SetEnabled(v bool) *ChannelMonitorUpdate {
 	_u.mutation.SetEnabled(v)
@@ -637,6 +651,9 @@ func (_u *ChannelMonitorUpdate) sqlSave(ctx context.Context) (_node int, err err
 	if _u.mutation.GroupNameCleared() {
 		_spec.ClearField(channelmonitor.FieldGroupName, field.TypeString)
 	}
+	if value, ok := _u.mutation.StreamProbeEnabled(); ok {
+		_spec.SetField(channelmonitor.FieldStreamProbeEnabled, field.TypeBool, value)
+	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(channelmonitor.FieldEnabled, field.TypeBool, value)
 	}
@@ -1002,6 +1019,20 @@ func (_u *ChannelMonitorUpdateOne) SetNillableGroupName(v *string) *ChannelMonit
 // ClearGroupName clears the value of the "group_name" field.
 func (_u *ChannelMonitorUpdateOne) ClearGroupName() *ChannelMonitorUpdateOne {
 	_u.mutation.ClearGroupName()
+	return _u
+}
+
+// SetStreamProbeEnabled sets the "stream_probe_enabled" field.
+func (_u *ChannelMonitorUpdateOne) SetStreamProbeEnabled(v bool) *ChannelMonitorUpdateOne {
+	_u.mutation.SetStreamProbeEnabled(v)
+	return _u
+}
+
+// SetNillableStreamProbeEnabled sets the "stream_probe_enabled" field if the given value is not nil.
+func (_u *ChannelMonitorUpdateOne) SetNillableStreamProbeEnabled(v *bool) *ChannelMonitorUpdateOne {
+	if v != nil {
+		_u.SetStreamProbeEnabled(*v)
+	}
 	return _u
 }
 
@@ -1449,6 +1480,9 @@ func (_u *ChannelMonitorUpdateOne) sqlSave(ctx context.Context) (_node *ChannelM
 	}
 	if _u.mutation.GroupNameCleared() {
 		_spec.ClearField(channelmonitor.FieldGroupName, field.TypeString)
+	}
+	if value, ok := _u.mutation.StreamProbeEnabled(); ok {
+		_spec.SetField(channelmonitor.FieldStreamProbeEnabled, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(channelmonitor.FieldEnabled, field.TypeBool, value)

@@ -82,6 +82,11 @@ export async function status(id: number): Promise<UserMonitorDetail> {
 
 export type GroupMonitorStatus = 'operational' | 'partial' | 'failed' | 'unknown' | 'unmonitored'
 
+export interface GroupMonitorProbe {
+  checked_at: string
+  status: MonitorStatus
+}
+
 export interface UserGroupMonitorView {
   group_id: number
   name: string
@@ -94,7 +99,9 @@ export interface UserGroupMonitorView {
   peak_end: string
   peak_rate_multiplier: number
   status: GroupMonitorStatus
-  timeline: { start_at: string; end_at: string; status: GroupMonitorStatus }[]
+  timeline: (GroupMonitorProbe | { start_at: string; end_at: string; status: GroupMonitorStatus })[]
+  probe_metrics?: Partial<Record<'7d' | '15d' | '30d', { avg_first_token_ms: number | null }>> | null
+  cache_read_pct_24h?: number | null
   monitors: { monitor_id: number; name: string; traffic_channel_id: number }[]
   traffic_metrics: UserMonitorView['traffic_metrics']
 }

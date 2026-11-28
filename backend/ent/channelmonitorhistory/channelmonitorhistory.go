@@ -23,6 +23,8 @@ const (
 	FieldStatus = "status"
 	// FieldLatencyMs holds the string denoting the latency_ms field in the database.
 	FieldLatencyMs = "latency_ms"
+	// FieldProbeFirstTokenMs holds the string denoting the probe_first_token_ms field in the database.
+	FieldProbeFirstTokenMs = "probe_first_token_ms"
 	// FieldPingLatencyMs holds the string denoting the ping_latency_ms field in the database.
 	FieldPingLatencyMs = "ping_latency_ms"
 	// FieldMessage holds the string denoting the message field in the database.
@@ -51,6 +53,7 @@ var Columns = []string{
 	FieldModel,
 	FieldStatus,
 	FieldLatencyMs,
+	FieldProbeFirstTokenMs,
 	FieldPingLatencyMs,
 	FieldMessage,
 	FieldQuota,
@@ -70,6 +73,8 @@ func ValidColumn(column string) bool {
 var (
 	// ModelValidator is a validator for the "model" field. It is called by the builders before save.
 	ModelValidator func(string) error
+	// ProbeFirstTokenMsValidator is a validator for the "probe_first_token_ms" field. It is called by the builders before save.
+	ProbeFirstTokenMsValidator func(int) error
 	// DefaultMessage holds the default value on creation for the "message" field.
 	DefaultMessage string
 	// MessageValidator is a validator for the "message" field. It is called by the builders before save.
@@ -129,6 +134,11 @@ func ByStatus(opts ...sql.OrderTermOption) OrderOption {
 // ByLatencyMs orders the results by the latency_ms field.
 func ByLatencyMs(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldLatencyMs, opts...).ToFunc()
+}
+
+// ByProbeFirstTokenMs orders the results by the probe_first_token_ms field.
+func ByProbeFirstTokenMs(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldProbeFirstTokenMs, opts...).ToFunc()
 }
 
 // ByPingLatencyMs orders the results by the ping_latency_ms field.

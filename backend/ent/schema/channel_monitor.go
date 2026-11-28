@@ -77,6 +77,7 @@ func (ChannelMonitor) Fields() []ent.Field {
 			Optional().
 			Default("").
 			MaxLen(100),
+		field.Bool("stream_probe_enabled").Default(false),
 		field.Bool("enabled").
 			Default(true),
 		field.Int("interval_seconds").

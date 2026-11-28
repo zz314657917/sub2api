@@ -79,6 +79,8 @@ export default {
         jitterSeconds: '随机抖动 (± 秒)',
         jitterSecondsHint: '每次检测在间隔基础上正负随机偏移该秒数，0 表示固定间隔；需满足 间隔 - 抖动 ≥ 15 秒',
         enabled: '启用监控',
+        streamProbe: '测量探测首字耗时',
+        streamProbeHint: '将主模型的探活改为流式请求，不额外发送请求。请仅在渠道支持流式响应时开启。',
         kindRequired: '请选择供应商'
       },
       runResultTitle: '检测结果',

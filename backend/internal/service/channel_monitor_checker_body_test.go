@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -205,6 +206,112 @@ func answerFromChallengePrompt(prompt string) string {
 		return strconv.Itoa(left + right)
 	}
 	return strconv.Itoa(left - right)
+}
+
+func TestChannelMonitorStreamTerminalBoundary(t *testing.T) {
+	chatDelta := `data: {"choices":[{"delta":{"content":"42"}}]}` + "\n\n"
+	chatStop := `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}` + "\n\n"
+	chatDone := "data: [DONE]\n\n"
+	usage := `data: {"choices":[],"usage":{"completion_tokens":1}}` + "\n\n"
+	responseDone := `data: {"type":"response.completed","response":{"status":"completed"}}` + "\n\n"
+	responseDelta := `data: {"type":"response.output_text.delta","delta":"42"}` + "\n\n"
+	for _, tc := range []struct {
+		name, mode, stream, want string
+		wantError                bool
+	}{
+		{name: "chat ignores content after done", stream: chatDone + chatDelta},
+		{name: "chat ignores content after stop", stream: chatStop + usage + chatDelta},
+		{name: "chat stop with usage and clean EOF", stream: chatDelta + chatStop + usage, want: "42"},
+		{name: "responses ignores content after completion", mode: MonitorAPIModeResponses, stream: responseDone + responseDelta},
+		{name: "responses requires a completed status", mode: MonitorAPIModeResponses, stream: responseDelta + "data: {\"type\":\"response.completed\",\"response\":{}}\n\n", wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text, sample, err := readMonitorStream(strings.NewReader(tc.stream), tc.mode, time.Now())
+			if text != tc.want || (sample != nil) != (tc.want != "") || (err != nil) != tc.wantError {
+				t.Fatalf("unexpected terminal result: text=%q sample=%v err=%v", text, sample, err)
+			}
+		})
+	}
+}
+
+func TestChannelMonitorStreamProbe(t *testing.T) {
+	for _, tc := range []struct{ provider, mode, scenario string }{
+		{MonitorProviderOpenAI, MonitorAPIModeResponses, "stream"},
+		{MonitorProviderOpenAI, "", "stream"}, {MonitorProviderGrok, "", "stream"},
+		{MonitorProviderKimi, "", "stream"}, {MonitorProviderZhipu, "", "stream"},
+		{MonitorProviderDeepseek, "", "stream"}, {MonitorProviderMiniMax, "", "stream"},
+		{MonitorProviderOpenAI, "", "truncated"}, {MonitorProviderOpenAI, "", "mismatch"},
+		{MonitorProviderOpenAI, "", "json"}, {MonitorProviderOpenAI, "", "redirect"},
+	} {
+		t.Run(tc.provider+"/"+tc.mode+"/"+tc.scenario, func(t *testing.T) {
+			swapMonitorHTTPClient(t)
+			calls := make(chan bool, 4)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Stream   bool   `json:"stream"`
+					Input    string `json:"input"`
+					Messages []struct{ Content string }
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					http.Error(w, "invalid", 400)
+					return
+				}
+				calls <- req.Stream
+				if tc.scenario == "redirect" {
+					http.Redirect(w, r, "/redirected", http.StatusTemporaryRedirect)
+					return
+				}
+				prompt := req.Input
+				if len(req.Messages) > 0 {
+					prompt = req.Messages[0].Content
+				}
+				answer := answerFromChallengePrompt(prompt)
+				if tc.scenario == "json" {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, answer)
+					return
+				}
+				if tc.scenario == "mismatch" {
+					answer = "invalid"
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				if tc.mode == MonitorAPIModeResponses {
+					fmt.Fprintf(w, "data: {\"type\":\"response.reasoning_text.delta\",\"delta\":\"ignore\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":%q}\n\n", answer)
+				} else {
+					fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"ignore\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", answer)
+				}
+				w.(http.Flusher).Flush()
+				time.Sleep(35 * time.Millisecond)
+				if tc.scenario == "truncated" {
+					return
+				}
+				if tc.mode == MonitorAPIModeResponses {
+					fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+				} else {
+					fmt.Fprint(w, "data: [DONE]\n\n")
+				}
+			}))
+			defer server.Close()
+			res := runCheckForModel(context.Background(), tc.provider, server.URL, "test-key", "test", &CheckOptions{APIMode: tc.mode, StreamProbeEnabled: true})
+			if len(calls) != 1 || !<-calls {
+				t.Fatalf("expected one streaming POST")
+			}
+			switch tc.scenario {
+			case "stream":
+				if res.Status != MonitorStatusOperational || res.ProbeFirstTokenMs == nil || *res.ProbeFirstTokenMs >= *res.LatencyMs {
+					t.Fatalf("invalid stream sample: %+v", res)
+				}
+			case "json":
+				if res.Status != MonitorStatusOperational || res.ProbeFirstTokenMs != nil {
+					t.Fatalf("invalid JSON fallback: %+v", res)
+				}
+			default:
+				if res.Status == MonitorStatusOperational || res.ProbeFirstTokenMs != nil {
+					t.Fatalf("incorrect successful sample: %+v", res)
+				}
+			}
+		})
+	}
 }
 
 func TestRunCheckForModel_OpenAI_DefaultChatRequest(t *testing.T) {

@@ -60,27 +60,10 @@
             :items="loading ? [] : items"
             :window="currentWindow"
             :loading="loading"
-            @group-click="openGroup"
           />
         </section>
       </div>
     </div>
-
-    <BaseDialog :show="!!selectedGroup && !showDetail" :title="selectedGroup?.name ?? ''" @close="selectedGroup = null">
-      <p v-if="!selectedGroup?.monitors.length" class="py-4 text-sm text-gray-500">{{ t('channelStatus.groups.noMonitors') }}</p>
-      <ul v-else class="divide-y divide-gray-100 dark:divide-dark-700">
-        <li v-for="monitor in selectedGroup.monitors" :key="monitor.monitor_id">
-          <button type="button" class="w-full rounded px-3 py-3 text-left hover:bg-gray-50 dark:hover:bg-dark-700" @click="openDetail(monitor)">{{ monitor.name }}</button>
-        </li>
-      </ul>
-    </BaseDialog>
-    <MonitorDetailDialog
-      :show="showDetail"
-      :group-id="selectedGroup?.group_id"
-      :monitor-id="detailTarget?.monitor_id ?? null"
-      :title="detailTitle"
-      @close="closeDetail"
-    />
   </section>
 </template>
 
@@ -102,8 +85,6 @@ import MonitorHero, {
 } from '@/components/user/monitor/MonitorHero.vue'
 import AccountCapacityPools from '@/components/user/monitor/AccountCapacityPools.vue'
 import GroupMonitorList from '@/components/user/monitor/GroupMonitorList.vue'
-import BaseDialog from '@/components/common/BaseDialog.vue'
-import MonitorDetailDialog from '@/components/user/MonitorDetailDialog.vue'
 import { DEFAULT_INTERVAL_SECONDS, STATUS_OPERATIONAL } from '@/constants/channelMonitor'
 import { useAutoRefresh } from '@/composables/useAutoRefresh'
 
@@ -117,9 +98,6 @@ const listFailed = ref(false)
 const capacityLoading = ref(false)
 const capacityPools = ref<UserAccountCapacityPools | null>(null)
 const currentWindow = ref<MonitorWindow>('7d')
-const showDetail = ref(false)
-const selectedGroup = ref<UserGroupMonitorView | null>(null)
-const detailTarget = ref<UserGroupMonitorView['monitors'][number] | null>(null)
 
 let abortController: AbortController | null = null
 let capacityAbortController: AbortController | null = null
@@ -144,10 +122,6 @@ const summary = computed(() => {
   if (listFailed.value) return t('channelStatus.loadError')
   if (!items.value.length) return t('channelStatus.groups.empty')
   return t('channelStatus.summary', { total: items.value.length, abnormal: abnormalCount.value })
-})
-
-const detailTitle = computed(() => {
-  return detailTarget.value?.name || t('channelStatus.detailTitle')
 })
 
 const accountShareEnabled = computed(() => appStore.cachedPublicSettings?.account_share_enabled !== false)
@@ -181,12 +155,6 @@ async function reload(silent = false) {
     const res = await listChannelMonitorViews({ signal: ctrl.signal })
     if (ctrl.signal.aborted || abortController !== ctrl) return
     items.value = res.items || []
-    if (selectedGroup.value) {
-      selectedGroup.value = items.value.find(item => item.group_id === selectedGroup.value?.group_id) ?? null
-      if (!selectedGroup.value || (detailTarget.value && !selectedGroup.value.monitors.some(monitor => monitor.monitor_id === detailTarget.value?.monitor_id))) {
-        closeDetail()
-      }
-    }
     listFailed.value = false
     return true
   } catch (err: unknown) {
@@ -231,24 +199,6 @@ async function loadCapacityPools(silent = false) {
 async function refresh(silent = false) {
   if (unmounted) return
   await Promise.all([reload(silent), loadCapacityPools(silent)])
-}
-
-// ── Handlers ──
-
-function openGroup(row: UserGroupMonitorView) {
-  selectedGroup.value = row
-  showDetail.value = false
-  detailTarget.value = null
-}
-
-function openDetail(row: UserGroupMonitorView['monitors'][number]) {
-  detailTarget.value = row
-  showDetail.value = true
-}
-
-function closeDetail() {
-  showDetail.value = false
-  detailTarget.value = null
 }
 
 function hasVisibleCapacityPool(pool: UserAccountCapacityPool | null | undefined): boolean {

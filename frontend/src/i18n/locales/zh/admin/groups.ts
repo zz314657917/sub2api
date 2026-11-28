@@ -55,6 +55,8 @@ export default {
         rateMultiplier: '费率倍数',
         status: '状态',
         exclusive: '专属分组',
+        hideDashboardGroupStatus: '在仪表盘分组状态中隐藏',
+        hideDashboardGroupStatusHint: '只影响仪表盘右侧的分组状态列表，不会停止探测，也不影响密钥的创建或使用。',
         nameLabel: '分组名称',
         namePlaceholder: '请输入分组名称',
         descriptionLabel: '描述',

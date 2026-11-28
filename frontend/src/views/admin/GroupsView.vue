@@ -662,6 +662,14 @@
           </div>
         </div>
 
+        <div>
+          <div class="flex items-center gap-3">
+            <Toggle v-model="createForm.hide_from_dashboard_group_status" data-testid="create-hide-dashboard-group-status" aria-labelledby="create-hide-dashboard-group-status-label" aria-describedby="create-hide-dashboard-group-status-hint" />
+            <span id="create-hide-dashboard-group-status-label" class="input-label mb-0">{{ t("admin.groups.form.hideDashboardGroupStatus") }}</span>
+          </div>
+          <p id="create-hide-dashboard-group-status-hint" class="input-hint">{{ t("admin.groups.form.hideDashboardGroupStatusHint") }}</p>
+        </div>
+
         <!-- Subscription Configuration -->
         <div class="mt-4 border-t pt-4">
           <div>
@@ -2263,6 +2271,13 @@
           <label class="input-label">{{ t("admin.groups.form.status") }}</label>
           <Select v-model="editForm.status" :options="editStatusOptions" />
         </div>
+        <div>
+          <div class="flex items-center gap-3">
+            <Toggle v-model="editForm.hide_from_dashboard_group_status" data-testid="edit-hide-dashboard-group-status" aria-labelledby="edit-hide-dashboard-group-status-label" aria-describedby="edit-hide-dashboard-group-status-hint" />
+            <span id="edit-hide-dashboard-group-status-label" class="input-label mb-0">{{ t("admin.groups.form.hideDashboardGroupStatus") }}</span>
+          </div>
+          <p id="edit-hide-dashboard-group-status-hint" class="input-hint">{{ t("admin.groups.form.hideDashboardGroupStatusHint") }}</p>
+        </div>
 
         <!-- Subscription Configuration -->
         <div class="mt-4 border-t pt-4">
@@ -3840,6 +3855,7 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import EmptyState from "@/components/common/EmptyState.vue";
 import Select from "@/components/common/Select.vue";
+import Toggle from "@/components/common/Toggle.vue";
 import PlatformIcon from "@/components/common/PlatformIcon.vue";
 import Icon from "@/components/icons/Icon.vue";
 import GroupRateMultipliersModal from "@/components/admin/group/GroupRateMultipliersModal.vue";
@@ -4193,6 +4209,7 @@ const createForm = reactive({
   routing_scope: "inference" as GroupRoutingScope,
   rate_multiplier: 1.0,
   is_exclusive: false,
+  hide_from_dashboard_group_status: false,
   access_mode: "normal" as GroupAccessMode,
   subscription_type: "standard" as SubscriptionType,
   daily_limit_usd: null as number | null,
@@ -4536,6 +4553,7 @@ const editForm = reactive({
   routing_scope: "inference" as GroupRoutingScope,
   rate_multiplier: 1.0,
   is_exclusive: false,
+  hide_from_dashboard_group_status: false,
   status: "active" as "active" | "inactive",
   access_mode: "normal" as GroupAccessMode,
   subscription_type: "standard" as SubscriptionType,
@@ -5193,6 +5211,7 @@ const closeCreateModal = () => {
   createForm.routing_scope = "inference";
   createForm.rate_multiplier = 1.0;
   createForm.is_exclusive = false;
+  createForm.hide_from_dashboard_group_status = false;
   createForm.access_mode = "normal";
   createForm.subscription_type = "standard";
   createForm.daily_limit_usd = null;
@@ -5430,6 +5449,7 @@ const handleEdit = async (group: AdminGroup) => {
   editForm.routing_scope = group.routing_scope || "inference";
   editForm.rate_multiplier = group.rate_multiplier;
   editForm.is_exclusive = group.is_exclusive;
+  editForm.hide_from_dashboard_group_status = group.hide_from_dashboard_group_status === true;
   editForm.status = group.status;
   editForm.access_mode = group.access_mode || "normal";
   editForm.subscription_type = group.subscription_type || "standard";

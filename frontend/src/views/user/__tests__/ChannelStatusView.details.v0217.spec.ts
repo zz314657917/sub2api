@@ -45,8 +45,7 @@ function mountView() {
           <button class="refresh" @click="$emit('refresh')" />
         </div>`,
       },
-      GroupMonitorList: { props: ['items', 'window', 'loading'], emits: ['groupClick'], template: '<output v-for="item in items" :key="item.group_id" @click="$emit(\'groupClick\', item)">{{ item.name }} {{ window }}</output>' },
-      BaseDialog: { props: ['show'], template: '<section v-if="show"><slot /></section>' },
+      GroupMonitorList: { props: ['items', 'window', 'loading'], template: '<output v-for="item in items" :key="item.group_id">{{ item.name }} {{ window }}</output>' },
     } },
   })
 }
@@ -118,7 +117,7 @@ describe('UserDashboardChannelStatus', () => {
     expect(wrapper.find('.fifteen').exists()).toBe(false)
   })
 
-  it('switches all windows locally, refreshes the list, and opens the selected detail on demand', async () => {
+  it('switches all windows locally and refreshes the read-only list', async () => {
     mocks.list.mockResolvedValue({ items: [{ ...item, extra_models: [{ model: 'extra' }] }] })
     const wrapper = mountView()
     await flushPromises()
@@ -134,13 +133,9 @@ describe('UserDashboardChannelStatus', () => {
     expect(mocks.capacity).toHaveBeenCalledTimes(3)
     expect(mocks.status).not.toHaveBeenCalled()
     await wrapper.get('output').trigger('click')
-    const dialog = wrapper.getComponent(MonitorDetailDialog)
-    expect(dialog.props('show')).toBe(false)
-    await wrapper.get('li button').trigger('click')
-    expect(dialog.props()).toMatchObject({ show: true, groupId: 101, monitorId: 1, title: 'Channel' })
-    dialog.vm.$emit('close')
-    await flushPromises()
-    expect(dialog.props('show')).toBe(false)
+    expect(wrapper.findComponent(MonitorDetailDialog).exists()).toBe(false)
+    expect(wrapper.find('li button').exists()).toBe(false)
+    expect(mocks.status).not.toHaveBeenCalled()
   })
 
   it.each(['list', 'capacity'])('pauses while the initial %s load is pending', async (pending) => {

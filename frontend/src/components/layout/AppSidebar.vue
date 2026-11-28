@@ -555,9 +555,6 @@ function buildSelfNavItems(withDashboard: boolean): NavItem[] {
     { path: '/leaderboard', label: t('nav.leaderboard'), icon: TrophyIcon, hideInSimpleMode: true, featureFlag: flagLeaderboard },
     { path: '/available-channels', label: t('nav.availableChannels'), icon: ChannelIcon, hideInSimpleMode: true, featureFlag: flagAvailableChannels },
   ]
-  if (!withDashboard) {
-    usageStatusItems.push({ path: '/dashboard?section=monitor', label: t('nav.channelStatus'), icon: SignalIcon, featureFlag: flagChannelMonitor })
-  }
   const primarySelfItems: NavItem[] = [
     { path: '/chat-images', label: t('nav.chatImageCreator'), icon: ChatIcon, hideInSimpleMode: true, openInNewTab: true, action: 'studioBridgeLaunch' },
     { path: '/keys', label: t('nav.apiKeys'), icon: KeyIcon },

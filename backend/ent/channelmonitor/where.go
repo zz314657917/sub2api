@@ -110,6 +110,11 @@ func GroupName(v string) predicate.ChannelMonitor {
 	return predicate.ChannelMonitor(sql.FieldEQ(FieldGroupName, v))
 }
 
+// StreamProbeEnabled applies equality check predicate on the "stream_probe_enabled" field. It's identical to StreamProbeEnabledEQ.
+func StreamProbeEnabled(v bool) predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldEQ(FieldStreamProbeEnabled, v))
+}
+
 // Enabled applies equality check predicate on the "enabled" field. It's identical to EnabledEQ.
 func Enabled(v bool) predicate.ChannelMonitor {
 	return predicate.ChannelMonitor(sql.FieldEQ(FieldEnabled, v))
@@ -808,6 +813,16 @@ func GroupNameEqualFold(v string) predicate.ChannelMonitor {
 // GroupNameContainsFold applies the ContainsFold predicate on the "group_name" field.
 func GroupNameContainsFold(v string) predicate.ChannelMonitor {
 	return predicate.ChannelMonitor(sql.FieldContainsFold(FieldGroupName, v))
+}
+
+// StreamProbeEnabledEQ applies the EQ predicate on the "stream_probe_enabled" field.
+func StreamProbeEnabledEQ(v bool) predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldEQ(FieldStreamProbeEnabled, v))
+}
+
+// StreamProbeEnabledNEQ applies the NEQ predicate on the "stream_probe_enabled" field.
+func StreamProbeEnabledNEQ(v bool) predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldNEQ(FieldStreamProbeEnabled, v))
 }
 
 // EnabledEQ applies the EQ predicate on the "enabled" field.

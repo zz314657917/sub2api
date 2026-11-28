@@ -745,6 +745,7 @@ export interface Group {
 }
 
 export interface AdminGroup extends Group {
+  hide_from_dashboard_group_status?: boolean
   // Older group responses omit this flag; forms default to false.
   force_openai_fast?: boolean
   force_openai_ultrafast?: boolean
@@ -878,6 +879,7 @@ export interface CreateGroupRequest {
   platform?: GroupPlatform
   rate_multiplier?: number
   is_exclusive?: boolean
+  hide_from_dashboard_group_status?: boolean
   access_mode?: GroupAccessMode
   subscription_type?: SubscriptionType
   routing_scope?: GroupRoutingScope
@@ -924,6 +926,7 @@ export interface UpdateGroupRequest {
   platform?: GroupPlatform
   rate_multiplier?: number
   is_exclusive?: boolean
+  hide_from_dashboard_group_status?: boolean
   access_mode?: GroupAccessMode
   status?: 'active' | 'inactive'
   subscription_type?: SubscriptionType

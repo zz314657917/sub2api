@@ -2,9 +2,10 @@ export default {
     title: '分组状态',
     summary: '共 {total} 个分组，{abnormal} 个非正常',
     groups: {
-      name: '分组', history: '历史 · 20 格',
-      firstTokenHint: '最近 {window}，此分组真实请求平均首字耗时：{value}',
-      cacheHint: '最近 {window}，此分组真实请求缓存读取占比：{value}',
+      name: '分组', history: '最近 20 次探测',
+      firstTokenHint: '最近 {window}，此分组关联监控的流式探测平均首字耗时：{value}',
+      cacheHint: '最近 24 小时，此分组真实请求缓存读取占比：{value}',
+      probeStatus: { operational: '正常', degraded: '响应慢', failed: '失败', error: '错误' },
       empty: '暂无可用分组', emptyHint: '此处仅显示当前账号可用于创建密钥的分组。',
       viewChannels: '查看 {name} 的渠道', createKey: '为 {name} 创建密钥',
       noMonitors: '该分组暂无启用的关联渠道监控，无法判断可用性。',

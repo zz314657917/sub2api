@@ -12,8 +12,9 @@ import (
 )
 
 type groupMonitorAccessStub struct {
-	groups []service.Group
-	userID int64
+	groups    []service.Group
+	userID    int64
+	rateCalls int
 }
 
 func (a *groupMonitorAccessStub) GetAvailableGroups(_ context.Context, id int64) ([]service.Group, error) {
@@ -21,6 +22,7 @@ func (a *groupMonitorAccessStub) GetAvailableGroups(_ context.Context, id int64)
 	return a.groups, nil
 }
 func (a *groupMonitorAccessStub) GetUserGroupRates(context.Context, int64) (map[int64]float64, error) {
+	a.rateCalls++
 	return nil, nil
 }
 func TestGroupMonitorDetailRejectsOtherUsersGroupBeforeLookup(t *testing.T) {
@@ -43,11 +45,12 @@ func TestGroupMonitorListEmptyAuthorizedUniverse(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest("GET", "/", nil)
 	c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 42})
-	access := &groupMonitorAccessStub{}
-	h := &ChannelMonitorUserHandler{groupAccess: access, monitorService: service.NewChannelMonitorService(nil, nil)}
+	access := &groupMonitorAccessStub{groups: []service.Group{{ID: 17, HideFromDashboardGroupStatus: true}}}
+	h := &ChannelMonitorUserHandler{groupAccess: access}
 	h.ListGroups(c)
 	require.Equal(t, 200, w.Code)
 	require.Equal(t, int64(42), access.userID)
+	require.Zero(t, access.rateCalls)
 	require.Contains(t, w.Body.String(), `"items":[]`)
 	require.NotContains(t, w.Body.String(), "api_key")
 	require.NotContains(t, w.Body.String(), "account")

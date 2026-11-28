@@ -159,6 +159,20 @@ func (_c *ChannelMonitorCreate) SetNillableGroupName(v *string) *ChannelMonitorC
 	return _c
 }
 
+// SetStreamProbeEnabled sets the "stream_probe_enabled" field.
+func (_c *ChannelMonitorCreate) SetStreamProbeEnabled(v bool) *ChannelMonitorCreate {
+	_c.mutation.SetStreamProbeEnabled(v)
+	return _c
+}
+
+// SetNillableStreamProbeEnabled sets the "stream_probe_enabled" field if the given value is not nil.
+func (_c *ChannelMonitorCreate) SetNillableStreamProbeEnabled(v *bool) *ChannelMonitorCreate {
+	if v != nil {
+		_c.SetStreamProbeEnabled(*v)
+	}
+	return _c
+}
+
 // SetEnabled sets the "enabled" field.
 func (_c *ChannelMonitorCreate) SetEnabled(v bool) *ChannelMonitorCreate {
 	_c.mutation.SetEnabled(v)
@@ -361,6 +375,10 @@ func (_c *ChannelMonitorCreate) defaults() {
 		v := channelmonitor.DefaultGroupName
 		_c.mutation.SetGroupName(v)
 	}
+	if _, ok := _c.mutation.StreamProbeEnabled(); !ok {
+		v := channelmonitor.DefaultStreamProbeEnabled
+		_c.mutation.SetStreamProbeEnabled(v)
+	}
 	if _, ok := _c.mutation.Enabled(); !ok {
 		v := channelmonitor.DefaultEnabled
 		_c.mutation.SetEnabled(v)
@@ -450,6 +468,9 @@ func (_c *ChannelMonitorCreate) check() error {
 		if err := channelmonitor.GroupNameValidator(v); err != nil {
 			return &ValidationError{Name: "group_name", err: fmt.Errorf(`ent: validator failed for field "ChannelMonitor.group_name": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.StreamProbeEnabled(); !ok {
+		return &ValidationError{Name: "stream_probe_enabled", err: errors.New(`ent: missing required field "ChannelMonitor.stream_probe_enabled"`)}
 	}
 	if _, ok := _c.mutation.Enabled(); !ok {
 		return &ValidationError{Name: "enabled", err: errors.New(`ent: missing required field "ChannelMonitor.enabled"`)}
@@ -562,6 +583,10 @@ func (_c *ChannelMonitorCreate) createSpec() (*ChannelMonitor, *sqlgraph.CreateS
 	if value, ok := _c.mutation.GroupName(); ok {
 		_spec.SetField(channelmonitor.FieldGroupName, field.TypeString, value)
 		_node.GroupName = value
+	}
+	if value, ok := _c.mutation.StreamProbeEnabled(); ok {
+		_spec.SetField(channelmonitor.FieldStreamProbeEnabled, field.TypeBool, value)
+		_node.StreamProbeEnabled = value
 	}
 	if value, ok := _c.mutation.Enabled(); ok {
 		_spec.SetField(channelmonitor.FieldEnabled, field.TypeBool, value)
@@ -867,6 +892,18 @@ func (u *ChannelMonitorUpsert) UpdateGroupName() *ChannelMonitorUpsert {
 // ClearGroupName clears the value of the "group_name" field.
 func (u *ChannelMonitorUpsert) ClearGroupName() *ChannelMonitorUpsert {
 	u.SetNull(channelmonitor.FieldGroupName)
+	return u
+}
+
+// SetStreamProbeEnabled sets the "stream_probe_enabled" field.
+func (u *ChannelMonitorUpsert) SetStreamProbeEnabled(v bool) *ChannelMonitorUpsert {
+	u.Set(channelmonitor.FieldStreamProbeEnabled, v)
+	return u
+}
+
+// UpdateStreamProbeEnabled sets the "stream_probe_enabled" field to the value that was provided on create.
+func (u *ChannelMonitorUpsert) UpdateStreamProbeEnabled() *ChannelMonitorUpsert {
+	u.SetExcluded(channelmonitor.FieldStreamProbeEnabled)
 	return u
 }
 
@@ -1259,6 +1296,20 @@ func (u *ChannelMonitorUpsertOne) UpdateGroupName() *ChannelMonitorUpsertOne {
 func (u *ChannelMonitorUpsertOne) ClearGroupName() *ChannelMonitorUpsertOne {
 	return u.Update(func(s *ChannelMonitorUpsert) {
 		s.ClearGroupName()
+	})
+}
+
+// SetStreamProbeEnabled sets the "stream_probe_enabled" field.
+func (u *ChannelMonitorUpsertOne) SetStreamProbeEnabled(v bool) *ChannelMonitorUpsertOne {
+	return u.Update(func(s *ChannelMonitorUpsert) {
+		s.SetStreamProbeEnabled(v)
+	})
+}
+
+// UpdateStreamProbeEnabled sets the "stream_probe_enabled" field to the value that was provided on create.
+func (u *ChannelMonitorUpsertOne) UpdateStreamProbeEnabled() *ChannelMonitorUpsertOne {
+	return u.Update(func(s *ChannelMonitorUpsert) {
+		s.UpdateStreamProbeEnabled()
 	})
 }
 
@@ -1841,6 +1892,20 @@ func (u *ChannelMonitorUpsertBulk) UpdateGroupName() *ChannelMonitorUpsertBulk {
 func (u *ChannelMonitorUpsertBulk) ClearGroupName() *ChannelMonitorUpsertBulk {
 	return u.Update(func(s *ChannelMonitorUpsert) {
 		s.ClearGroupName()
+	})
+}
+
+// SetStreamProbeEnabled sets the "stream_probe_enabled" field.
+func (u *ChannelMonitorUpsertBulk) SetStreamProbeEnabled(v bool) *ChannelMonitorUpsertBulk {
+	return u.Update(func(s *ChannelMonitorUpsert) {
+		s.SetStreamProbeEnabled(v)
+	})
+}
+
+// UpdateStreamProbeEnabled sets the "stream_probe_enabled" field to the value that was provided on create.
+func (u *ChannelMonitorUpsertBulk) UpdateStreamProbeEnabled() *ChannelMonitorUpsertBulk {
+	return u.Update(func(s *ChannelMonitorUpsert) {
+		s.UpdateStreamProbeEnabled()
 	})
 }
 

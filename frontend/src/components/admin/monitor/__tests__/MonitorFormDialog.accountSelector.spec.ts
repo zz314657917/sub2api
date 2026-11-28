@@ -161,6 +161,32 @@ describe('MonitorFormDialog linked account selector', () => {
     monitorUpdate.mockReset().mockResolvedValue({})
   })
 
+  it('defaults legacy monitors to non-streaming and persists an explicit opt-in', async () => {
+    const wrapper = mountDialog(makeMonitor({ api_mode: 'responses' }))
+    const selector = '[aria-label="admin.channelMonitor.form.streamProbe"]'
+    const toggle = wrapper.findAllComponents({ name: 'Toggle' }).find(component => component.attributes('aria-label') === 'admin.channelMonitor.form.streamProbe')!
+    expect(wrapper.find(selector).exists()).toBe(true)
+    expect(toggle.props('modelValue')).toBe(false)
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    await flushPromises()
+    expect(monitorUpdate).toHaveBeenLastCalledWith(42, expect.objectContaining({ stream_probe_enabled: false }))
+    toggle.vm.$emit('update:modelValue', true)
+    await nextTick()
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    await flushPromises()
+    expect(monitorUpdate).toHaveBeenLastCalledWith(42, expect.objectContaining({ stream_probe_enabled: true }))
+  })
+
+  it.each<Partial<ChannelMonitor>>([
+    { provider: 'anthropic' }, { provider: 'gemini' }, { body_override_mode: 'replace' },
+  ])('hides and disables the streaming flag for unsupported settings %p', async (overrides) => {
+    const wrapper = mountDialog(makeMonitor({ stream_probe_enabled: true, ...overrides }))
+    expect(wrapper.find('[aria-label="admin.channelMonitor.form.streamProbe"]').exists()).toBe(false)
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    await flushPromises()
+    expect(monitorUpdate).toHaveBeenLastCalledWith(42, expect.objectContaining({ stream_probe_enabled: false }))
+  })
+
   it('never infers a traffic channel from a matching monitor ID or name; links only the selected channel', async () => {
     const wrapper = mountDialog(makeMonitor())
     await flushPromises()

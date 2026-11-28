@@ -223,19 +223,20 @@ type AdminBoundAuthIdentityChannel struct {
 }
 
 type CreateGroupInput struct {
-	Name                      string
-	Description               string
-	Platform                  string
-	RateMultiplier            float64
-	IsExclusive               bool
-	AccessMode                string
-	SubscriptionType          string   // standard/subscription
-	RoutingScope              string   // inference/image/video/embedding
-	DailyLimitUSD             *float64 // 日限额 (USD)
-	WeeklyLimitUSD            *float64 // 周限额 (USD)
-	MonthlyLimitUSD           *float64 // 月限额 (USD)
-	LongContextPricingEnabled *bool
-	ModelPricing              []ChannelModelPricing
+	HideFromDashboardGroupStatus bool
+	Name                         string
+	Description                  string
+	Platform                     string
+	RateMultiplier               float64
+	IsExclusive                  bool
+	AccessMode                   string
+	SubscriptionType             string   // standard/subscription
+	RoutingScope                 string   // inference/image/video/embedding
+	DailyLimitUSD                *float64 // 日限额 (USD)
+	WeeklyLimitUSD               *float64 // 周限额 (USD)
+	MonthlyLimitUSD              *float64 // 月限额 (USD)
+	LongContextPricingEnabled    *bool
+	ModelPricing                 []ChannelModelPricing
 	// 图片生成计费配置（仅 antigravity 平台使用）
 	AllowImageGeneration bool
 	ImageRateIndependent bool
@@ -276,20 +277,21 @@ type CreateGroupInput struct {
 }
 
 type UpdateGroupInput struct {
-	Name                      string
-	Description               *string
-	Platform                  string
-	RateMultiplier            *float64 // 使用指针以支持设置为0
-	IsExclusive               *bool
-	AccessMode                *string
-	Status                    string
-	SubscriptionType          string   // standard/subscription
-	RoutingScope              string   // inference/image/video/embedding
-	DailyLimitUSD             *float64 // 日限额 (USD)
-	WeeklyLimitUSD            *float64 // 周限额 (USD)
-	MonthlyLimitUSD           *float64 // 月限额 (USD)
-	LongContextPricingEnabled *bool
-	ModelPricing              *[]ChannelModelPricing
+	HideFromDashboardGroupStatus *bool
+	Name                         string
+	Description                  *string
+	Platform                     string
+	RateMultiplier               *float64 // 使用指针以支持设置为0
+	IsExclusive                  *bool
+	AccessMode                   *string
+	Status                       string
+	SubscriptionType             string   // standard/subscription
+	RoutingScope                 string   // inference/image/video/embedding
+	DailyLimitUSD                *float64 // 日限额 (USD)
+	WeeklyLimitUSD               *float64 // 周限额 (USD)
+	MonthlyLimitUSD              *float64 // 月限额 (USD)
+	LongContextPricingEnabled    *bool
+	ModelPricing                 *[]ChannelModelPricing
 	// 图片生成计费配置（仅 antigravity 平台使用）
 	AllowImageGeneration *bool
 	ImageRateIndependent *bool
@@ -2224,6 +2226,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		ImageRateIndependent:            input.ImageRateIndependent,
 		ImageRateMultiplier:             imageRateMultiplier,
 		PeakRateEnabled:                 peakRateEnabled,
+		HideFromDashboardGroupStatus:    input.HideFromDashboardGroupStatus,
 		PeakStart:                       peakStart,
 		PeakEnd:                         peakEnd,
 		PeakRateMultiplier:              peakRateMultiplier,
@@ -2486,6 +2489,9 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 			return nil, errors.New("image_rate_multiplier must be >= 0")
 		}
 		group.ImageRateMultiplier = *input.ImageRateMultiplier
+	}
+	if input.HideFromDashboardGroupStatus != nil {
+		group.HideFromDashboardGroupStatus = *input.HideFromDashboardGroupStatus
 	}
 	if input.PeakRateEnabled != nil {
 		group.PeakRateEnabled = *input.PeakRateEnabled

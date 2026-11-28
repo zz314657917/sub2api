@@ -2,9 +2,10 @@ export default {
     title: 'Group Status',
     summary: '{total} groups · {abnormal} not operational',
     groups: {
-      name: 'Group', history: 'History · 20 slots',
-      firstTokenHint: 'Average time to first token for real requests in this group over {window}: {value}',
-      cacheHint: 'Cache read percentage for real requests in this group over {window}: {value}',
+      name: 'Group', history: 'Last 20 probes',
+      firstTokenHint: 'Average time to first token from this group’s linked streaming probes over {window}: {value}',
+      cacheHint: 'Cache read percentage for real requests in this group over the last 24 hours: {value}',
+      probeStatus: { operational: 'Operational', degraded: 'Slow response', failed: 'Failed', error: 'Error' },
       empty: 'No available groups', emptyHint: 'Only groups this account can use to create keys are shown.',
       viewChannels: 'View channels for {name}', createKey: 'Create a key for {name}',
       noMonitors: 'This group has no enabled linked channel monitors; availability is unknown.',

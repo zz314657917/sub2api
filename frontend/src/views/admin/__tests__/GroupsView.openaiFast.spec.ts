@@ -150,6 +150,33 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
+describe('mounted group dashboard visibility', () => {
+  it.each([false, true])('defaults to visible and submits hidden=%s on create', async (hidden) => {
+    const view = await openCreate()
+    const toggle = view.get('[data-testid="create-hide-dashboard-group-status"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    expect(view.text()).toContain('admin.groups.form.hideDashboardGroupStatusHint')
+    if (hidden) await toggle.trigger('click')
+    await save(view, 'create')
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ hide_from_dashboard_group_status: hidden }))
+  })
+
+  it('shows the stored hidden state and sends explicit false on restore', async () => {
+    const source = { ...group('gemini'), hide_from_dashboard_group_status: true }
+    const view = await openEdit(source)
+    const toggle = view.get('[data-testid="edit-hide-dashboard-group-status"]')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    await toggle.trigger('click')
+    await save(view, 'edit')
+    expect(api.update).toHaveBeenCalledWith(source.id, expect.objectContaining({ hide_from_dashboard_group_status: false }))
+  })
+
+  it('treats a legacy admin response without a visibility field as visible', async () => {
+    const view = await openEdit(group())
+    expect(view.get('[data-testid="edit-hide-dashboard-group-status"]').attributes('aria-checked')).toBe('false')
+  })
+})
+
 describe('mounted group Fast create/save', () => {
   it('defaults off and clicks Save to send false', async () => {
     const view = await openCreate()

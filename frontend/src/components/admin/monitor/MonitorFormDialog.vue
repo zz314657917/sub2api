@@ -185,6 +185,14 @@
         <Toggle v-model="form.enabled" />
       </div>
 
+      <div v-if="supportsStreamProbe">
+        <div class="flex items-center justify-between">
+          <span class="input-label mb-0">{{ t('admin.channelMonitor.form.streamProbe') }}</span>
+          <Toggle v-model="form.stream_probe_enabled" :aria-label="t('admin.channelMonitor.form.streamProbe')" aria-describedby="monitor-stream-probe-hint" />
+        </div>
+        <p id="monitor-stream-probe-hint" class="mt-1 text-xs text-gray-400">{{ t('admin.channelMonitor.form.streamProbeHint') }}</p>
+      </div>
+
       <!-- 高级设置区：请求模板 + 自定义 headers/body（仅探活模式有意义） -->
       <details v-if="usesProbePart" class="rounded-lg border border-gray-200 bg-gray-50/50 p-3 dark:border-dark-700 dark:bg-dark-900/30">
         <summary class="cursor-pointer text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -346,6 +354,7 @@ interface MonitorForm {
   interval_seconds: number
   jitter_seconds: number
   enabled: boolean
+  stream_probe_enabled: boolean
   // 高级设置快照
   template_id: number | null
   extra_headers: Record<string, string>
@@ -368,6 +377,7 @@ const form = reactive<MonitorForm>({
   interval_seconds: systemDefaultInterval.value,
   jitter_seconds: 0,
   enabled: true,
+  stream_probe_enabled: false,
   template_id: null,
   extra_headers: {},
   body_override_mode: 'off',
@@ -377,6 +387,9 @@ const form = reactive<MonitorForm>({
 // quota / quota_probe 需要关联账号；probe / quota_probe 需要探活字段。
 const usesQuotaMode = computed(() => form.check_mode !== CHECK_MODE_PROBE)
 const usesProbePart = computed(() => form.check_mode !== CHECK_MODE_QUOTA)
+const streamProbeProviders: readonly Provider[] = ['openai', 'grok', 'kimi', 'zhipu', 'deepseek', 'minimax']
+const supportsStreamProbe = computed(() => usesProbePart.value && form.body_override_mode !== 'replace'
+  && streamProbeProviders.includes(form.provider))
 
 // jitter 上限与后端校验一致：interval - jitter 不得低于最小检测间隔 15 秒。
 const maxJitterSeconds = computed<number>(() => Math.max(0, (form.interval_seconds || 0) - 15))
@@ -854,6 +867,7 @@ function resetForm() {
   form.interval_seconds = systemDefaultInterval.value
   form.jitter_seconds = 0
   form.enabled = true
+  form.stream_probe_enabled = false
   form.template_id = null
   form.extra_headers = {}
   form.body_override_mode = 'off'
@@ -877,6 +891,7 @@ function loadFromMonitor(m: ChannelMonitor) {
   form.interval_seconds = m.interval_seconds || systemDefaultInterval.value
   form.jitter_seconds = m.jitter_seconds || 0
   form.enabled = m.enabled
+  form.stream_probe_enabled = m.stream_probe_enabled === true
   form.template_id = m.template_id ?? null
   form.extra_headers = { ...(m.extra_headers || {}) }
   form.body_override_mode = m.body_override_mode || 'off'
@@ -947,6 +962,7 @@ function buildPayload(): CreateParams {
     extra_models: usesProbePart.value ? form.extra_models : [],
     group_name: form.group_name.trim(),
     enabled: form.enabled,
+    stream_probe_enabled: supportsStreamProbe.value && form.stream_probe_enabled,
     interval_seconds: form.interval_seconds,
     jitter_seconds: form.jitter_seconds || 0,
     template_id: usesProbePart.value ? form.template_id : null,

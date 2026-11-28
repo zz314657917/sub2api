@@ -1,12 +1,14 @@
 package service
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 // monitorHTTPClient 共享一个 http.Client，避免每次检测重建 transport。
@@ -48,7 +51,8 @@ type CheckOptions struct {
 	BodyOverrideMode string
 	// BodyOverride 在 merge 模式下做浅合并（key 命中黑名单时静默丢弃），
 	// 在 replace 模式下直接当作完整 body。
-	BodyOverride map[string]any
+	BodyOverride       map[string]any
+	StreamProbeEnabled bool
 }
 
 // runCheckForModel 对单个 (provider, model) 做一次完整检测。
@@ -73,7 +77,8 @@ func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model str
 	mode := bodyOverrideMode(opts)
 
 	start := time.Now()
-	respText, rawBody, statusCode, err := callProvider(ctx, provider, endpoint, apiKey, model, challenge.Prompt, opts)
+	var firstTokenMs *int
+	respText, rawBody, statusCode, err := callProviderWithSample(ctx, provider, endpoint, apiKey, model, challenge.Prompt, opts, &firstTokenMs)
 	latency := time.Since(start)
 	latencyMs := int(latency / time.Millisecond)
 	res.LatencyMs = &latencyMs
@@ -113,6 +118,7 @@ func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model str
 		return res
 	}
 
+	res.ProbeFirstTokenMs = firstTokenMs
 	return finalizeOperationalOrDegraded(res, latency, latencyMs)
 }
 
@@ -300,6 +306,10 @@ func providerAdapterFor(provider, apiMode string) (providerAdapter, string, bool
 //   - status: HTTP 状态码
 //   - err: 网络 / 序列化错误
 func callProvider(ctx context.Context, provider, endpoint, apiKey, model, prompt string, opts *CheckOptions) (extractedText, rawBody string, status int, err error) {
+	return callProviderWithSample(ctx, provider, endpoint, apiKey, model, prompt, opts, nil)
+}
+
+func callProviderWithSample(ctx context.Context, provider, endpoint, apiKey, model, prompt string, opts *CheckOptions, sample **int) (extractedText, rawBody string, status int, err error) {
 	requestedAPIMode := checkAPIMode(opts)
 	if err := validateAPIMode(provider, requestedAPIMode); err != nil {
 		return "", "", 0, err
@@ -314,7 +324,20 @@ func callProvider(ctx context.Context, provider, endpoint, apiKey, model, prompt
 	}
 	headers := mergeHeaders(adapter.buildHeaders(apiKey), opts)
 	full := joinURL(endpoint, monitorRequestPath(provider, endpoint, adapter, model))
-	respBytes, status, err := postRawJSON(ctx, full, body, headers)
+	var respBytes []byte
+	if opts != nil && opts.StreamProbeEnabled && isOpenAICompatibleChatProvider(provider) && bodyOverrideMode(opts) != MonitorBodyOverrideModeReplace {
+		var text string
+		var ttft *int
+		text, respBytes, status, ttft, err = postMonitorStream(ctx, full, body, headers, apiMode)
+		if err != nil || ttft != nil || respBytes == nil {
+			if sample != nil {
+				*sample = ttft
+			}
+			return text, string(respBytes), status, err
+		}
+	} else {
+		respBytes, status, err = postRawJSON(ctx, full, body, headers)
+	}
 	if err != nil {
 		return "", "", status, err
 	}
@@ -322,6 +345,125 @@ func callProvider(ctx context.Context, provider, endpoint, apiKey, model, prompt
 		return extractOpenAIResponsesText(respBytes), string(respBytes), status, nil
 	}
 	return extractMonitorResponseText(adapter, respBytes), string(respBytes), status, nil
+}
+
+// postMonitorStream does not allow a redirect or a transport replay of this POST.
+func postMonitorStream(ctx context.Context, fullURL string, payload []byte, headers map[string]string, apiMode string) (string, []byte, int, *int, error) {
+	payload, err := sjson.SetBytes(payload, "stream", true)
+	if err != nil {
+		return "", nil, 0, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(payload))
+	if err != nil {
+		return "", nil, 0, nil, fmt.Errorf("build request: %w", err)
+	}
+	req.GetBody = nil
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("Accept", "text/event-stream, application/json")
+	client := *monitorHTTPClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", nil, 0, nil, fmt.Errorf("do request: %w", err)
+	}
+	defer resp.Body.Close()
+	reader := &io.LimitedReader{R: resp.Body, N: monitorResponseMaxBytes + 1}
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || mediaType != "text/event-stream" {
+		body, err := io.ReadAll(reader)
+		if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 && (reader.N == 0 || !json.Valid(body)) {
+			err = fmt.Errorf("invalid or oversized probe JSON response")
+		}
+		return "", body, resp.StatusCode, nil, err
+	}
+	text, sample, err := readMonitorStream(reader, apiMode, start)
+	if reader.N == 0 {
+		err = fmt.Errorf("probe stream exceeds response limit")
+	}
+	return text, nil, resp.StatusCode, sample, err
+}
+
+func readMonitorStream(reader io.Reader, apiMode string, start time.Time) (string, *int, error) {
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 4096), monitorResponseMaxBytes+1)
+	var text, data strings.Builder
+	var sample *int
+	chatStopped := false
+	for scanner.Scan() {
+		line := scanner.Text()
+		if value, ok := strings.CutPrefix(line, "data:"); ok {
+			if data.Len() > 0 {
+				data.WriteByte('\n')
+			}
+			data.WriteString(strings.TrimPrefix(value, " "))
+			continue
+		}
+		if line != "" || data.Len() == 0 {
+			continue
+		}
+		payload := data.String()
+		data.Reset()
+		if payload == "[DONE]" {
+			if apiMode == MonitorAPIModeResponses {
+				return "", nil, fmt.Errorf("probe response did not complete")
+			}
+			return text.String(), sample, nil
+		}
+		if !gjson.Valid(payload) {
+			return "", nil, fmt.Errorf("invalid probe stream event")
+		}
+		event := gjson.Parse(payload)
+		if detail := event.Get("error"); detail.Exists() && detail.Type != gjson.Null {
+			return "", nil, fmt.Errorf("upstream probe stream error")
+		}
+		var delta gjson.Result
+		if apiMode == MonitorAPIModeResponses {
+			switch event.Get("type").String() {
+			case "response.output_text.delta":
+				delta = event.Get("delta")
+			case "response.completed":
+				status := event.Get("response.status").String()
+				if status != "completed" {
+					return "", nil, fmt.Errorf("probe response did not complete")
+				}
+				return text.String(), sample, nil
+			case "response.failed", "response.incomplete", "error":
+				return "", nil, fmt.Errorf("upstream probe stream failed")
+			}
+		} else {
+			choice := event.Get("choices.0")
+			if idx := choice.Get("index"); !idx.Exists() || idx.Int() == 0 {
+				if !chatStopped {
+					delta = choice.Get("delta.content")
+				}
+				switch choice.Get("finish_reason").String() {
+				case "stop":
+					chatStopped = true
+				case "length", "content_filter", "tool_calls", "function_call":
+					return "", nil, fmt.Errorf("probe completion was not a complete answer")
+				}
+			}
+		}
+		if delta.Type == gjson.String {
+			chunk := delta.String()
+			if sample == nil && strings.TrimSpace(chunk) != "" {
+				ms := int(time.Since(start) / time.Millisecond)
+				sample = &ms
+			}
+			text.WriteString(chunk)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", nil, fmt.Errorf("read probe stream: %w", err)
+	}
+	if !chatStopped || data.Len() != 0 {
+		return "", nil, fmt.Errorf("probe stream ended before completion")
+	}
+	return text.String(), sample, nil
 }
 
 func extractMonitorResponseText(adapter providerAdapter, respBytes []byte) string {

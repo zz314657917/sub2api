@@ -14449,6 +14449,7 @@ type ChannelMonitorMutation struct {
 	extra_models            *[]string
 	appendextra_models      []string
 	group_name              *string
+	stream_probe_enabled    *bool
 	enabled                 *bool
 	interval_seconds        *int
 	addinterval_seconds     *int
@@ -15136,6 +15137,42 @@ func (m *ChannelMonitorMutation) ResetGroupName() {
 	delete(m.clearedFields, channelmonitor.FieldGroupName)
 }
 
+// SetStreamProbeEnabled sets the "stream_probe_enabled" field.
+func (m *ChannelMonitorMutation) SetStreamProbeEnabled(b bool) {
+	m.stream_probe_enabled = &b
+}
+
+// StreamProbeEnabled returns the value of the "stream_probe_enabled" field in the mutation.
+func (m *ChannelMonitorMutation) StreamProbeEnabled() (r bool, exists bool) {
+	v := m.stream_probe_enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStreamProbeEnabled returns the old "stream_probe_enabled" field's value of the ChannelMonitor entity.
+// If the ChannelMonitor object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ChannelMonitorMutation) OldStreamProbeEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStreamProbeEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStreamProbeEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStreamProbeEnabled: %w", err)
+	}
+	return oldValue.StreamProbeEnabled, nil
+}
+
+// ResetStreamProbeEnabled resets all changes to the "stream_probe_enabled" field.
+func (m *ChannelMonitorMutation) ResetStreamProbeEnabled() {
+	m.stream_probe_enabled = nil
+}
+
 // SetEnabled sets the "enabled" field.
 func (m *ChannelMonitorMutation) SetEnabled(b bool) {
 	m.enabled = &b
@@ -15741,7 +15778,7 @@ func (m *ChannelMonitorMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ChannelMonitorMutation) Fields() []string {
-	fields := make([]string, 0, 22)
+	fields := make([]string, 0, 23)
 	if m.created_at != nil {
 		fields = append(fields, channelmonitor.FieldCreatedAt)
 	}
@@ -15780,6 +15817,9 @@ func (m *ChannelMonitorMutation) Fields() []string {
 	}
 	if m.group_name != nil {
 		fields = append(fields, channelmonitor.FieldGroupName)
+	}
+	if m.stream_probe_enabled != nil {
+		fields = append(fields, channelmonitor.FieldStreamProbeEnabled)
 	}
 	if m.enabled != nil {
 		fields = append(fields, channelmonitor.FieldEnabled)
@@ -15842,6 +15882,8 @@ func (m *ChannelMonitorMutation) Field(name string) (ent.Value, bool) {
 		return m.ExtraModels()
 	case channelmonitor.FieldGroupName:
 		return m.GroupName()
+	case channelmonitor.FieldStreamProbeEnabled:
+		return m.StreamProbeEnabled()
 	case channelmonitor.FieldEnabled:
 		return m.Enabled()
 	case channelmonitor.FieldIntervalSeconds:
@@ -15895,6 +15937,8 @@ func (m *ChannelMonitorMutation) OldField(ctx context.Context, name string) (ent
 		return m.OldExtraModels(ctx)
 	case channelmonitor.FieldGroupName:
 		return m.OldGroupName(ctx)
+	case channelmonitor.FieldStreamProbeEnabled:
+		return m.OldStreamProbeEnabled(ctx)
 	case channelmonitor.FieldEnabled:
 		return m.OldEnabled(ctx)
 	case channelmonitor.FieldIntervalSeconds:
@@ -16012,6 +16056,13 @@ func (m *ChannelMonitorMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetGroupName(v)
+		return nil
+	case channelmonitor.FieldStreamProbeEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStreamProbeEnabled(v)
 		return nil
 	case channelmonitor.FieldEnabled:
 		v, ok := value.(bool)
@@ -16265,6 +16316,9 @@ func (m *ChannelMonitorMutation) ResetField(name string) error {
 		return nil
 	case channelmonitor.FieldGroupName:
 		m.ResetGroupName()
+		return nil
+	case channelmonitor.FieldStreamProbeEnabled:
+		m.ResetStreamProbeEnabled()
 		return nil
 	case channelmonitor.FieldEnabled:
 		m.ResetEnabled()
@@ -17843,24 +17897,26 @@ func (m *ChannelMonitorDailyRollupMutation) ResetEdge(name string) error {
 // ChannelMonitorHistoryMutation represents an operation that mutates the ChannelMonitorHistory nodes in the graph.
 type ChannelMonitorHistoryMutation struct {
 	config
-	op                 Op
-	typ                string
-	id                 *int64
-	model              *string
-	status             *channelmonitorhistory.Status
-	latency_ms         *int
-	addlatency_ms      *int
-	ping_latency_ms    *int
-	addping_latency_ms *int
-	message            *string
-	quota              **domain.MonitorQuotaSnapshot
-	checked_at         *time.Time
-	clearedFields      map[string]struct{}
-	monitor            *int64
-	clearedmonitor     bool
-	done               bool
-	oldValue           func(context.Context) (*ChannelMonitorHistory, error)
-	predicates         []predicate.ChannelMonitorHistory
+	op                      Op
+	typ                     string
+	id                      *int64
+	model                   *string
+	status                  *channelmonitorhistory.Status
+	latency_ms              *int
+	addlatency_ms           *int
+	probe_first_token_ms    *int
+	addprobe_first_token_ms *int
+	ping_latency_ms         *int
+	addping_latency_ms      *int
+	message                 *string
+	quota                   **domain.MonitorQuotaSnapshot
+	checked_at              *time.Time
+	clearedFields           map[string]struct{}
+	monitor                 *int64
+	clearedmonitor          bool
+	done                    bool
+	oldValue                func(context.Context) (*ChannelMonitorHistory, error)
+	predicates              []predicate.ChannelMonitorHistory
 }
 
 var _ ent.Mutation = (*ChannelMonitorHistoryMutation)(nil)
@@ -18139,6 +18195,76 @@ func (m *ChannelMonitorHistoryMutation) ResetLatencyMs() {
 	delete(m.clearedFields, channelmonitorhistory.FieldLatencyMs)
 }
 
+// SetProbeFirstTokenMs sets the "probe_first_token_ms" field.
+func (m *ChannelMonitorHistoryMutation) SetProbeFirstTokenMs(i int) {
+	m.probe_first_token_ms = &i
+	m.addprobe_first_token_ms = nil
+}
+
+// ProbeFirstTokenMs returns the value of the "probe_first_token_ms" field in the mutation.
+func (m *ChannelMonitorHistoryMutation) ProbeFirstTokenMs() (r int, exists bool) {
+	v := m.probe_first_token_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldProbeFirstTokenMs returns the old "probe_first_token_ms" field's value of the ChannelMonitorHistory entity.
+// If the ChannelMonitorHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ChannelMonitorHistoryMutation) OldProbeFirstTokenMs(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldProbeFirstTokenMs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldProbeFirstTokenMs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldProbeFirstTokenMs: %w", err)
+	}
+	return oldValue.ProbeFirstTokenMs, nil
+}
+
+// AddProbeFirstTokenMs adds i to the "probe_first_token_ms" field.
+func (m *ChannelMonitorHistoryMutation) AddProbeFirstTokenMs(i int) {
+	if m.addprobe_first_token_ms != nil {
+		*m.addprobe_first_token_ms += i
+	} else {
+		m.addprobe_first_token_ms = &i
+	}
+}
+
+// AddedProbeFirstTokenMs returns the value that was added to the "probe_first_token_ms" field in this mutation.
+func (m *ChannelMonitorHistoryMutation) AddedProbeFirstTokenMs() (r int, exists bool) {
+	v := m.addprobe_first_token_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearProbeFirstTokenMs clears the value of the "probe_first_token_ms" field.
+func (m *ChannelMonitorHistoryMutation) ClearProbeFirstTokenMs() {
+	m.probe_first_token_ms = nil
+	m.addprobe_first_token_ms = nil
+	m.clearedFields[channelmonitorhistory.FieldProbeFirstTokenMs] = struct{}{}
+}
+
+// ProbeFirstTokenMsCleared returns if the "probe_first_token_ms" field was cleared in this mutation.
+func (m *ChannelMonitorHistoryMutation) ProbeFirstTokenMsCleared() bool {
+	_, ok := m.clearedFields[channelmonitorhistory.FieldProbeFirstTokenMs]
+	return ok
+}
+
+// ResetProbeFirstTokenMs resets all changes to the "probe_first_token_ms" field.
+func (m *ChannelMonitorHistoryMutation) ResetProbeFirstTokenMs() {
+	m.probe_first_token_ms = nil
+	m.addprobe_first_token_ms = nil
+	delete(m.clearedFields, channelmonitorhistory.FieldProbeFirstTokenMs)
+}
+
 // SetPingLatencyMs sets the "ping_latency_ms" field.
 func (m *ChannelMonitorHistoryMutation) SetPingLatencyMs(i int) {
 	m.ping_latency_ms = &i
@@ -18404,7 +18530,7 @@ func (m *ChannelMonitorHistoryMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ChannelMonitorHistoryMutation) Fields() []string {
-	fields := make([]string, 0, 8)
+	fields := make([]string, 0, 9)
 	if m.monitor != nil {
 		fields = append(fields, channelmonitorhistory.FieldMonitorID)
 	}
@@ -18416,6 +18542,9 @@ func (m *ChannelMonitorHistoryMutation) Fields() []string {
 	}
 	if m.latency_ms != nil {
 		fields = append(fields, channelmonitorhistory.FieldLatencyMs)
+	}
+	if m.probe_first_token_ms != nil {
+		fields = append(fields, channelmonitorhistory.FieldProbeFirstTokenMs)
 	}
 	if m.ping_latency_ms != nil {
 		fields = append(fields, channelmonitorhistory.FieldPingLatencyMs)
@@ -18445,6 +18574,8 @@ func (m *ChannelMonitorHistoryMutation) Field(name string) (ent.Value, bool) {
 		return m.Status()
 	case channelmonitorhistory.FieldLatencyMs:
 		return m.LatencyMs()
+	case channelmonitorhistory.FieldProbeFirstTokenMs:
+		return m.ProbeFirstTokenMs()
 	case channelmonitorhistory.FieldPingLatencyMs:
 		return m.PingLatencyMs()
 	case channelmonitorhistory.FieldMessage:
@@ -18470,6 +18601,8 @@ func (m *ChannelMonitorHistoryMutation) OldField(ctx context.Context, name strin
 		return m.OldStatus(ctx)
 	case channelmonitorhistory.FieldLatencyMs:
 		return m.OldLatencyMs(ctx)
+	case channelmonitorhistory.FieldProbeFirstTokenMs:
+		return m.OldProbeFirstTokenMs(ctx)
 	case channelmonitorhistory.FieldPingLatencyMs:
 		return m.OldPingLatencyMs(ctx)
 	case channelmonitorhistory.FieldMessage:
@@ -18515,6 +18648,13 @@ func (m *ChannelMonitorHistoryMutation) SetField(name string, value ent.Value) e
 		}
 		m.SetLatencyMs(v)
 		return nil
+	case channelmonitorhistory.FieldProbeFirstTokenMs:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetProbeFirstTokenMs(v)
+		return nil
 	case channelmonitorhistory.FieldPingLatencyMs:
 		v, ok := value.(int)
 		if !ok {
@@ -18554,6 +18694,9 @@ func (m *ChannelMonitorHistoryMutation) AddedFields() []string {
 	if m.addlatency_ms != nil {
 		fields = append(fields, channelmonitorhistory.FieldLatencyMs)
 	}
+	if m.addprobe_first_token_ms != nil {
+		fields = append(fields, channelmonitorhistory.FieldProbeFirstTokenMs)
+	}
 	if m.addping_latency_ms != nil {
 		fields = append(fields, channelmonitorhistory.FieldPingLatencyMs)
 	}
@@ -18567,6 +18710,8 @@ func (m *ChannelMonitorHistoryMutation) AddedField(name string) (ent.Value, bool
 	switch name {
 	case channelmonitorhistory.FieldLatencyMs:
 		return m.AddedLatencyMs()
+	case channelmonitorhistory.FieldProbeFirstTokenMs:
+		return m.AddedProbeFirstTokenMs()
 	case channelmonitorhistory.FieldPingLatencyMs:
 		return m.AddedPingLatencyMs()
 	}
@@ -18585,6 +18730,13 @@ func (m *ChannelMonitorHistoryMutation) AddField(name string, value ent.Value) e
 		}
 		m.AddLatencyMs(v)
 		return nil
+	case channelmonitorhistory.FieldProbeFirstTokenMs:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddProbeFirstTokenMs(v)
+		return nil
 	case channelmonitorhistory.FieldPingLatencyMs:
 		v, ok := value.(int)
 		if !ok {
@@ -18602,6 +18754,9 @@ func (m *ChannelMonitorHistoryMutation) ClearedFields() []string {
 	var fields []string
 	if m.FieldCleared(channelmonitorhistory.FieldLatencyMs) {
 		fields = append(fields, channelmonitorhistory.FieldLatencyMs)
+	}
+	if m.FieldCleared(channelmonitorhistory.FieldProbeFirstTokenMs) {
+		fields = append(fields, channelmonitorhistory.FieldProbeFirstTokenMs)
 	}
 	if m.FieldCleared(channelmonitorhistory.FieldPingLatencyMs) {
 		fields = append(fields, channelmonitorhistory.FieldPingLatencyMs)
@@ -18628,6 +18783,9 @@ func (m *ChannelMonitorHistoryMutation) ClearField(name string) error {
 	switch name {
 	case channelmonitorhistory.FieldLatencyMs:
 		m.ClearLatencyMs()
+		return nil
+	case channelmonitorhistory.FieldProbeFirstTokenMs:
+		m.ClearProbeFirstTokenMs()
 		return nil
 	case channelmonitorhistory.FieldPingLatencyMs:
 		m.ClearPingLatencyMs()
@@ -18657,6 +18815,9 @@ func (m *ChannelMonitorHistoryMutation) ResetField(name string) error {
 		return nil
 	case channelmonitorhistory.FieldLatencyMs:
 		m.ResetLatencyMs()
+		return nil
+	case channelmonitorhistory.FieldProbeFirstTokenMs:
+		m.ResetProbeFirstTokenMs()
 		return nil
 	case channelmonitorhistory.FieldPingLatencyMs:
 		m.ResetPingLatencyMs()
@@ -22024,6 +22185,7 @@ type GroupMutation struct {
 	description                             *string
 	rate_multiplier                         *float64
 	addrate_multiplier                      *float64
+	hide_from_dashboard_group_status        *bool
 	peak_rate_enabled                       *bool
 	peak_start                              *string
 	peak_end                                *string
@@ -22476,6 +22638,42 @@ func (m *GroupMutation) AddedRateMultiplier() (r float64, exists bool) {
 func (m *GroupMutation) ResetRateMultiplier() {
 	m.rate_multiplier = nil
 	m.addrate_multiplier = nil
+}
+
+// SetHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field.
+func (m *GroupMutation) SetHideFromDashboardGroupStatus(b bool) {
+	m.hide_from_dashboard_group_status = &b
+}
+
+// HideFromDashboardGroupStatus returns the value of the "hide_from_dashboard_group_status" field in the mutation.
+func (m *GroupMutation) HideFromDashboardGroupStatus() (r bool, exists bool) {
+	v := m.hide_from_dashboard_group_status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldHideFromDashboardGroupStatus returns the old "hide_from_dashboard_group_status" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldHideFromDashboardGroupStatus(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldHideFromDashboardGroupStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldHideFromDashboardGroupStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldHideFromDashboardGroupStatus: %w", err)
+	}
+	return oldValue.HideFromDashboardGroupStatus, nil
+}
+
+// ResetHideFromDashboardGroupStatus resets all changes to the "hide_from_dashboard_group_status" field.
+func (m *GroupMutation) ResetHideFromDashboardGroupStatus() {
+	m.hide_from_dashboard_group_status = nil
 }
 
 // SetPeakRateEnabled sets the "peak_rate_enabled" field.
@@ -25021,7 +25219,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 48)
+	fields := make([]string, 0, 49)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -25039,6 +25237,9 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.rate_multiplier != nil {
 		fields = append(fields, group.FieldRateMultiplier)
+	}
+	if m.hide_from_dashboard_group_status != nil {
+		fields = append(fields, group.FieldHideFromDashboardGroupStatus)
 	}
 	if m.peak_rate_enabled != nil {
 		fields = append(fields, group.FieldPeakRateEnabled)
@@ -25186,6 +25387,8 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.Description()
 	case group.FieldRateMultiplier:
 		return m.RateMultiplier()
+	case group.FieldHideFromDashboardGroupStatus:
+		return m.HideFromDashboardGroupStatus()
 	case group.FieldPeakRateEnabled:
 		return m.PeakRateEnabled()
 	case group.FieldPeakStart:
@@ -25291,6 +25494,8 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldDescription(ctx)
 	case group.FieldRateMultiplier:
 		return m.OldRateMultiplier(ctx)
+	case group.FieldHideFromDashboardGroupStatus:
+		return m.OldHideFromDashboardGroupStatus(ctx)
 	case group.FieldPeakRateEnabled:
 		return m.OldPeakRateEnabled(ctx)
 	case group.FieldPeakStart:
@@ -25425,6 +25630,13 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetRateMultiplier(v)
+		return nil
+	case group.FieldHideFromDashboardGroupStatus:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetHideFromDashboardGroupStatus(v)
 		return nil
 	case group.FieldPeakRateEnabled:
 		v, ok := value.(bool)
@@ -26038,6 +26250,9 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldRateMultiplier:
 		m.ResetRateMultiplier()
+		return nil
+	case group.FieldHideFromDashboardGroupStatus:
+		m.ResetHideFromDashboardGroupStatus()
 		return nil
 	case group.FieldPeakRateEnabled:
 		m.ResetPeakRateEnabled()

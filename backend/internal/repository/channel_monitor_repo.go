@@ -41,6 +41,7 @@ func (r *channelMonitorRepository) Create(ctx context.Context, m *service.Channe
 		SetName(m.Name).
 		SetProvider(channelmonitor.Provider(m.Provider)).
 		SetAPIMode(defaultAPIModeRepo(m.APIMode)).
+		SetStreamProbeEnabled(m.StreamProbeEnabled).
 		SetEndpoint(m.Endpoint).
 		SetAPIKeyEncrypted(m.APIKey). // 调用方传入的已是密文
 		SetPrimaryModel(m.PrimaryModel).
@@ -99,6 +100,7 @@ func (r *channelMonitorRepository) Update(ctx context.Context, m *service.Channe
 		SetName(m.Name).
 		SetProvider(channelmonitor.Provider(m.Provider)).
 		SetAPIMode(defaultAPIModeRepo(m.APIMode)).
+		SetStreamProbeEnabled(m.StreamProbeEnabled).
 		SetEndpoint(m.Endpoint).
 		SetAPIKeyEncrypted(m.APIKey).
 		SetPrimaryModel(m.PrimaryModel).
@@ -234,7 +236,8 @@ func (r *channelMonitorRepository) InsertHistoryBatch(ctx context.Context, rows 
 			SetModel(row.Model).
 			SetStatus(channelmonitorhistory.Status(row.Status)).
 			SetMessage(row.Message).
-			SetCheckedAt(row.CheckedAt)
+			SetCheckedAt(row.CheckedAt).
+			SetNillableProbeFirstTokenMs(row.ProbeFirstTokenMs)
 		if row.LatencyMs != nil {
 			c = c.SetLatencyMs(*row.LatencyMs)
 		}
@@ -762,27 +765,28 @@ func entToServiceMonitor(row *dbent.ChannelMonitor) *service.ChannelMonitor {
 		headers[key] = value
 	}
 	out := &service.ChannelMonitor{
-		ID:               row.ID,
-		Name:             row.Name,
-		Provider:         string(row.Provider),
-		APIMode:          defaultAPIModeRepo(row.APIMode),
-		Endpoint:         row.Endpoint,
-		APIKey:           row.APIKeyEncrypted, // 仍为密文，service 层负责解密
-		PrimaryModel:     row.PrimaryModel,
-		ExtraModels:      extras,
-		GroupName:        row.GroupName,
-		Enabled:          row.Enabled,
-		IntervalSeconds:  row.IntervalSeconds,
-		JitterSeconds:    row.JitterSeconds,
-		LastCheckedAt:    row.LastCheckedAt,
-		CreatedBy:        row.CreatedBy,
-		CreatedAt:        row.CreatedAt,
-		UpdatedAt:        row.UpdatedAt,
-		ExtraHeaders:     headers,
-		BodyOverrideMode: row.BodyOverrideMode,
-		BodyOverride:     row.BodyOverride,
-		CheckMode:        defaultCheckModeRepo(row.CheckMode),
-		TrafficChannelID: row.TrafficChannelID,
+		ID:                 row.ID,
+		Name:               row.Name,
+		Provider:           string(row.Provider),
+		APIMode:            defaultAPIModeRepo(row.APIMode),
+		StreamProbeEnabled: row.StreamProbeEnabled,
+		Endpoint:           row.Endpoint,
+		APIKey:             row.APIKeyEncrypted, // 仍为密文，service 层负责解密
+		PrimaryModel:       row.PrimaryModel,
+		ExtraModels:        extras,
+		GroupName:          row.GroupName,
+		Enabled:            row.Enabled,
+		IntervalSeconds:    row.IntervalSeconds,
+		JitterSeconds:      row.JitterSeconds,
+		LastCheckedAt:      row.LastCheckedAt,
+		CreatedBy:          row.CreatedBy,
+		CreatedAt:          row.CreatedAt,
+		UpdatedAt:          row.UpdatedAt,
+		ExtraHeaders:       headers,
+		BodyOverrideMode:   row.BodyOverrideMode,
+		BodyOverride:       row.BodyOverride,
+		CheckMode:          defaultCheckModeRepo(row.CheckMode),
+		TrafficChannelID:   row.TrafficChannelID,
 	}
 	if row.TemplateID != nil {
 		id := *row.TemplateID

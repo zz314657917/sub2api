@@ -56,6 +56,20 @@ func (_c *ChannelMonitorHistoryCreate) SetNillableLatencyMs(v *int) *ChannelMoni
 	return _c
 }
 
+// SetProbeFirstTokenMs sets the "probe_first_token_ms" field.
+func (_c *ChannelMonitorHistoryCreate) SetProbeFirstTokenMs(v int) *ChannelMonitorHistoryCreate {
+	_c.mutation.SetProbeFirstTokenMs(v)
+	return _c
+}
+
+// SetNillableProbeFirstTokenMs sets the "probe_first_token_ms" field if the given value is not nil.
+func (_c *ChannelMonitorHistoryCreate) SetNillableProbeFirstTokenMs(v *int) *ChannelMonitorHistoryCreate {
+	if v != nil {
+		_c.SetProbeFirstTokenMs(*v)
+	}
+	return _c
+}
+
 // SetPingLatencyMs sets the "ping_latency_ms" field.
 func (_c *ChannelMonitorHistoryCreate) SetPingLatencyMs(v int) *ChannelMonitorHistoryCreate {
 	_c.mutation.SetPingLatencyMs(v)
@@ -175,6 +189,11 @@ func (_c *ChannelMonitorHistoryCreate) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "ChannelMonitorHistory.status": %w`, err)}
 		}
 	}
+	if v, ok := _c.mutation.ProbeFirstTokenMs(); ok {
+		if err := channelmonitorhistory.ProbeFirstTokenMsValidator(v); err != nil {
+			return &ValidationError{Name: "probe_first_token_ms", err: fmt.Errorf(`ent: validator failed for field "ChannelMonitorHistory.probe_first_token_ms": %w`, err)}
+		}
+	}
 	if v, ok := _c.mutation.Message(); ok {
 		if err := channelmonitorhistory.MessageValidator(v); err != nil {
 			return &ValidationError{Name: "message", err: fmt.Errorf(`ent: validator failed for field "ChannelMonitorHistory.message": %w`, err)}
@@ -224,6 +243,10 @@ func (_c *ChannelMonitorHistoryCreate) createSpec() (*ChannelMonitorHistory, *sq
 	if value, ok := _c.mutation.LatencyMs(); ok {
 		_spec.SetField(channelmonitorhistory.FieldLatencyMs, field.TypeInt, value)
 		_node.LatencyMs = &value
+	}
+	if value, ok := _c.mutation.ProbeFirstTokenMs(); ok {
+		_spec.SetField(channelmonitorhistory.FieldProbeFirstTokenMs, field.TypeInt, value)
+		_node.ProbeFirstTokenMs = &value
 	}
 	if value, ok := _c.mutation.PingLatencyMs(); ok {
 		_spec.SetField(channelmonitorhistory.FieldPingLatencyMs, field.TypeInt, value)
@@ -367,6 +390,30 @@ func (u *ChannelMonitorHistoryUpsert) AddLatencyMs(v int) *ChannelMonitorHistory
 // ClearLatencyMs clears the value of the "latency_ms" field.
 func (u *ChannelMonitorHistoryUpsert) ClearLatencyMs() *ChannelMonitorHistoryUpsert {
 	u.SetNull(channelmonitorhistory.FieldLatencyMs)
+	return u
+}
+
+// SetProbeFirstTokenMs sets the "probe_first_token_ms" field.
+func (u *ChannelMonitorHistoryUpsert) SetProbeFirstTokenMs(v int) *ChannelMonitorHistoryUpsert {
+	u.Set(channelmonitorhistory.FieldProbeFirstTokenMs, v)
+	return u
+}
+
+// UpdateProbeFirstTokenMs sets the "probe_first_token_ms" field to the value that was provided on create.
+func (u *ChannelMonitorHistoryUpsert) UpdateProbeFirstTokenMs() *ChannelMonitorHistoryUpsert {
+	u.SetExcluded(channelmonitorhistory.FieldProbeFirstTokenMs)
+	return u
+}
+
+// AddProbeFirstTokenMs adds v to the "probe_first_token_ms" field.
+func (u *ChannelMonitorHistoryUpsert) AddProbeFirstTokenMs(v int) *ChannelMonitorHistoryUpsert {
+	u.Add(channelmonitorhistory.FieldProbeFirstTokenMs, v)
+	return u
+}
+
+// ClearProbeFirstTokenMs clears the value of the "probe_first_token_ms" field.
+func (u *ChannelMonitorHistoryUpsert) ClearProbeFirstTokenMs() *ChannelMonitorHistoryUpsert {
+	u.SetNull(channelmonitorhistory.FieldProbeFirstTokenMs)
 	return u
 }
 
@@ -549,6 +596,34 @@ func (u *ChannelMonitorHistoryUpsertOne) UpdateLatencyMs() *ChannelMonitorHistor
 func (u *ChannelMonitorHistoryUpsertOne) ClearLatencyMs() *ChannelMonitorHistoryUpsertOne {
 	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
 		s.ClearLatencyMs()
+	})
+}
+
+// SetProbeFirstTokenMs sets the "probe_first_token_ms" field.
+func (u *ChannelMonitorHistoryUpsertOne) SetProbeFirstTokenMs(v int) *ChannelMonitorHistoryUpsertOne {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.SetProbeFirstTokenMs(v)
+	})
+}
+
+// AddProbeFirstTokenMs adds v to the "probe_first_token_ms" field.
+func (u *ChannelMonitorHistoryUpsertOne) AddProbeFirstTokenMs(v int) *ChannelMonitorHistoryUpsertOne {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.AddProbeFirstTokenMs(v)
+	})
+}
+
+// UpdateProbeFirstTokenMs sets the "probe_first_token_ms" field to the value that was provided on create.
+func (u *ChannelMonitorHistoryUpsertOne) UpdateProbeFirstTokenMs() *ChannelMonitorHistoryUpsertOne {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.UpdateProbeFirstTokenMs()
+	})
+}
+
+// ClearProbeFirstTokenMs clears the value of the "probe_first_token_ms" field.
+func (u *ChannelMonitorHistoryUpsertOne) ClearProbeFirstTokenMs() *ChannelMonitorHistoryUpsertOne {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.ClearProbeFirstTokenMs()
 	})
 }
 
@@ -907,6 +982,34 @@ func (u *ChannelMonitorHistoryUpsertBulk) UpdateLatencyMs() *ChannelMonitorHisto
 func (u *ChannelMonitorHistoryUpsertBulk) ClearLatencyMs() *ChannelMonitorHistoryUpsertBulk {
 	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
 		s.ClearLatencyMs()
+	})
+}
+
+// SetProbeFirstTokenMs sets the "probe_first_token_ms" field.
+func (u *ChannelMonitorHistoryUpsertBulk) SetProbeFirstTokenMs(v int) *ChannelMonitorHistoryUpsertBulk {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.SetProbeFirstTokenMs(v)
+	})
+}
+
+// AddProbeFirstTokenMs adds v to the "probe_first_token_ms" field.
+func (u *ChannelMonitorHistoryUpsertBulk) AddProbeFirstTokenMs(v int) *ChannelMonitorHistoryUpsertBulk {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.AddProbeFirstTokenMs(v)
+	})
+}
+
+// UpdateProbeFirstTokenMs sets the "probe_first_token_ms" field to the value that was provided on create.
+func (u *ChannelMonitorHistoryUpsertBulk) UpdateProbeFirstTokenMs() *ChannelMonitorHistoryUpsertBulk {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.UpdateProbeFirstTokenMs()
+	})
+}
+
+// ClearProbeFirstTokenMs clears the value of the "probe_first_token_ms" field.
+func (u *ChannelMonitorHistoryUpsertBulk) ClearProbeFirstTokenMs() *ChannelMonitorHistoryUpsertBulk {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.ClearProbeFirstTokenMs()
 	})
 }
 

@@ -62,7 +62,7 @@ func TestChannelMonitorHistoryQuotaPersistsThroughEntBuilder(t *testing.T) {
 func monitorEntitySQLRow(accountID, trafficChannelID any, apiMode, checkMode string, jitter int) []driver.Value {
 	now := time.Now().UTC()
 	return []driver.Value{int64(88), now, now, "test", "openai", checkMode, accountID, trafficChannelID, apiMode, "",
-		"NEW:", "quota", `[]`, "", true, 60, jitter, nil, int64(1), nil, `{}`, "off", nil}
+		"NEW:", "quota", `[]`, "", false, true, 60, jitter, nil, int64(1), nil, `{}`, "off", nil}
 }
 
 func TestChannelMonitorRepositoryCRUDPersistsProtocolBindingJitter(t *testing.T) {
@@ -82,7 +82,7 @@ func TestChannelMonitorRepositoryCRUDPersistsProtocolBindingJitter(t *testing.T)
 		IntervalSeconds: 60, JitterSeconds: 4, CreatedBy: 1}
 	mock.ExpectQuery("create").
 		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "test", "openai", "quota", int64(12), int64(37), "responses",
-			"", "NEW:", "quota", sqlmock.AnyArg(), "", true, 60, 4, int64(1), sqlmock.AnyArg(), "off").
+			"", "NEW:", "quota", sqlmock.AnyArg(), "", false, true, 60, 4, int64(1), sqlmock.AnyArg(), "off").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(88)))
 	require.NoError(t, repo.Create(context.Background(), monitor))
 	require.Equal(t, int64(88), monitor.ID)

@@ -102,19 +102,20 @@ func (h *GroupHandler) SetCompositeRouteAdminService(routeAdmin service.Composit
 
 // CreateGroupRequest represents create group request
 type CreateGroupRequest struct {
-	Name                      string                        `json:"name" binding:"required"`
-	Description               string                        `json:"description"`
-	Platform                  string                        `json:"platform" binding:"omitempty,oneof=anthropic openai gemini antigravity grok kimi zhipu deepseek composite"`
-	RateMultiplier            float64                       `json:"rate_multiplier"`
-	IsExclusive               bool                          `json:"is_exclusive"`
-	AccessMode                string                        `json:"access_mode" binding:"omitempty,oneof=normal room_managed"`
-	SubscriptionType          string                        `json:"subscription_type" binding:"omitempty,oneof=standard subscription"`
-	RoutingScope              string                        `json:"routing_scope" binding:"omitempty,oneof=inference image video embedding"`
-	DailyLimitUSD             optionalLimitField            `json:"daily_limit_usd"`
-	WeeklyLimitUSD            optionalLimitField            `json:"weekly_limit_usd"`
-	MonthlyLimitUSD           optionalLimitField            `json:"monthly_limit_usd"`
-	LongContextPricingEnabled *bool                         `json:"long_context_pricing_enabled"`
-	ModelPricing              []service.ChannelModelPricing `json:"model_pricing"`
+	HideFromDashboardGroupStatus bool                          `json:"hide_from_dashboard_group_status"`
+	Name                         string                        `json:"name" binding:"required"`
+	Description                  string                        `json:"description"`
+	Platform                     string                        `json:"platform" binding:"omitempty,oneof=anthropic openai gemini antigravity grok kimi zhipu deepseek composite"`
+	RateMultiplier               float64                       `json:"rate_multiplier"`
+	IsExclusive                  bool                          `json:"is_exclusive"`
+	AccessMode                   string                        `json:"access_mode" binding:"omitempty,oneof=normal room_managed"`
+	SubscriptionType             string                        `json:"subscription_type" binding:"omitempty,oneof=standard subscription"`
+	RoutingScope                 string                        `json:"routing_scope" binding:"omitempty,oneof=inference image video embedding"`
+	DailyLimitUSD                optionalLimitField            `json:"daily_limit_usd"`
+	WeeklyLimitUSD               optionalLimitField            `json:"weekly_limit_usd"`
+	MonthlyLimitUSD              optionalLimitField            `json:"monthly_limit_usd"`
+	LongContextPricingEnabled    *bool                         `json:"long_context_pricing_enabled"`
+	ModelPricing                 []service.ChannelModelPricing `json:"model_pricing"`
 	// 图片生成计费配置（antigravity 和 gemini 平台使用，负数表示清除配置）
 	AllowImageGeneration            bool     `json:"allow_image_generation"`
 	ImageRateIndependent            bool     `json:"image_rate_independent"`
@@ -154,20 +155,21 @@ type CreateGroupRequest struct {
 
 // UpdateGroupRequest represents update group request
 type UpdateGroupRequest struct {
-	Name                      string                         `json:"name"`
-	Description               *string                        `json:"description"`
-	Platform                  string                         `json:"platform" binding:"omitempty,oneof=anthropic openai gemini antigravity grok kimi zhipu deepseek composite"`
-	RateMultiplier            *float64                       `json:"rate_multiplier"`
-	IsExclusive               *bool                          `json:"is_exclusive"`
-	AccessMode                *string                        `json:"access_mode" binding:"omitempty,oneof=normal room_managed"`
-	Status                    string                         `json:"status" binding:"omitempty,oneof=active inactive"`
-	SubscriptionType          string                         `json:"subscription_type" binding:"omitempty,oneof=standard subscription"`
-	RoutingScope              string                         `json:"routing_scope" binding:"omitempty,oneof=inference image video embedding"`
-	DailyLimitUSD             optionalLimitField             `json:"daily_limit_usd"`
-	WeeklyLimitUSD            optionalLimitField             `json:"weekly_limit_usd"`
-	MonthlyLimitUSD           optionalLimitField             `json:"monthly_limit_usd"`
-	LongContextPricingEnabled *bool                          `json:"long_context_pricing_enabled"`
-	ModelPricing              *[]service.ChannelModelPricing `json:"model_pricing"`
+	HideFromDashboardGroupStatus *bool                          `json:"hide_from_dashboard_group_status"`
+	Name                         string                         `json:"name"`
+	Description                  *string                        `json:"description"`
+	Platform                     string                         `json:"platform" binding:"omitempty,oneof=anthropic openai gemini antigravity grok kimi zhipu deepseek composite"`
+	RateMultiplier               *float64                       `json:"rate_multiplier"`
+	IsExclusive                  *bool                          `json:"is_exclusive"`
+	AccessMode                   *string                        `json:"access_mode" binding:"omitempty,oneof=normal room_managed"`
+	Status                       string                         `json:"status" binding:"omitempty,oneof=active inactive"`
+	SubscriptionType             string                         `json:"subscription_type" binding:"omitempty,oneof=standard subscription"`
+	RoutingScope                 string                         `json:"routing_scope" binding:"omitempty,oneof=inference image video embedding"`
+	DailyLimitUSD                optionalLimitField             `json:"daily_limit_usd"`
+	WeeklyLimitUSD               optionalLimitField             `json:"weekly_limit_usd"`
+	MonthlyLimitUSD              optionalLimitField             `json:"monthly_limit_usd"`
+	LongContextPricingEnabled    *bool                          `json:"long_context_pricing_enabled"`
+	ModelPricing                 *[]service.ChannelModelPricing `json:"model_pricing"`
 	// 图片生成计费配置（antigravity 和 gemini 平台使用，负数表示清除配置）
 	AllowImageGeneration            *bool    `json:"allow_image_generation"`
 	ImageRateIndependent            *bool    `json:"image_rate_independent"`
@@ -558,6 +560,7 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		ImageRateIndependent:            req.ImageRateIndependent,
 		ImageRateMultiplier:             req.ImageRateMultiplier,
 		PeakRateEnabled:                 req.PeakRateEnabled,
+		HideFromDashboardGroupStatus:    req.HideFromDashboardGroupStatus,
 		PeakStart:                       req.PeakStart,
 		PeakEnd:                         req.PeakEnd,
 		PeakRateMultiplier:              req.PeakRateMultiplier,
@@ -673,6 +676,7 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		ImageRateIndependent:            req.ImageRateIndependent,
 		ImageRateMultiplier:             req.ImageRateMultiplier,
 		PeakRateEnabled:                 req.PeakRateEnabled,
+		HideFromDashboardGroupStatus:    req.HideFromDashboardGroupStatus,
 		PeakStart:                       req.PeakStart,
 		PeakEnd:                         req.PeakEnd,
 		PeakRateMultiplier:              req.PeakRateMultiplier,

@@ -79,6 +79,8 @@ export default {
         jitterSeconds: 'Random Jitter (± seconds)',
         jitterSecondsHint: 'Each check fires at interval ± a random offset within this value; 0 means fixed interval. Interval minus jitter must be ≥ 15s',
         enabled: 'Enable monitor',
+        streamProbe: 'Measure time to first token',
+        streamProbeHint: 'Uses a streaming request for the primary model without sending an extra request. Enable only if the endpoint supports streaming.',
         kindRequired: 'Please select a provider'
       },
       runResultTitle: 'Check Result',

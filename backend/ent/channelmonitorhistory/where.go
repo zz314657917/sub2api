@@ -70,6 +70,11 @@ func LatencyMs(v int) predicate.ChannelMonitorHistory {
 	return predicate.ChannelMonitorHistory(sql.FieldEQ(FieldLatencyMs, v))
 }
 
+// ProbeFirstTokenMs applies equality check predicate on the "probe_first_token_ms" field. It's identical to ProbeFirstTokenMsEQ.
+func ProbeFirstTokenMs(v int) predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldEQ(FieldProbeFirstTokenMs, v))
+}
+
 // PingLatencyMs applies equality check predicate on the "ping_latency_ms" field. It's identical to PingLatencyMsEQ.
 func PingLatencyMs(v int) predicate.ChannelMonitorHistory {
 	return predicate.ChannelMonitorHistory(sql.FieldEQ(FieldPingLatencyMs, v))
@@ -238,6 +243,56 @@ func LatencyMsIsNil() predicate.ChannelMonitorHistory {
 // LatencyMsNotNil applies the NotNil predicate on the "latency_ms" field.
 func LatencyMsNotNil() predicate.ChannelMonitorHistory {
 	return predicate.ChannelMonitorHistory(sql.FieldNotNull(FieldLatencyMs))
+}
+
+// ProbeFirstTokenMsEQ applies the EQ predicate on the "probe_first_token_ms" field.
+func ProbeFirstTokenMsEQ(v int) predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldEQ(FieldProbeFirstTokenMs, v))
+}
+
+// ProbeFirstTokenMsNEQ applies the NEQ predicate on the "probe_first_token_ms" field.
+func ProbeFirstTokenMsNEQ(v int) predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldNEQ(FieldProbeFirstTokenMs, v))
+}
+
+// ProbeFirstTokenMsIn applies the In predicate on the "probe_first_token_ms" field.
+func ProbeFirstTokenMsIn(vs ...int) predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldIn(FieldProbeFirstTokenMs, vs...))
+}
+
+// ProbeFirstTokenMsNotIn applies the NotIn predicate on the "probe_first_token_ms" field.
+func ProbeFirstTokenMsNotIn(vs ...int) predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldNotIn(FieldProbeFirstTokenMs, vs...))
+}
+
+// ProbeFirstTokenMsGT applies the GT predicate on the "probe_first_token_ms" field.
+func ProbeFirstTokenMsGT(v int) predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldGT(FieldProbeFirstTokenMs, v))
+}
+
+// ProbeFirstTokenMsGTE applies the GTE predicate on the "probe_first_token_ms" field.
+func ProbeFirstTokenMsGTE(v int) predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldGTE(FieldProbeFirstTokenMs, v))
+}
+
+// ProbeFirstTokenMsLT applies the LT predicate on the "probe_first_token_ms" field.
+func ProbeFirstTokenMsLT(v int) predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldLT(FieldProbeFirstTokenMs, v))
+}
+
+// ProbeFirstTokenMsLTE applies the LTE predicate on the "probe_first_token_ms" field.
+func ProbeFirstTokenMsLTE(v int) predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldLTE(FieldProbeFirstTokenMs, v))
+}
+
+// ProbeFirstTokenMsIsNil applies the IsNil predicate on the "probe_first_token_ms" field.
+func ProbeFirstTokenMsIsNil() predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldIsNull(FieldProbeFirstTokenMs))
+}
+
+// ProbeFirstTokenMsNotNil applies the NotNil predicate on the "probe_first_token_ms" field.
+func ProbeFirstTokenMsNotNil() predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldNotNull(FieldProbeFirstTokenMs))
 }
 
 // PingLatencyMsEQ applies the EQ predicate on the "ping_latency_ms" field.

@@ -110,6 +110,20 @@ func (_c *GroupCreate) SetNillableRateMultiplier(v *float64) *GroupCreate {
 	return _c
 }
 
+// SetHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field.
+func (_c *GroupCreate) SetHideFromDashboardGroupStatus(v bool) *GroupCreate {
+	_c.mutation.SetHideFromDashboardGroupStatus(v)
+	return _c
+}
+
+// SetNillableHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableHideFromDashboardGroupStatus(v *bool) *GroupCreate {
+	if v != nil {
+		_c.SetHideFromDashboardGroupStatus(*v)
+	}
+	return _c
+}
+
 // SetPeakRateEnabled sets the "peak_rate_enabled" field.
 func (_c *GroupCreate) SetPeakRateEnabled(v bool) *GroupCreate {
 	_c.mutation.SetPeakRateEnabled(v)
@@ -871,6 +885,10 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultRateMultiplier
 		_c.mutation.SetRateMultiplier(v)
 	}
+	if _, ok := _c.mutation.HideFromDashboardGroupStatus(); !ok {
+		v := group.DefaultHideFromDashboardGroupStatus
+		_c.mutation.SetHideFromDashboardGroupStatus(v)
+	}
 	if _, ok := _c.mutation.PeakRateEnabled(); !ok {
 		v := group.DefaultPeakRateEnabled
 		_c.mutation.SetPeakRateEnabled(v)
@@ -1016,6 +1034,9 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.RateMultiplier(); !ok {
 		return &ValidationError{Name: "rate_multiplier", err: errors.New(`ent: missing required field "Group.rate_multiplier"`)}
+	}
+	if _, ok := _c.mutation.HideFromDashboardGroupStatus(); !ok {
+		return &ValidationError{Name: "hide_from_dashboard_group_status", err: errors.New(`ent: missing required field "Group.hide_from_dashboard_group_status"`)}
 	}
 	if _, ok := _c.mutation.PeakRateEnabled(); !ok {
 		return &ValidationError{Name: "peak_rate_enabled", err: errors.New(`ent: missing required field "Group.peak_rate_enabled"`)}
@@ -1205,6 +1226,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.RateMultiplier(); ok {
 		_spec.SetField(group.FieldRateMultiplier, field.TypeFloat64, value)
 		_node.RateMultiplier = value
+	}
+	if value, ok := _c.mutation.HideFromDashboardGroupStatus(); ok {
+		_spec.SetField(group.FieldHideFromDashboardGroupStatus, field.TypeBool, value)
+		_node.HideFromDashboardGroupStatus = value
 	}
 	if value, ok := _c.mutation.PeakRateEnabled(); ok {
 		_spec.SetField(group.FieldPeakRateEnabled, field.TypeBool, value)
@@ -1669,6 +1694,18 @@ func (u *GroupUpsert) UpdateRateMultiplier() *GroupUpsert {
 // AddRateMultiplier adds v to the "rate_multiplier" field.
 func (u *GroupUpsert) AddRateMultiplier(v float64) *GroupUpsert {
 	u.Add(group.FieldRateMultiplier, v)
+	return u
+}
+
+// SetHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field.
+func (u *GroupUpsert) SetHideFromDashboardGroupStatus(v bool) *GroupUpsert {
+	u.Set(group.FieldHideFromDashboardGroupStatus, v)
+	return u
+}
+
+// UpdateHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateHideFromDashboardGroupStatus() *GroupUpsert {
+	u.SetExcluded(group.FieldHideFromDashboardGroupStatus)
 	return u
 }
 
@@ -2438,6 +2475,20 @@ func (u *GroupUpsertOne) AddRateMultiplier(v float64) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateRateMultiplier() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateRateMultiplier()
+	})
+}
+
+// SetHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field.
+func (u *GroupUpsertOne) SetHideFromDashboardGroupStatus(v bool) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetHideFromDashboardGroupStatus(v)
+	})
+}
+
+// UpdateHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateHideFromDashboardGroupStatus() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateHideFromDashboardGroupStatus()
 	})
 }
 
@@ -3478,6 +3529,20 @@ func (u *GroupUpsertBulk) AddRateMultiplier(v float64) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateRateMultiplier() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateRateMultiplier()
+	})
+}
+
+// SetHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field.
+func (u *GroupUpsertBulk) SetHideFromDashboardGroupStatus(v bool) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetHideFromDashboardGroupStatus(v)
+	})
+}
+
+// UpdateHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateHideFromDashboardGroupStatus() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateHideFromDashboardGroupStatus()
 	})
 }
 

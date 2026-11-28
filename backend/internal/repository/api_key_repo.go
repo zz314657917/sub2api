@@ -1699,6 +1699,7 @@ func groupEntityToService(g *dbent.Group) *service.Group {
 		ModelsListConfig:                g.ModelsListConfig,
 		RPMLimit:                        g.RpmLimit,
 		PeakRateEnabled:                 g.PeakRateEnabled,
+		HideFromDashboardGroupStatus:    g.HideFromDashboardGroupStatus,
 		PeakStart:                       g.PeakStart,
 		PeakEnd:                         g.PeakEnd,
 		PeakRateMultiplier:              g.PeakRateMultiplier,

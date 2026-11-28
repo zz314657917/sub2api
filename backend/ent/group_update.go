@@ -122,6 +122,20 @@ func (_u *GroupUpdate) AddRateMultiplier(v float64) *GroupUpdate {
 	return _u
 }
 
+// SetHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field.
+func (_u *GroupUpdate) SetHideFromDashboardGroupStatus(v bool) *GroupUpdate {
+	_u.mutation.SetHideFromDashboardGroupStatus(v)
+	return _u
+}
+
+// SetNillableHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableHideFromDashboardGroupStatus(v *bool) *GroupUpdate {
+	if v != nil {
+		_u.SetHideFromDashboardGroupStatus(*v)
+	}
+	return _u
+}
+
 // SetPeakRateEnabled sets the "peak_rate_enabled" field.
 func (_u *GroupUpdate) SetPeakRateEnabled(v bool) *GroupUpdate {
 	_u.mutation.SetPeakRateEnabled(v)
@@ -1326,6 +1340,9 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.AddedRateMultiplier(); ok {
 		_spec.AddField(group.FieldRateMultiplier, field.TypeFloat64, value)
 	}
+	if value, ok := _u.mutation.HideFromDashboardGroupStatus(); ok {
+		_spec.SetField(group.FieldHideFromDashboardGroupStatus, field.TypeBool, value)
+	}
 	if value, ok := _u.mutation.PeakRateEnabled(); ok {
 		_spec.SetField(group.FieldPeakRateEnabled, field.TypeBool, value)
 	}
@@ -2108,6 +2125,20 @@ func (_u *GroupUpdateOne) SetNillableRateMultiplier(v *float64) *GroupUpdateOne 
 // AddRateMultiplier adds value to the "rate_multiplier" field.
 func (_u *GroupUpdateOne) AddRateMultiplier(v float64) *GroupUpdateOne {
 	_u.mutation.AddRateMultiplier(v)
+	return _u
+}
+
+// SetHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field.
+func (_u *GroupUpdateOne) SetHideFromDashboardGroupStatus(v bool) *GroupUpdateOne {
+	_u.mutation.SetHideFromDashboardGroupStatus(v)
+	return _u
+}
+
+// SetNillableHideFromDashboardGroupStatus sets the "hide_from_dashboard_group_status" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableHideFromDashboardGroupStatus(v *bool) *GroupUpdateOne {
+	if v != nil {
+		_u.SetHideFromDashboardGroupStatus(*v)
+	}
 	return _u
 }
 
@@ -3344,6 +3375,9 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.AddedRateMultiplier(); ok {
 		_spec.AddField(group.FieldRateMultiplier, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.HideFromDashboardGroupStatus(); ok {
+		_spec.SetField(group.FieldHideFromDashboardGroupStatus, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.PeakRateEnabled(); ok {
 		_spec.SetField(group.FieldPeakRateEnabled, field.TypeBool, value)

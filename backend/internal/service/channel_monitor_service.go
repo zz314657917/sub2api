@@ -67,9 +67,10 @@ type ChannelMonitorService struct {
 	encryptor SecretEncryptor
 	// scheduler 由 wire 通过 SetScheduler 注入；CRUD 后调用对应钩子即时同步任务。
 	// 测试或未注入场景下保持 nil，所有钩子调用变为 no-op。
-	scheduler    MonitorScheduler
-	quotaFetcher *ChannelMonitorQuotaFetcher
-	trafficCache channelTrafficCache
+	scheduler       MonitorScheduler
+	quotaFetcher    *ChannelMonitorQuotaFetcher
+	trafficCache    channelTrafficCache
+	groupStatsCache groupMonitorStatsCache
 }
 
 // NewChannelMonitorService 创建渠道监控服务实例。
@@ -128,25 +129,26 @@ func (s *ChannelMonitorService) Create(ctx context.Context, p ChannelMonitorCrea
 		return nil, fmt.Errorf("encrypt api key: %w", err)
 	}
 	m := &ChannelMonitor{
-		Name:             strings.TrimSpace(p.Name),
-		Provider:         p.Provider,
-		APIMode:          defaultAPIMode(p.APIMode),
-		Endpoint:         normalizeEndpoint(p.Endpoint),
-		APIKey:           encrypted, // 注意：传入 repository 时该字段为密文
-		PrimaryModel:     normalizeMonitorPrimaryModel(p.Provider, checkMode, p.PrimaryModel),
-		ExtraModels:      normalizeModels(p.ExtraModels),
-		GroupName:        strings.TrimSpace(p.GroupName),
-		Enabled:          p.Enabled,
-		IntervalSeconds:  p.IntervalSeconds,
-		JitterSeconds:    p.JitterSeconds,
-		CreatedBy:        p.CreatedBy,
-		TemplateID:       p.TemplateID,
-		ExtraHeaders:     emptyHeadersIfNil(p.ExtraHeaders),
-		BodyOverrideMode: defaultBodyMode(p.BodyOverrideMode),
-		BodyOverride:     p.BodyOverride,
-		CheckMode:        checkMode,
-		TrafficChannelID: cloneInt64Pointer(p.TrafficChannelID),
-		AccountID:        cloneInt64Pointer(p.AccountID),
+		Name:               strings.TrimSpace(p.Name),
+		Provider:           p.Provider,
+		APIMode:            defaultAPIMode(p.APIMode),
+		Endpoint:           normalizeEndpoint(p.Endpoint),
+		APIKey:             encrypted, // 注意：传入 repository 时该字段为密文
+		PrimaryModel:       normalizeMonitorPrimaryModel(p.Provider, checkMode, p.PrimaryModel),
+		ExtraModels:        normalizeModels(p.ExtraModels),
+		GroupName:          strings.TrimSpace(p.GroupName),
+		Enabled:            p.Enabled,
+		IntervalSeconds:    p.IntervalSeconds,
+		JitterSeconds:      p.JitterSeconds,
+		CreatedBy:          p.CreatedBy,
+		TemplateID:         p.TemplateID,
+		ExtraHeaders:       emptyHeadersIfNil(p.ExtraHeaders),
+		BodyOverrideMode:   defaultBodyMode(p.BodyOverrideMode),
+		BodyOverride:       p.BodyOverride,
+		CheckMode:          checkMode,
+		TrafficChannelID:   cloneInt64Pointer(p.TrafficChannelID),
+		StreamProbeEnabled: p.StreamProbeEnabled,
+		AccountID:          cloneInt64Pointer(p.AccountID),
 	}
 	if err := s.repo.Create(ctx, m); err != nil {
 		return nil, fmt.Errorf("create channel monitor: %w", err)
@@ -323,14 +325,15 @@ func (s *ChannelMonitorService) persistCheckResults(ctx context.Context, m *Chan
 	rows := make([]*ChannelMonitorHistoryRow, 0, len(results))
 	for _, r := range results {
 		rows = append(rows, &ChannelMonitorHistoryRow{
-			MonitorID:     m.ID,
-			Model:         r.Model,
-			Status:        r.Status,
-			LatencyMs:     r.LatencyMs,
-			PingLatencyMs: r.PingLatencyMs,
-			Message:       r.Message,
-			CheckedAt:     r.CheckedAt,
-			Quota:         r.Quota,
+			MonitorID:         m.ID,
+			Model:             r.Model,
+			Status:            r.Status,
+			LatencyMs:         r.LatencyMs,
+			PingLatencyMs:     r.PingLatencyMs,
+			ProbeFirstTokenMs: r.ProbeFirstTokenMs,
+			Message:           r.Message,
+			CheckedAt:         r.CheckedAt,
+			Quota:             r.Quota,
 		})
 	}
 	if err := s.repo.InsertHistoryBatch(ctx, rows); err != nil {
@@ -365,7 +368,9 @@ func (s *ChannelMonitorService) runChecksConcurrent(ctx context.Context, m *Chan
 	for i, model := range models {
 		i, model := i, model
 		eg.Go(func() error {
-			r := runCheckForModel(ctx, m.Provider, m.Endpoint, m.APIKey, model, opts)
+			modelOpts := *opts
+			modelOpts.StreamProbeEnabled = i == 0 && m.StreamProbeEnabled
+			r := runCheckForModel(ctx, m.Provider, m.Endpoint, m.APIKey, model, &modelOpts)
 			r.PingLatencyMs = pingMs
 			mu.Lock()
 			results[i] = r
@@ -528,6 +533,9 @@ func (s *ChannelMonitorService) decryptInPlace(m *ChannelMonitor) {
 func applyMonitorUpdate(existing *ChannelMonitor, p ChannelMonitorUpdateParams) error {
 	if p.TrafficChannelID != nil && *p.TrafficChannelID <= 0 {
 		return ErrInvalidMonitorTrafficChannel
+	}
+	if p.StreamProbeEnabled != nil {
+		existing.StreamProbeEnabled = *p.StreamProbeEnabled
 	}
 	if p.ClearTrafficChannel || p.TrafficChannelID != nil {
 		existing.TrafficChannelID = cloneInt64Pointer(p.TrafficChannelID)

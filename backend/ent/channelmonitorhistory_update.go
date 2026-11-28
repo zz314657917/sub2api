@@ -99,6 +99,33 @@ func (_u *ChannelMonitorHistoryUpdate) ClearLatencyMs() *ChannelMonitorHistoryUp
 	return _u
 }
 
+// SetProbeFirstTokenMs sets the "probe_first_token_ms" field.
+func (_u *ChannelMonitorHistoryUpdate) SetProbeFirstTokenMs(v int) *ChannelMonitorHistoryUpdate {
+	_u.mutation.ResetProbeFirstTokenMs()
+	_u.mutation.SetProbeFirstTokenMs(v)
+	return _u
+}
+
+// SetNillableProbeFirstTokenMs sets the "probe_first_token_ms" field if the given value is not nil.
+func (_u *ChannelMonitorHistoryUpdate) SetNillableProbeFirstTokenMs(v *int) *ChannelMonitorHistoryUpdate {
+	if v != nil {
+		_u.SetProbeFirstTokenMs(*v)
+	}
+	return _u
+}
+
+// AddProbeFirstTokenMs adds value to the "probe_first_token_ms" field.
+func (_u *ChannelMonitorHistoryUpdate) AddProbeFirstTokenMs(v int) *ChannelMonitorHistoryUpdate {
+	_u.mutation.AddProbeFirstTokenMs(v)
+	return _u
+}
+
+// ClearProbeFirstTokenMs clears the value of the "probe_first_token_ms" field.
+func (_u *ChannelMonitorHistoryUpdate) ClearProbeFirstTokenMs() *ChannelMonitorHistoryUpdate {
+	_u.mutation.ClearProbeFirstTokenMs()
+	return _u
+}
+
 // SetPingLatencyMs sets the "ping_latency_ms" field.
 func (_u *ChannelMonitorHistoryUpdate) SetPingLatencyMs(v int) *ChannelMonitorHistoryUpdate {
 	_u.mutation.ResetPingLatencyMs()
@@ -227,6 +254,11 @@ func (_u *ChannelMonitorHistoryUpdate) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "ChannelMonitorHistory.status": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.ProbeFirstTokenMs(); ok {
+		if err := channelmonitorhistory.ProbeFirstTokenMsValidator(v); err != nil {
+			return &ValidationError{Name: "probe_first_token_ms", err: fmt.Errorf(`ent: validator failed for field "ChannelMonitorHistory.probe_first_token_ms": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Message(); ok {
 		if err := channelmonitorhistory.MessageValidator(v); err != nil {
 			return &ValidationError{Name: "message", err: fmt.Errorf(`ent: validator failed for field "ChannelMonitorHistory.message": %w`, err)}
@@ -264,6 +296,15 @@ func (_u *ChannelMonitorHistoryUpdate) sqlSave(ctx context.Context) (_node int, 
 	}
 	if _u.mutation.LatencyMsCleared() {
 		_spec.ClearField(channelmonitorhistory.FieldLatencyMs, field.TypeInt)
+	}
+	if value, ok := _u.mutation.ProbeFirstTokenMs(); ok {
+		_spec.SetField(channelmonitorhistory.FieldProbeFirstTokenMs, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedProbeFirstTokenMs(); ok {
+		_spec.AddField(channelmonitorhistory.FieldProbeFirstTokenMs, field.TypeInt, value)
+	}
+	if _u.mutation.ProbeFirstTokenMsCleared() {
+		_spec.ClearField(channelmonitorhistory.FieldProbeFirstTokenMs, field.TypeInt)
 	}
 	if value, ok := _u.mutation.PingLatencyMs(); ok {
 		_spec.SetField(channelmonitorhistory.FieldPingLatencyMs, field.TypeInt, value)
@@ -404,6 +445,33 @@ func (_u *ChannelMonitorHistoryUpdateOne) AddLatencyMs(v int) *ChannelMonitorHis
 // ClearLatencyMs clears the value of the "latency_ms" field.
 func (_u *ChannelMonitorHistoryUpdateOne) ClearLatencyMs() *ChannelMonitorHistoryUpdateOne {
 	_u.mutation.ClearLatencyMs()
+	return _u
+}
+
+// SetProbeFirstTokenMs sets the "probe_first_token_ms" field.
+func (_u *ChannelMonitorHistoryUpdateOne) SetProbeFirstTokenMs(v int) *ChannelMonitorHistoryUpdateOne {
+	_u.mutation.ResetProbeFirstTokenMs()
+	_u.mutation.SetProbeFirstTokenMs(v)
+	return _u
+}
+
+// SetNillableProbeFirstTokenMs sets the "probe_first_token_ms" field if the given value is not nil.
+func (_u *ChannelMonitorHistoryUpdateOne) SetNillableProbeFirstTokenMs(v *int) *ChannelMonitorHistoryUpdateOne {
+	if v != nil {
+		_u.SetProbeFirstTokenMs(*v)
+	}
+	return _u
+}
+
+// AddProbeFirstTokenMs adds value to the "probe_first_token_ms" field.
+func (_u *ChannelMonitorHistoryUpdateOne) AddProbeFirstTokenMs(v int) *ChannelMonitorHistoryUpdateOne {
+	_u.mutation.AddProbeFirstTokenMs(v)
+	return _u
+}
+
+// ClearProbeFirstTokenMs clears the value of the "probe_first_token_ms" field.
+func (_u *ChannelMonitorHistoryUpdateOne) ClearProbeFirstTokenMs() *ChannelMonitorHistoryUpdateOne {
+	_u.mutation.ClearProbeFirstTokenMs()
 	return _u
 }
 
@@ -548,6 +616,11 @@ func (_u *ChannelMonitorHistoryUpdateOne) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "ChannelMonitorHistory.status": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.ProbeFirstTokenMs(); ok {
+		if err := channelmonitorhistory.ProbeFirstTokenMsValidator(v); err != nil {
+			return &ValidationError{Name: "probe_first_token_ms", err: fmt.Errorf(`ent: validator failed for field "ChannelMonitorHistory.probe_first_token_ms": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Message(); ok {
 		if err := channelmonitorhistory.MessageValidator(v); err != nil {
 			return &ValidationError{Name: "message", err: fmt.Errorf(`ent: validator failed for field "ChannelMonitorHistory.message": %w`, err)}
@@ -602,6 +675,15 @@ func (_u *ChannelMonitorHistoryUpdateOne) sqlSave(ctx context.Context) (_node *C
 	}
 	if _u.mutation.LatencyMsCleared() {
 		_spec.ClearField(channelmonitorhistory.FieldLatencyMs, field.TypeInt)
+	}
+	if value, ok := _u.mutation.ProbeFirstTokenMs(); ok {
+		_spec.SetField(channelmonitorhistory.FieldProbeFirstTokenMs, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedProbeFirstTokenMs(); ok {
+		_spec.AddField(channelmonitorhistory.FieldProbeFirstTokenMs, field.TypeInt, value)
+	}
+	if _u.mutation.ProbeFirstTokenMsCleared() {
+		_spec.ClearField(channelmonitorhistory.FieldProbeFirstTokenMs, field.TypeInt)
 	}
 	if value, ok := _u.mutation.PingLatencyMs(); ok {
 		_spec.SetField(channelmonitorhistory.FieldPingLatencyMs, field.TypeInt, value)

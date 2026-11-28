@@ -55,7 +55,8 @@ type ChannelMonitor struct {
 	AccountID *int64 // 关联账号 ID；账号删除后被 DB 置空（监控保留并报「账号未关联」）
 
 	// Business channel explicitly selected for real traffic metrics, independent of quota account.
-	TrafficChannelID *int64
+	TrafficChannelID   *int64
+	StreamProbeEnabled bool
 
 	// 请求自定义快照（来自模板拷贝 or 用户手填，运行时直接读取）
 	TemplateID       *int64            // 仅用于 UI 分组 + 一键应用，运行时不用
@@ -96,7 +97,8 @@ type ChannelMonitorCreateParams struct {
 	BodyOverrideMode string
 	BodyOverride     map[string]any
 
-	TrafficChannelID *int64
+	TrafficChannelID   *int64
+	StreamProbeEnabled bool
 
 	// 配额模式：CheckMode 空串默认 probe；quota/quota_probe 必须关联账号。
 	CheckMode string
@@ -127,6 +129,7 @@ type ChannelMonitorUpdateParams struct {
 
 	TrafficChannelID    *int64
 	ClearTrafficChannel bool // explicit JSON null; omission preserves the current binding
+	StreamProbeEnabled  *bool
 
 	// 配额模式：CheckMode nil = 不更新；AccountID nil = 不更新，
 	// 指向 0 = 清空关联（退回 probe 模式时由 CheckMode 分支兜底）。
@@ -136,12 +139,13 @@ type ChannelMonitorUpdateParams struct {
 
 // CheckResult 单个模型一次检测的结果。
 type CheckResult struct {
-	Model         string
-	Status        string // operational / degraded / failed / error
-	LatencyMs     *int
-	PingLatencyMs *int
-	Message       string
-	CheckedAt     time.Time
+	Model             string
+	Status            string // operational / degraded / failed / error
+	LatencyMs         *int
+	PingLatencyMs     *int
+	ProbeFirstTokenMs *int
+	Message           string
+	CheckedAt         time.Time
 	// Quota 配额模式附带快照（quota 模式唯一数据；quota_probe 挂在主模型行）。
 	Quota *domain.MonitorQuotaSnapshot
 }
@@ -200,26 +204,28 @@ type ModelDetail struct {
 
 // ChannelMonitorHistoryRow 历史记录入库行（service 层向 repository 提交的数据）。
 type ChannelMonitorHistoryRow struct {
-	MonitorID     int64
-	Model         string
-	Status        string
-	LatencyMs     *int
-	PingLatencyMs *int
-	Message       string
-	CheckedAt     time.Time
-	Quota         *domain.MonitorQuotaSnapshot
+	MonitorID         int64
+	Model             string
+	Status            string
+	LatencyMs         *int
+	PingLatencyMs     *int
+	ProbeFirstTokenMs *int
+	Message           string
+	CheckedAt         time.Time
+	Quota             *domain.MonitorQuotaSnapshot
 }
 
 // ChannelMonitorHistoryEntry 历史记录查询返回行（含 ent 主键 ID）。
 type ChannelMonitorHistoryEntry struct {
-	ID            int64
-	Model         string
-	Status        string
-	LatencyMs     *int
-	PingLatencyMs *int
-	Message       string
-	CheckedAt     time.Time
-	Quota         *domain.MonitorQuotaSnapshot
+	ID                int64
+	Model             string
+	Status            string
+	LatencyMs         *int
+	PingLatencyMs     *int
+	ProbeFirstTokenMs *int
+	Message           string
+	CheckedAt         time.Time
+	Quota             *domain.MonitorQuotaSnapshot
 }
 
 // ChannelMonitorLatest 最近一次检测的简明信息（用于 UserMonitorView 聚合）。

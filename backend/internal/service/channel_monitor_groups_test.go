@@ -19,7 +19,15 @@ type groupMonitorRepoStub struct {
 func (r *groupMonitorRepoStub) ListGroupMonitorBindings(context.Context, []int64) ([]GroupMonitorBinding, error) {
 	return r.bindings, nil
 }
-func (r *groupMonitorRepoStub) ListGroupMonitorEvents(_ context.Context, _ []int64, _ time.Time, end time.Time) ([]GroupMonitorEvent, error) {
+func (r *groupMonitorRepoStub) ComputeGroupProbeMetrics(context.Context, []GroupMonitorBinding, time.Time) (map[int64]GroupProbeMetrics, error) {
+	zero := 0.0
+	return map[int64]GroupProbeMetrics{1: {Days7: GroupProbeWindow{AvgFirstTokenMs: &zero}}}, nil
+}
+func (r *groupMonitorRepoStub) ComputeGroupCache24h(context.Context, []int64, time.Time) (map[int64]*float64, error) {
+	zero := 0.0
+	return map[int64]*float64{2: &zero}, nil
+}
+func (r *groupMonitorRepoStub) ListGroupMonitorEvents(_ context.Context, _ []GroupMonitorBinding, end time.Time) ([]GroupMonitorEvent, error) {
 	r.cutoff = end
 	return r.events, nil
 }
@@ -31,7 +39,12 @@ func (r *groupMonitorRepoStub) ComputeGroupTrafficMetrics(_ context.Context, ids
 }
 func TestGroupMonitorAggregationAndWindows(t *testing.T) {
 	asOf := time.Date(2026, 11, 25, 12, 3, 0, 0, time.UTC)
-	r := &groupMonitorRepoStub{bindings: []GroupMonitorBinding{{GroupID: 1, MonitorID: 10}, {GroupID: 1, MonitorID: 11}}, events: []GroupMonitorEvent{{MonitorID: 10, CheckedAt: asOf.Add(-time.Minute), Status: "operational"}, {MonitorID: 11, CheckedAt: asOf.Add(-6 * time.Minute), Status: "operational"}, {MonitorID: 10, CheckedAt: asOf, Status: "failed"}}}
+	r := &groupMonitorRepoStub{bindings: []GroupMonitorBinding{{GroupID: 1, MonitorID: 10}, {GroupID: 1, MonitorID: 11}}, events: []GroupMonitorEvent{
+		{GroupID: 1, MonitorID: 11, Latest: true, GroupMonitorPoint: GroupMonitorPoint{CheckedAt: asOf.Add(-time.Hour), Status: "failed"}},
+		{GroupID: 1, MonitorID: 10, InTimeline: true, GroupMonitorPoint: GroupMonitorPoint{CheckedAt: asOf.Add(-time.Minute), Status: "degraded"}},
+		{GroupID: 1, MonitorID: 10, Latest: true, InTimeline: true, GroupMonitorPoint: GroupMonitorPoint{CheckedAt: asOf.Add(-time.Minute), Status: "operational"}},
+		{GroupID: 1, MonitorID: 10, Latest: true, InTimeline: true, GroupMonitorPoint: GroupMonitorPoint{CheckedAt: asOf, Status: "failed"}},
+	}}
 	s := NewChannelMonitorService(r, nil)
 	out, err := s.ListGroupUserView(context.Background(), []Group{{ID: 1, Name: "same"}, {ID: 2, Name: "same"}}, map[int64]float64{1: 0}, asOf)
 	require.NoError(t, err)
@@ -39,10 +52,15 @@ func TestGroupMonitorAggregationAndWindows(t *testing.T) {
 	require.Equal(t, asOf, r.cutoff)
 	require.Len(t, out.Items, 2)
 	a, b := out.Items[0], out.Items[1]
-	require.Equal(t, "unknown", a.Status)
-	require.Len(t, a.Timeline, 20)
-	require.Equal(t, asOf, a.Timeline[19].EndAt)
-	require.Equal(t, time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC), a.Timeline[19].StartAt)
+	require.Equal(t, "partial", a.Status)
+	require.Len(t, a.Timeline, 2)
+	require.Equal(t, a.Timeline[0].CheckedAt, a.Timeline[1].CheckedAt)
+	require.Equal(t, "degraded", a.Timeline[0].Status)
+	require.Equal(t, "operational", a.Timeline[1].Status)
+	require.Equal(t, 0.0, *a.ProbeMetrics.Days7.AvgFirstTokenMs)
+	require.Nil(t, b.ProbeMetrics.Days7.AvgFirstTokenMs)
+	require.Nil(t, a.CacheReadPct24h)
+	require.Equal(t, 0.0, *b.CacheReadPct24h)
 	require.Equal(t, 0.0, *a.UserRateMultiplier)
 	require.Nil(t, b.UserRateMultiplier)
 	require.Equal(t, "unmonitored", b.Status)
@@ -62,11 +80,6 @@ func TestGroupMonitorStatusTruthTable(t *testing.T) {
 	}{{[]string{"operational", "operational"}, "operational"}, {[]string{"failed", "error"}, "failed"}, {[]string{"failed", "unknown"}, "partial"}, {[]string{"degraded", "unknown"}, "partial"}, {[]string{"operational", "unknown"}, "unknown"}, {[]string{"unknown"}, "unknown"}} {
 		require.Equal(t, tc.want, aggregateGroupMonitorStatus(tc.in))
 	}
-}
-func TestGroupMonitorExactBoundaryAndUTC(t *testing.T) {
-	cutoff := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	require.Equal(t, cutoff.Add(-100*time.Minute), groupMonitorStart(cutoff))
-	require.Equal(t, groupMonitorStart(cutoff), groupMonitorStart(cutoff.In(time.FixedZone("other", 8*3600))))
 }
 func TestGroupMonitorCreateRejectsInactiveOrRevokedBeforePersist(t *testing.T) {
 	for _, tc := range []struct {
