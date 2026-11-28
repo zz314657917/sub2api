@@ -94,14 +94,20 @@ func runVertexModelsHandler(h *GatewayHandler, c *gin.Context, detail bool) {
 	}
 }
 
-// These invoke the real handlers and concrete service. Scope errors and known
-// model 404s must remain errors for Vertex, while AI Studio keeps its fallback.
+// Both Vertex and AI Studio fall back on insufficient scope and known detail 404s.
 func TestGeminiVertexModelsHandlerStatusAndAIStudioFallback(t *testing.T) {
 	for _, vertex := range []bool{true, false} {
 		for _, detail := range []bool{false, true} {
-			for _, status := range []int{200, 401, 403, 404, 429, 500} {
+			for _, tc := range []struct {
+				status int
+				scope  string
+			}{{200, ""}, {401, "header"}, {403, "body"}, {403, ""}, {404, ""}, {429, ""}, {500, ""}} {
+				status := tc.status
 				name := map[bool]string{true: "vertex", false: "aistudio"}[vertex] + "/" +
 					map[bool]string{true: "detail/", false: "list/"}[detail] + http.StatusText(status)
+				if tc.scope != "" {
+					name += "-scope-" + tc.scope
+				}
 				t.Run(name, func(t *testing.T) {
 					account := vertexHandlerAccount()
 					if !vertex {
@@ -109,6 +115,9 @@ func TestGeminiVertexModelsHandlerStatusAndAIStudioFallback(t *testing.T) {
 						account.Credentials = map[string]any{"api_key": "fixture"}
 					}
 					body := `{"error":{"message":"fixture error"}}`
+					if tc.scope == "body" {
+						body = `{"error":{"details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}`
+					}
 					if status == 200 {
 						if vertex {
 							body = `{"publisherModels":[{"name":"publishers/google/models/gemini-2.5-pro"}]}`
@@ -127,7 +136,7 @@ func TestGeminiVertexModelsHandlerStatusAndAIStudioFallback(t *testing.T) {
 							require.Equal(t, "generativelanguage.googleapis.com", r.URL.Host)
 						}
 						headers := http.Header{"Content-Type": {"application/json"}, "X-Request-Id": {"fixture-id"}, "Set-Cookie": {"private=fixture"}}
-						if status == 401 || status == 403 {
+						if tc.scope == "header" {
 							headers.Set("Www-Authenticate", `Bearer error="insufficient_scope"`)
 						}
 						return &http.Response{StatusCode: status, Header: headers, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -137,12 +146,12 @@ func TestGeminiVertexModelsHandlerStatusAndAIStudioFallback(t *testing.T) {
 						nil, upstream, nil, &config.Config{})
 					h := &GatewayHandler{geminiCompatService: svc}
 					c, rec := vertexHandlerContext(t, detail)
-					if !vertex && detail {
+					if detail && (!vertex || status != http.StatusOK) {
 						c.Params = gin.Params{{Key: "model", Value: "gemini-3.5-flash"}}
 					}
 					runVertexModelsHandler(h, c, detail)
 					require.Equal(t, 1, calls)
-					fallback := !vertex && (status == 401 || status == 403 || (status == 404 && detail))
+					fallback := tc.scope != "" || (status == 404 && detail)
 					wantStatus := status
 					if fallback {
 						wantStatus = 200
@@ -154,9 +163,6 @@ func TestGeminiVertexModelsHandlerStatusAndAIStudioFallback(t *testing.T) {
 						require.Equal(t, body, rec.Body.String())
 						require.Equal(t, "fixture-id", rec.Header().Get("X-Request-Id"))
 						require.Empty(t, rec.Header().Get("Set-Cookie"))
-						if status == 401 || status == 403 {
-							require.Equal(t, `Bearer error="insufficient_scope"`, rec.Header().Get("Www-Authenticate"))
-						}
 					} else {
 						require.Contains(t, rec.Body.String(), "models/gemini-2.5-pro")
 					}
@@ -166,7 +172,7 @@ func TestGeminiVertexModelsHandlerStatusAndAIStudioFallback(t *testing.T) {
 	}
 }
 
-func TestGeminiVertexModelHandlerMissingKnownModelStays404(t *testing.T) {
+func TestGeminiVertexModelHandlerUnknownModelStays404(t *testing.T) {
 	upstream := vertexHandlerUpstream{do: func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(
 			`{"publisherModels":[{"name":"publishers/google/models/gemini-other"}]}`))}, nil
@@ -175,9 +181,10 @@ func TestGeminiVertexModelHandlerMissingKnownModelStays404(t *testing.T) {
 		nil, nil, nil, service.NewGeminiTokenProvider(nil, vertexHandlerTokenCache{}, nil), nil, upstream, nil, &config.Config{})
 	h := &GatewayHandler{geminiCompatService: svc}
 	c, rec := vertexHandlerContext(t, true)
+	c.Params = gin.Params{{Key: "model", Value: "gemini-unknown-fixture"}}
 	runVertexModelsHandler(h, c, true)
-	require.Equal(t, 404, rec.Code)
-	require.JSONEq(t, `{"error":{"code":404,"status":"NOT_FOUND","message":"models/gemini-2.5-pro is not found"}}`, rec.Body.String())
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	require.JSONEq(t, `{"error":{"code":404,"status":"NOT_FOUND","message":"models/gemini-unknown-fixture is not found"}}`, rec.Body.String())
 }
 
 func TestGeminiVertexModelsHandlerMixedPreferenceAndPinnedProtection(t *testing.T) {
@@ -244,16 +251,16 @@ func TestGeminiVertexModelsHandlerCustomAndForcedControls(t *testing.T) {
 			if forced {
 				c.Set(string(middleware.ContextKeyForcePlatform), service.PlatformAntigravity)
 			}
-			(&GatewayHandler{}).GeminiV1BetaListModels(c)
-			require.Equal(t, 200, rec.Code)
+			svc := service.NewGeminiMessagesCompatService(vertexHandlerRepo{}, nil, nil, nil, nil, nil, nil, nil, &config.Config{})
+			(&GatewayHandler{geminiCompatService: svc}).GeminiV1BetaListModels(c)
+			require.Equal(t, http.StatusOK, rec.Code)
+			if forced {
+				require.JSONEq(t, `{"models":[]}`, rec.Body.String())
+				return
+			}
 			var result gemini.ModelsListResponse
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
-			require.NotEmpty(t, result.Models)
-			if !forced {
-				require.Equal(t, []gemini.Model{gemini.FallbackModel("gemini-custom")}, result.Models)
-			} else {
-				require.NotContains(t, rec.Body.String(), "gemini-custom")
-			}
+			require.Equal(t, []gemini.Model{gemini.FallbackModel("gemini-custom")}, result.Models)
 		})
 	}
 }

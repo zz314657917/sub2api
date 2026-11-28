@@ -78,3 +78,67 @@ func TestV027DeepSeekNormalizationLeavesNonTargetsAndPlainOutputUntouched(t *tes
 	nonTarget := &Account{Platform: PlatformOpenAI}
 	require.Equal(t, plain, normalizeDeepSeekResponsesRequestBody(nonTarget, plain))
 }
+
+func TestDeepSeekResponsesMediaRequestBuilders(t *testing.T) {
+	body := []byte(`{"store":true,"previous_response_id":"resp_keep","trace_id":9007199254740993,"input":[
+		{"type":"function_call_output","call_id":"canonical","output":[{"type":"input_image","image_url":"https://example.org/lift"}]},
+		{"type":"function_call_output","call_id":"alias","output":[{"type":"input_image","url":"https://example.org/keep"}]}
+	]}`)
+	svc := newCNNativeGatewayTestService(nil)
+	svc.cfg.Security.URLAllowlist.Enabled = false
+	for _, tc := range []struct {
+		name, platform, protocol, base string
+		stateless, alias               bool
+	}{
+		{"deepseek_native", PlatformDeepseek, APIProtocolResponses, "", true, true},
+		{"deepseek_chat_setting", PlatformDeepseek, APIProtocolChatCompletions, "", false, true},
+		{"deepseek_adaptive", PlatformDeepseek, "adaptive", "", true, true},
+		{"openai_deepseek_host", PlatformOpenAI, "", DefaultDeepseekBaseURL, false, true},
+		{"kimi_native", PlatformKimi, APIProtocolResponses, "", true, false},
+		{"kimi_adaptive", PlatformKimi, "adaptive", "", true, false},
+		{"kimi_deepseek_host", PlatformKimi, APIProtocolChatCompletions, DefaultDeepseekBaseURL, false, true},
+		{"kimi_chat", PlatformKimi, APIProtocolChatCompletions, "", false, false},
+		{"zhipu_unsupported", PlatformZhipu, APIProtocolResponses, "", false, false},
+		{"openai", PlatformOpenAI, "", "", false, false},
+	} {
+		for _, path := range []string{"normal", "passthrough"} {
+			t.Run(tc.name+"/"+path, func(t *testing.T) {
+				account := cnAccount(1, tc.platform, AccountModePayG, tc.base)
+				account.Credentials["api_protocol"] = tc.protocol
+				c, _ := deepSeekCompatContext("/v1/responses", body)
+				var req *http.Request
+				var err error
+				if path == "passthrough" {
+					req, err = svc.buildUpstreamRequestOpenAIPassthrough(c.Request.Context(), c, account, body, "test")
+				} else {
+					req, err = svc.buildUpstreamRequest(c.Request.Context(), c, account, body, "test", false, "", false)
+				}
+				require.NoError(t, err)
+				got, err := io.ReadAll(req.Body)
+				require.NoError(t, err)
+				require.NoError(t, req.Body.Close())
+				if !tc.stateless && !tc.alias {
+					require.Equal(t, body, got)
+					return
+				}
+				require.Equal(t, !tc.stateless, gjson.GetBytes(got, "store").Bool())
+				require.Equal(t, !tc.stateless, gjson.GetBytes(got, "previous_response_id").Exists())
+				require.Equal(t, "9007199254740993", gjson.GetBytes(got, "trace_id").Raw)
+				input := gjson.GetBytes(got, "input")
+				require.Equal(t, gjson.String, input.Get("0.output").Type)
+				require.Equal(t, "user", input.Get("2.role").String())
+				require.Equal(t, "https://example.org/lift", input.Get("2.content.1.image_url").String())
+				require.Len(t, input.Get("2.content").Array(), 2)
+				// A url-only part isn't recognized by lifting. Only the later DeepSeek alias pass rewrites it in place.
+				part := input.Get("1.output.0")
+				if tc.alias {
+					require.Equal(t, "https://example.org/keep", part.Get("image_url").String())
+					require.False(t, part.Get("url").Exists())
+				} else {
+					require.Equal(t, "https://example.org/keep", part.Get("url").String())
+					require.False(t, part.Get("image_url").Exists())
+				}
+			})
+		}
+	}
+}

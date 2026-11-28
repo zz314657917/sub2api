@@ -7856,16 +7856,31 @@ func accountUsesResponsesForForward(account *Account) bool {
 }
 
 func isDeepSeekResponsesImageTarget(account *Account) bool {
-	return account != nil && ((account.IsDeepseek() && account.GetAPIProtocol() == APIProtocolResponses) ||
-		(account.IsOpenAI() && targetsDeepSeekAPIHost(account)))
+	return usesNativeCNResponsesBody(account) || targetsDeepSeekAPIHost(account)
+}
+
+// This predicate adapts a body already being sent to /responses; it does not select a route.
+// Of the CN providers available locally, DeepSeek and Kimi have native Responses endpoints.
+func usesNativeCNResponsesBody(account *Account) bool {
+	if account == nil || (account.Platform != PlatformDeepseek && account.Platform != PlatformKimi) {
+		return false
+	}
+	switch strings.TrimSpace(account.GetCredential("api_protocol")) {
+	case APIProtocolResponses, "adaptive":
+		return true
+	default:
+		return false
+	}
 }
 
 func normalizeDeepSeekResponsesRequestBody(account *Account, body []byte) []byte {
-	if !isDeepSeekResponsesImageTarget(account) {
+	applyStateless := usesNativeCNResponsesBody(account)
+	applyImages := targetsDeepSeekAPIHost(account)
+	if !applyStateless && !applyImages {
 		return body
 	}
 	normalized := body
-	if account.IsDeepseek() {
+	if applyStateless {
 		patched, err := sjson.SetBytes(normalized, "store", false)
 		if err != nil {
 			return body
@@ -7886,16 +7901,13 @@ func normalizeDeepSeekResponsesRequestBody(account *Account, body []byte) []byte
 	if !exists {
 		return normalized
 	}
-	// Canonicalize before lifting too, so a part containing both URL fields
-	// cannot have the less-preferred one captured by tool media extraction.
-	input, changed := normalizeDeepSeekResponsesInputImages(input)
-	if liftedInput, lifted := apicompat.LiftResponsesToolOutputMedia(input); lifted {
-		input = liftedInput
-		changed = true
-	}
-	if aliased, imageChanged := normalizeDeepSeekResponsesInputImages(input); imageChanged {
-		input = aliased
-		changed = true
+	// Lift from the original tool output, before interpreting DeepSeek URL aliases.
+	input, changed := apicompat.LiftResponsesToolOutputMedia(input)
+	if applyImages {
+		if aliased, imageChanged := normalizeDeepSeekResponsesInputImages(input); imageChanged {
+			input = aliased
+			changed = true
+		}
 	}
 	if !changed {
 		return normalized

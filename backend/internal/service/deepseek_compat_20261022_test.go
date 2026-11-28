@@ -185,7 +185,9 @@ func TestDeepSeekCompat20261022NativeImagesSchedulerForward(t *testing.T) {
 						require.Equal(t, "call_B", gjson.GetBytes(sent, "input.3.call_id").String())
 						require.Equal(t, "user", gjson.GetBytes(sent, "input.4.role").String())
 						require.Equal(t, deepSeekCompatImage, gjson.GetBytes(sent, "input.4.content.1.image_url").String())
-						require.Equal(t, "data:image/png;base64,Qg==", gjson.GetBytes(sent, "input.4.content.3.image_url").String())
+						// The source-only image isn't liftable until aliased; it stays in call_B's output.
+						require.Equal(t, "data:image/png;base64,Qg==", gjson.GetBytes(sent, "input.3.output.0.image_url").String())
+						require.Len(t, gjson.GetBytes(sent, "input.4.content").Array(), 2)
 						require.Equal(t, "developer", gjson.GetBytes(sent, "input.5.role").String())
 					} else {
 						require.Equal(t, "input_image", gjson.GetBytes(sent, "input.0.content.1.type").String())
@@ -341,10 +343,9 @@ func TestDeepSeekCompat20261022ImageShapesAndScope(t *testing.T) {
 	}
 	for _, a := range []*Account{
 		nil,
-		{Platform: PlatformOpenAI, Credentials: map[string]any{"base_url": "https://api.deepseek.com.evil.invalid"}},
-		{Platform: PlatformOpenAI, Credentials: map[string]any{"base_url": "https://sub.api.deepseek.com"}},
-		{Platform: PlatformKimi, Credentials: map[string]any{"base_url": "https://api.deepseek.com"}},
-		deepSeekCompatAccount("", APIProtocolChatCompletions),
+		{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"base_url": "https://api.deepseek.com.evil.invalid"}},
+		{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"base_url": "https://sub.api.deepseek.com"}},
+		{Platform: PlatformKimi, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_protocol": APIProtocolChatCompletions}},
 	} {
 		require.Equal(t, body, normalizeDeepSeekResponsesRequestBody(a, body))
 	}

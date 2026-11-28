@@ -48,7 +48,7 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 
 	if forcePlatform == service.PlatformAntigravity {
 		if h.geminiCompatService == nil {
-			c.JSON(http.StatusOK, antigravity.FallbackGeminiModelsList())
+			c.JSON(http.StatusOK, gemini.ModelsListResponse{Models: []gemini.Model{}})
 			return
 		}
 		agModelIDs, err := h.geminiCompatService.AntigravityGeminiModelIDs(c.Request.Context(), apiKey.GroupID, false)
@@ -59,10 +59,6 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 		agModels := make([]gemini.Model, 0, len(agModelIDs))
 		for _, id := range agModelIDs {
 			agModels = append(agModels, gemini.FallbackModel(id))
-		}
-		if len(agModels) == 0 {
-			c.JSON(http.StatusOK, antigravity.FallbackGeminiModelsList())
-			return
 		}
 		c.JSON(http.StatusOK, gemini.ModelsListResponse{Models: agModels})
 		return
@@ -113,7 +109,7 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 		googleError(c, http.StatusBadGateway, err.Error())
 		return
 	}
-	if !account.IsVertexServiceAccount() && shouldFallbackGeminiModels(res) {
+	if shouldFallbackGeminiModels(res) {
 		c.JSON(http.StatusOK, gemini.ModelsListResponse{Models: mergeGeminiModelLists(gemini.DefaultModels(), agModels)})
 		return
 	}
@@ -257,7 +253,7 @@ func (h *GatewayHandler) GeminiV1BetaGetModel(c *gin.Context) {
 		googleError(c, http.StatusBadGateway, err.Error())
 		return
 	}
-	if !account.IsVertexServiceAccount() && shouldFallbackGeminiModel(modelName, res) {
+	if shouldFallbackGeminiModel(modelName, res) {
 		c.JSON(http.StatusOK, gemini.FallbackModel(modelName))
 		return
 	}

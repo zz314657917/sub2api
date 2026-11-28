@@ -90,7 +90,7 @@ func TestV027GeminiForwardUsesThinkingVariantInFakeUpstreamRequest(t *testing.T)
 
 func TestV027GeminiStreamingSkipsCommentsForGenAI(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	run := func(t *testing.T, client string) string {
+	run := func(t *testing.T, client string, idle time.Duration) string {
 		t.Helper()
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
@@ -105,15 +105,16 @@ func TestV027GeminiStreamingSkipsCommentsForGenAI(t *testing.T) {
 		}()
 		_, err := io.WriteString(writer, "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}}\n\n")
 		require.NoError(t, err)
-		time.Sleep(1200 * time.Millisecond)
+		time.Sleep(idle)
 		require.NoError(t, writer.Close())
 		require.NoError(t, <-done)
 		return rec.Body.String()
 	}
-	require.Contains(t, run(t, "curl/8.7.1"), ":\n\n")
-	out := run(t, "google-genai-sdk/1.71 gl-go/go1.28")
-	require.Contains(t, out, `"text":"ok"`)
-	require.NotContains(t, out, ":\n\n")
-	require.True(t, geminiClientRejectsSSEComments("google-genai-sdk/1.20 gl-python/3.12"))
-	require.False(t, geminiClientRejectsSSEComments("google-genai-sdk/1.20 gl-node/22"))
+	// The first tick can arrive less than a full interval after the data frame.
+	require.Contains(t, run(t, "curl/8.7.1", 2200*time.Millisecond), ":\n\n")
+	for _, client := range []string{"google-genai-sdk/1.71 gl-go/go1.28", "google-genai-sdk/1.30.0 gl-node/v24.22.3"} {
+		out := run(t, client, 2200*time.Millisecond)
+		require.Contains(t, out, `"text":"ok"`)
+		require.NotContains(t, out, ":\n\n")
+	}
 }
