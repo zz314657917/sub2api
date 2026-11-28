@@ -22,6 +22,13 @@
               </a>
               <p id="setup-desktop-tip" role="tooltip">{{ t('dashboard.guide.desktopTip') }}</p>
             </div>
+            <div class="setup-choice">
+              <a class="setup-option" aria-describedby="setup-android-tip" href="/downloads/luoyeai-android-arm64.apk" download="LuoyeAI-0.1.6-Android-arm64.apk">
+                <img src="/onboarding/luoyeai-logo.png" alt="" width="24" height="24" />
+                {{ t('dashboard.guide.androidDownload') }}
+              </a>
+              <p id="setup-android-tip" role="tooltip">{{ t('dashboard.guide.androidTip') }}</p>
+            </div>
             <div v-if="auth.user?.role !== 'admin'" class="setup-choice">
               <button type="button" class="setup-option" aria-describedby="setup-helper-tip" data-testid="quick-setup" @click="emit('setup')">
                 <img src="/onboarding/config-helper-logo.png" alt="" width="24" height="24" />

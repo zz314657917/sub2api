@@ -125,6 +125,8 @@ export default {
       modelGuide: 'Choose a group and model', modelGuideHint: 'Follow the guide and enter a model supported by your key’s group.', modelGuideLink: 'View setup guide',
       model: 'Choose a group and model', modelHint: 'Explore available models, pricing and supported protocols.', modelLink: 'Browse models',
       connect: 'Choose how to connect', connectHint: 'LuoyeAI Desktop supports multiple models, creates agent teams automatically, and lets you control it from your phone.', or: 'or',
+      androidDownload: 'Download Android APK',
+      androidTip: 'Android 0.1.6 for arm64 devices.',
       desktopTip: 'Paste your key into LuoyeAI Desktop to switch between models, create agent teams automatically, and control the desktop app from your phone.',
       helperTip: 'Paste your key to configure ChatGPT. If you also use Claude Code, the helper can set it up with the same key.',
       endpoint: 'OpenAI-compatible endpoint', copy: 'Copy address', copied: 'Copied',

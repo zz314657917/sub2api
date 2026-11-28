@@ -125,6 +125,8 @@ export default {
       modelGuide: '选择分组 / 模型', modelGuideHint: '参照接入教程，在客户端填写密钥所属分组支持的模型名。', modelGuideLink: '查看接入教程',
       model: '选择分组 / 模型', modelHint: '在模型广场查看可用模型、价格和接入协议。', modelLink: '查看模型',
       connect: '选择接入方式', connectHint: '落叶 AI 桌面端可调用多种模型、自动创建智能体团队，支持手机远程控制。', or: '或',
+      androidDownload: '下载 Android APK',
+      androidTip: 'Android 0.1.6，适用于 arm64 设备。',
       desktopTip: '想用多个模型？把密钥粘贴到落叶 AI 桌面端，就能切换模型、自动组建智能体团队，还能用手机远程控制桌面端。',
       helperTip: '粘贴密钥即可配置 ChatGPT。也用 Claude Code？可以一起配置，不用再粘贴一次。',
       endpoint: 'OpenAI 兼容接口地址', copy: '复制地址', copied: '已复制',
