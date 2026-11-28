@@ -163,6 +163,45 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
+  it('distinguishes unchanged image tiers from explicit bulk clear and restriction', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-concurrency-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(vi.mocked(adminAPI.accounts.bulkUpdate).mock.calls.at(-1)?.[1]).not.toHaveProperty('extra.openai_image_size_tiers')
+    await wrapper.get('[data-testid="bulk-image-size-tiers-enable"]').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], expect.objectContaining({ extra: { openai_image_size_tiers: [] } }))
+    await wrapper.get('[data-testid="openai-image-size-tiers"] input[value="4K"]').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], expect.objectContaining({ extra: { openai_image_size_tiers: ['4K'] } }))
+  })
+
+  it('allows setup-token image tiers without broadening legacy passthrough controls', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['setup-token'] })
+    expect(wrapper.find('[data-testid="bulk-image-size-tiers"]').exists()).toBe(true)
+    expect(wrapper.find('#bulk-edit-openai-passthrough-enabled').exists()).toBe(false)
+    await wrapper.get('[data-testid="bulk-image-size-tiers-enable"]').setValue(true)
+    await wrapper.get('[data-testid="openai-image-size-tiers"] input[value="2K"]').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], { extra: { openai_image_size_tiers: ['2K'] } })
+  })
+
+  it('does not apply hidden image-tier changes to mixed-platform targets', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('[data-testid="bulk-image-size-tiers-enable"]').setValue(true)
+    await wrapper.get('[data-testid="openai-image-size-tiers"] input[value="4K"]').setValue(true)
+    await wrapper.setProps({ selectedPlatforms: ['openai', 'anthropic'] })
+    expect(wrapper.find('[data-testid="bulk-image-size-tiers"]').exists()).toBe(false)
+    await wrapper.get('#bulk-edit-concurrency-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(vi.mocked(adminAPI.accounts.bulkUpdate).mock.calls.at(-1)?.[1]).not.toHaveProperty('extra.openai_image_size_tiers')
+  })
+
   it('OpenAI 账号批量编辑可开启自动透传', async () => {
     const wrapper = mountModal({
       selectedPlatforms: ['openai'],

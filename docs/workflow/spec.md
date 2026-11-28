@@ -1,3 +1,202 @@
+## User API key Fast policy (2026-11-05)
+
+- Add default-passthrough per-key force/filter/passthrough selection for user-owned
+  API keys, persisted in an additive field and carried by auth cache/context.
+- Global policy is final; group force overrides key filter; otherwise the key
+  controls only OpenAI Fast/priority. Preserve Flex and other tiers when filtering.
+- Cover all OpenAI HTTP and WS entrances, including follow-up frames. Preserve
+  managed-key ownership, existing accounting, group enforcement and other providers.
+- Contract tasks/key-fast-policy-20261105.md; independent review, disjoint backend
+  and frontend Developers, independent QA and exact protected integration.
+- Completed locally: R3 independent review, frozen frontend/backend QA and exact
+  39-file integration PASS; fresh main backend637 events/frontend61 and builds
+  pass. Three original regression failures remain independently reproduced.
+  Report qa-reports/key-fast-policy-20261105.md; original dirty/HEAD/index preserved.
+- No commit/push/deployment/live migration/provider calls for this implementation.
+
+## Upstream five fixes (started 2026-11-03)
+
+- User selected the next audited five: auth cancellation/invalid UTF-8,
+  Anthropic passthrough historical thinking, image account-test request format,
+  scheduler capability projection and bounded CSV export rate-limit recovery.
+- Contract tasks/upstream-five-fixes-20261103.md pins local/upstream inputs,
+  independent review and QA, protected exact local integration. Keep previous
+  dirty changes and current CSV token/cache fields. No publishing/deployment,
+  dependency/schema/price/API-version changes or real provider/database access.
+- Completed locally on 2026-11-04: exact18 source freeze2f7aa4b5 integrated;
+  original independent QA seal8b0f8ba9 and combined-input controller acceptance
+  retained. Fresh main default55/unit55, middleware303, ModelMarket29, Vue117,
+  builds/typecheck/lint/gofmt/scoped diff PASS;11 prior routing failures remain.
+  Report qa-reports/upstream-five-fixes-20261103.md. No task commit/push/deploy.
+
+## Upstream last three fixes (2026-11-03)
+
+- User selected audit items 5-7: Vertex model endpoints, nil image-price catalog
+  inheritance and x/net v0.62.0. Other Gemini changes remain deferred.
+- Preserve explicit zero (including image input), group/channel ordering,
+  existing pricing gates and pinned-account behavior; use required module closure.
+- Contract tasks/upstream-last-three-20261103.md; isolated development,
+  independent contract and frozen QA gates, exact protected local integration.
+  No publishing, container/deployment, live DB/provider or historical rebilling.
+- Completed locally: source14 freeze083e1878, independent QA sealf3755994
+  and main2761-input identity PASS. Main focused263/61/443+original-routing/75,
+  build/module verification/gofmt/diff PASS; known failures retained separately.
+  Report qa-reports/upstream-last-three-20261103.md.
+
+## Pelican layout choice (2026-11-03)
+
+- Keep horizontal rails and restore responsive grouped columns with vertically
+  stacked cards. A personal 上下排列 / 横向浏览 switch remembers the browser choice;
+  first visit defaults to vertical. Preserve multi-round entries and shared order.
+- Coalesce redundant preview geometry work, retain visible-only sandbox frames,
+  bounded detail loading, all filtering/enlarge/replay and administrator features.
+- Contract tasks/pelican-layout-choice-20261103.md; frozen dirty prerequisites,
+  isolated Developer, independent review/QA and protected exact integration.
+  No commit/push/container/deployment; browser evidence uses a loopback fixture.
+- Completed locally: exact4 freeze527b209f; independent QA and fresh main125,
+  typecheck/lint/build PASS. Actual-built desktop/mobile/theme checks, personal
+  persistence, no duplicate gallery, filter/round identity and cleanup PASS.
+  Report qa-reports/pelican-layout-choice-20261103.md; no live speed claim.
+
+## Group OpenAI Fast (2026-11-03)
+
+- User authorized selective integration of upstream PR #6443 after the screenshot
+  comparison. Add a persisted, default-off group `force_openai_fast` toggle and
+  trusted OpenAI HTTP/WS enforcement before existing global policy evaluation.
+- Preserve existing priority price cards and fallback billing. Free Fast, global
+  rule expansion, three-state UI, live migration and deployment are excluded.
+- Contract tasks/group-fast-20261103.md; independent review, isolated Developer,
+  independent QA, dirty-input preservation and exact integration are required.
+- Completed locally:37-source manifest e0e9e24a, independent QA seal d42051be,
+  actual-main default980/unit1171 and frontend48/typecheck/lint/build PASS.
+  Four preexisting failures and four parallel non-task edits retained. Report
+  qa-reports/group-fast-20261103.md; no commit/push/live migration/deployment.
+
+## Upstream verified gaps (2026-11-03)
+
+- User authorized local integration after the seven-item audit. This batch implements six fixes: deleted upstream account settlement, nonstream returned-image counts, serialized admin subscription extensions, known-future-reset quota pause, account-cost long-context gate and API Key quota-reset UI synchronization.
+- Preserve current architecture and the original dirty Pelican/docs work. The image-price-unset semantic change is a separate compatibility batch; no inflight reservation, SQL refactor, Vertex expansion, dependency/schema/container/deployment/publishing work.
+- Contract tasks/upstream-gap-fixes-20261103.md binds independent review, isolated Developer, independent frozen-candidate QA and protected exact integration. Runtime evidence E:/codex-runtime/sub2api/upstream-gap-fixes-20261103.
+- Completed locally: R2 freeze d5c30bd3, independently approved two-test semantic alignment a51b65f6, ten changed paths integrated; independent QA128 evidence and fresh main unit671/default620/new231/builds/typecheck/lint PASS. Preserve four preexisting failures and all unrelated dirty bytes; raw index refresh reconciled by4885 identical HEAD entries with no staged changes. Report qa-reports/upstream-gap-fixes-20261103.md. No commit/push/deployment or live acceptance.
+
+## Model-unavailable failover (2026-10-30)
+
+- Adapt upstream account/model cooldown and missing-model switching to the local OpenAI HTTP owners, including 404 `Model 'gpt-6-luna' is not supported by ...`.
+- Preserve other-model availability, custom/pool policy, image-driver guards, output replay barriers, existing retry budgets and billing ownership.
+- Contract tasks/model-unavailable-failover-20261030.md; isolated Developer and independent contract review/QA, byte-protected integration. No dependency/schema/frontend/provider/database/commit/push/deployment scope.
+- Scheduler amendment requires filtering saved model cooldowns before top-K ranking so cooled accounts cannot hide remaining healthy accounts. Preserve valid top-K configuration and prove next-request sticky bypass at top-K=1 and the default seven-candidate boundary.
+
+## Upstream priority fixes (2026-10-30, concurrent)
+
+- Completed locally 2026-10-30: exact10 integrated with independent QA seal93190a35/all1740 evidence, fresh candidate/QA/MAIN canonical and final non-target/HEAD/index/static protection PASS. Report qa-reports/upstream-priority-fixes-20261030.md; no task commit/push/deployment or real-provider/DB/race acceptance.
+- User continuation authorizes pinned upstream d851a3847 OAuth nonstream JSON/client flags/terminal handling, local Codex cache recheck, channel hidden search dimension preservation and existing admin guard400. Contract tasks/upstream-priority-fixes-20261030.md.
+- Preserve local usage/first-response/tool/Codex handling, Anthropic-only WebSearch support and current role policy. No Gemini/MCP/dependency/schema/commit/push/deployment scope.
+- Isolated Developer/independent contract review/QA, frozen tracked dirty prerequisites and protected exact integration. Shared OpenAI owner with model-unavailable-failover-20261030 requires explicit drift reconciliation before any main integration.
+
+## Stream disconnect billing and finalization (2026-10-28)
+
+- Completed locally: independent QA sealed24 sources/198 evidence, exact integration, fresh main canonical/new/prior/protocol/routes/build/format and final full-tree protection PASS. Original broad failures remain documented; parallel frontend commits/bytes preserved. Report qa-reports/stream-disconnect-billing-20261028.md; no task commit/push/deployment or real provider/DB acceptance.
+- User authorized continued selective integration after confirming B2 did not cover interrupted-stream billing. Fixed upstream2b1f12938/94c7d6b02/4355236e0/bd52e5d77; current dirty backend is the frozen starting point.
+- Cover Gemini native/Messages/Chat abort usage/image delivery, Anthropic native/passthrough/Chat/Responses partial usage and bounded drain, OpenAI Responses/passthrough cancellation/terminal handling, handler record-once and stopped-pool synchronous fallback.
+- Preserve B2 replay barriers, local pricing/group attribution, explicit overflow policy, reservations and exactly-once release. Independent contract review/Developers/QA, loopback runtime and precise integration required; no provider/live DB/schema/dependency/frontend/commit/push/deployment scope.
+- Contract tasks/stream-disconnect-billing-20261028.md; evidence E:/codex-runtime/sub2api/stream-disconnect-billing-20261028.
+
+## Upstream B2 empty stream and overload retry (2026-10-28)
+
+- User continuation authorizes the next independent upstream slice from c591412c4. Buffer only known proven-empty stream frames and retryable errors before output; keep content, tool completion, malformed/unknown events as no-replay boundaries.
+- Adapt request-scoped overload and fixed Retry-After capped8s to local failover contract/handler consumers. Preserve existing retry limits, account eligibility/pins/concurrency, billing ownership and identity normalization settings; no global account penalty for request overload.
+- Contract tasks/upstream-b2-retry-20261028.md; independent review/Developer/QA with frozen current dirty prerequisites and protected exact integration. No Terra/large feature/schema/dependency/commit/push/deployment.
+
+## Upstream A1-A7 bounded fixes (2026-10-28)
+
+- User authorized first recommended batch: CN frequency429 short cooldown, DeepSeek cache-read fallback, UTF16 Claude fingerprint, safe pagination, multipart upload rejection, Gemini URI-image counting and malformed Antigravity nonstream errors.
+- Pin main b3091c1c9/upstream f178e5ae3; adapt existing architecture. Preserve unrelated dirty files and local billing/routing policies. No Terra, Codex retry, dependency update, large feature, schema, commit/push or deployment.
+- Contract tasks/upstream-a-fixes-20261028.md; independent review, three disjoint candidate Developer scopes, separate combined QA, frozen exact integration and fresh real-main combination verification.
+- Completed locally 2026-10-28: independent QA seal21e95377 and controller/main verification PASS on24 files,32 new declarations eachtag3x; report qa-reports/upstream-a-fixes-20261028.md. Existing dirty bytes/HEAD/index preserved; no commit/push/deployment or real provider/DB acceptance.
+
+## Temporary group-route retry (2026-10-27)
+
+- User requests three retries for recurring NO_MATCHING_GROUP_ROUTE. Retry route selection before upstream forwarding, only for compatible/eligible routes temporarily blocked by cooldown or shared breaker.
+- Initial attempt plus3 retries at1/2/4 seconds; preserve static403, authorization/subscription/pinned/legacy boundaries, no provider/body/billing replay. Exhausted temporary route503 with Retry-After guidance.
+- Contract tasks/group-route-retry-20261027.md; isolated Developer and independent QA, exact integration. Upstream f178e5ae3 lacks this local multi-group implementation/error; no applicable upstream patch found.
+
+## Kimi K3.1 Pro domestic standard billing (2026-10-26)
+
+- Add verified canonical kimi-k3.1-pro and finite user aliases using nominal CNY prices as site credits 1:1: per million input13/output68/read1.3/write5m13/write1h26.
+- Preserve channel/group custom prices and explicit zero, existing K3/other models, multipliers and billing ownership. Pricing/catalog change only; no protocol parsing, FX system, migrations, commit/push or deployment.
+- Contract `tasks/kimi31-pro-cny-20261026.md`; independent contract review, isolated Developer, independent QA and exact protected integration.
+
+## Upstream-first Channel Monitor (2026-10-26)
+
+- User requested missing platform monitoring and selected upstream behavior as the preferred implementation after comparison.
+- Adapt pinned upstream V1 monitor providers, Chat/Responses protocols, probe/quota/combined modes, account binding, usage snapshots, base URL/Zhipu handling and jitter; preserve local user availability/capacity pages.
+- Nine-provider capability matrix; MiniMax probe only under current local account support, Antigravity quota only. No V2, OpenCode account architecture, duplicate API or settings-policy expansion. Keep public quota details hidden.
+- Contract `tasks/channel-monitor-upstream-20261026.md`; isolated candidate, independent contract review/Developer/QA and protected exact integration. Additive migration source only; no DB execution, commit, push or deployment.
+
+## Pelican Plan Dialog and Preferred Accounts (2026-10-24)
+
+- Edit plans in a modal at the current list position; preserve existing fields, errors and save/cancel behavior.
+- Select group accounts through a dropdown in priority order, persisted per plan. First selected is tried first; unavailable/busy candidates fall through, then automatic scheduling. No global account priority changes or provider retries.
+- Preserve membership, model, concurrency, quota and run-generation checks; add an additive migration without executing it against live data.
+- Contract: `tasks/pelican-plan-accounts-20261024.md`. Independent contract review, Developer and QA; no commit, push or deployment.
+
+## DeepSeek compatibility (2026-10-22)
+
+- User requested local integration of DeepSeek-related upstream changes after confirming the endpoint capability filter still rejects DeepSeek.
+- Adapt existing local owners for CN chat scheduling, explicitly native DeepSeek Responses eligibility, single image URL serialization, outbound context suffix normalization and DeepSeek group model defaults.
+- Contract `tasks/deepseek-compat-20261022.md`; pin upstream `dba770d56`; preserve existing dirty prerequisites in an isolated candidate, independently review and QA before exact integration.
+- Preserve explicit model/capability restrictions and deployed state. Pricing/peak accounting, full provider-profile architecture and frontend Codex configuration remain separately scoped follow-ups.
+
+## Upstream Four Fixes (2026-10-22)
+
+- User approved the recommended N1-N4 batch: queued/metadata replay safety, Cloudflare1010 edge classification, Gemini tool-schema const/annotation compatibility and independent main/shared account filter persistence.
+- Adapt current local owners on base9ffedc2fc plus25 verified A1-A8 prerequisites; preserve all other dirty work. No B/C protocol, scheduler, pricing, payment, migration, publishing or deployment scope.
+- Contract: `tasks/upstream-four-fixes-20261022.md`; independent review before development, separate QA and byte-protected integration.
+
+## Upstream v0.2.17 Small Fixes (2026-10-21)
+
+- User approved the eight A1-A8 fixes from the read-only gap audit: Gemini usage clamp and one-check error policy, Codex workspace identities, RPM stale-load guard, model-sync error messages, monitor detail refresh, Stripe snapshot secrets and visible-tab usage countdown refresh.
+- Adapt only local owners; preserve UsageProgressBar existing dirty source/tests and all unrelated work. No new models, ledger/refund work, B-batch protocol changes, commit/push or deployment.
+- Isolated contract, independent review/development/QA and protected integration: `tasks/upstream-v0217-small-fixes-20261021.md`.
+
+## GPT-6.1 Sol Context and Subscription Policy (2026-10-12)
+
+- Adapt upstream 071858126/43768680d: missing API-key model metadata defaults to 500k; GPT-6.1 Sol requests with upstream subscription credentials do not receive the model-card long-context surcharge.
+- Preserve explicit remote context metadata, API-key rates, custom administrator intervals and historical usage. Local monolithic owners only; no broad catalog/gateway architecture port or deployment.
+- Contract and isolated acceptance: `tasks/gpt61-context-subscription-20261012.md`.
+- Delivery accepted 2026-10-13: independent QA and protected main-tree verification PASS; scoped commit `592d41387` subsequently pushed to origin/main on user authorization, remote/local HEAD equal. Explicit/OAuth context and administrator/API-key pricing preserved; no deployment or real-provider entitlement claim. Integration report: `qa-reports/gpt61-context-subscription-20261012-integration.md`.
+
+## Pelican Plan Concurrency (2026-10-12)
+
+- Allow up to four different plans to execute concurrently per process for manual and scheduled runs; keep same-plan atomic claim protection and models within each plan sequential.
+- Preserve quotas, account slots, cancellation/shutdown and preview behavior. No production data, deployment or publishing in this implementation.
+- Contract: `tasks/pelican-plan-concurrency-20261012.md`; independent contract review, Developer and QA per Agent Matrix.
+
+## Digital Store (2026-09-17)
+
+- User approved standalone card/account/file commerce instead of subscription demo; requirements and safety boundaries in `tasks/digital-store-spec.md`, contract `tasks/digital-store.md`.
+- Existing local payment channels reused; new independent catalogue, encrypted stock, private file delivery and own-order access. Earlier commit organization paused, no commit/push authorization carried into this implementation.
+
+## Pelican Feature Switch (2026-09-17)
+
+- User requests a Pelican plaza switch, superseding interrupted store-switch request. Add enabled in existing Pelican admin settings, default enabled for legacy data; no migration.
+- Off hides ordinary-user entry, blocks ordinary-user result APIs and new manual/scheduled runs; administrators retain recovery/configuration and prior results, in-flight rounds finish, no data deletion or per-plan flag rewrites.
+- Contract `tasks/pelican-feature-switch.md`; independent review/development/QA and guarded local deployment required.
+
+## Pelican Gallery Interaction and Reasoning Effort (2026-09-17)
+
+- User requests bottom pagination with a scrolling results area, direct preview enlargement, precise skip explanations and plan reasoning effort.
+- Account 19 read-only diagnosis: current configured model mapping lacks gpt-6-astra; preserve allowlists and clarify that eligibility rejection is account-specific. Retained successful artwork must be labelled as older output.
+- Plan effort uses empty default (omit parameter), none/minimal/low/medium/high/xhigh choices; persist additively and propagate through existing Responses/OAuth/Chat fallback test paths. Ordinary-user management boundaries unchanged.
+- Contract: `tasks/pelican-gallery-effort.md`; independent contract review precedes implementation, then independent payload/database/full-shell UI QA and guarded local deployment.
+
+## Pelican Cost Controls and Cleanup (2026-09-17)
+
+- User approved items 3/4: administrator-configurable daily test-attempt quota, automatic pause after consecutive failed rounds, retention by days, and manual cleanup preserving the latest successful artwork per plan/account/group.
+- Existing plan dialog, local group-model directory, custom display name/prompt, console theme and ordinary-user group authorization remain intact. New limits default to zero (disabled); original count retention continues.
+- Counts survive cleanup/resume/edit, use atomic DB reservation and UTC+8 day boundaries. This limits account-test attempts, not exact money or HTTP requests. All new controls remain administrator-only.
+- Approved contract and independent review: `tasks/pelican-cost-cleanup.md`, `contract-reviews/pelican-cost-cleanup-review.md`. Acceptance requires isolated PostgreSQL concurrency/retention tests plus full-style desktop/mobile UI checks; no deliberate paid provider calls.
+
 ## Prompt Audit Policy Matrix S293
 
 - 目标：将 Qwen3Guard 的 `Safety + Categories -> action/risk` 映射做成可
@@ -730,3 +929,17 @@
   lockfile, Pixel Cafe, protected dirty files, containers, deployment, push and
   `outputs/**` are excluded. Contract:
   `docs/workflow/tasks/upstream-v0200-group-pricing-layout-s290.md`.
+<!-- new-model-billing-20261022 -->
+## 2026-10-22 Selected new-model billing adaptation
+
+User requests completing the billing/new-model portions omitted from the
+previous DeepSeek compatibility batch. Adapt the pinned upstream price behavior
+to local billing owners, not provider architecture: DeepSeek default rates,
+peak/request-time/customer/account consistency; Grok4.7Fast, known Gemini cards
+and Claude Sonnet/Haiku5.5 plus Opus5.5 priority/alias fixes. Contract
+`tasks/new-model-billing-20261022.md`.
+Preserve custom prices/explicit zero, group peak multipliers, historical usage,
+and GPT61 subscription long-context exemptions. No deployment or real provider
+calls. Independent contract review, clean baseline, isolated Developer, separate
+QA and exact main integration are required. Official-source ambiguities and
+upstream holiday-calendar limitations must be explicit in acceptance.

@@ -54,11 +54,17 @@ func isOpenAIImagesForceResponses(ctx context.Context) bool {
 // on the established Responses driver instead of silently selecting a new API.
 func usesCodexDirectImages(model string) bool {
 	switch strings.TrimSpace(model) {
-	case "gpt-image-1.5", "gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare-2026-09-08", "gpt-image-2.5-sunburst-2026-09-08":
+	case "gpt-image-1.5", "gpt-image-2", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare-2026-09-08", "gpt-image-2.5-sunburst-2026-09-08":
 		return true
 	default:
 		return false
 	}
+}
+
+// Responses binds image_generation to an internal model and cannot preserve
+// the explicitly selected Image2.6 model.
+func requiresCodexDirectImages(model string) bool {
+	return strings.TrimSpace(model) == "gpt-image-2.6-flare" || strings.TrimSpace(model) == "gpt-image-2.6-sunburst"
 }
 
 func buildOpenAIImagesOAuthPayload(parsed *OpenAIImagesRequest, model string) ([]byte, string, error) {
@@ -72,7 +78,7 @@ func buildOpenAIImagesOAuthPayload(parsed *OpenAIImagesRequest, model string) ([
 	body, _ = sjson.SetBytes(body, "model", model)
 	body, _ = sjson.SetBytes(body, "prompt", parsed.Prompt)
 	body, _ = sjson.SetBytes(body, "n", max(parsed.N, 1))
-	for _, field := range []struct{ key, value string }{{"size", parsed.Size}, {"quality", parsed.Quality}, {"background", parsed.Background}, {"output_format", parsed.OutputFormat}, {"moderation", parsed.Moderation}, {"input_fidelity", parsed.InputFidelity}, {"style", parsed.Style}} {
+	for _, field := range []struct{ key, value string }{{"size", parsed.Size}, {"quality", parsed.Quality}, {"complexity", parsed.Complexity}, {"background", parsed.Background}, {"output_format", parsed.OutputFormat}, {"moderation", parsed.Moderation}, {"input_fidelity", parsed.InputFidelity}, {"style", parsed.Style}} {
 		if field.value != "" {
 			body, _ = sjson.SetBytes(body, field.key, field.value)
 		}
@@ -82,6 +88,15 @@ func buildOpenAIImagesOAuthPayload(parsed *OpenAIImagesRequest, model string) ([
 	}
 	if parsed.PartialImages != nil {
 		body, _ = sjson.SetBytes(body, "partial_images", *parsed.PartialImages)
+	}
+	if parsed.FrameCount != nil {
+		body, _ = sjson.SetBytes(body, "frame_count", *parsed.FrameCount)
+	}
+	if parsed.FrameDurationMS != nil {
+		body, _ = sjson.SetBytes(body, "frame_duration_ms", *parsed.FrameDurationMS)
+	}
+	if len(parsed.SVG) > 0 {
+		body, _ = sjson.SetRawBytes(body, "svg", parsed.SVG)
 	}
 	if parsed.Stream {
 		body, _ = sjson.SetBytes(body, "stream", true)
@@ -119,6 +134,17 @@ func buildOpenAIImagesOAuthPayload(parsed *OpenAIImagesRequest, model string) ([
 		}
 		if strings.TrimSpace(mask) != "" {
 			body, _ = sjson.SetBytes(body, "mask.image_url", mask)
+		}
+		markup := strings.TrimSpace(parsed.MarkupImageURL)
+		if parsed.MarkupUpload != nil {
+			var err error
+			markup, err = openAIImageUploadToDataURL(*parsed.MarkupUpload)
+			if err != nil {
+				return nil, "", err
+			}
+		}
+		if markup != "" {
+			body, _ = sjson.SetBytes(body, "markup.image_url", markup)
 		}
 	}
 	return body, strings.TrimSuffix(chatgptCodexURL, "/responses") + endpoint, nil
@@ -313,9 +339,42 @@ func (s *OpenAIGatewayService) handleCodexDirectImagesStreamingResponse(resp *ht
 		return downstreamWriteAttempted || (c != nil && c.Writer != nil && c.Writer.Written())
 	}
 	reader := bufio.NewReader(resp.Body)
+	var fallback bytes.Buffer
+	fallbackLimit := resolveUpstreamResponseReadLimit(s.cfg)
+	seenSSE := false
+	var lineBuffer []byte
 	for {
-		line, err := reader.ReadString('\n')
+		var fragment []byte
+		var err error
+		if c != nil && c.Request != nil {
+			err = c.Request.Context().Err()
+		}
+		if err == nil {
+			fragment, err = reader.ReadSlice('\n')
+		}
+		if int64(len(lineBuffer))+int64(len(fragment)) > fallbackLimit {
+			err = ErrUpstreamResponseBodyTooLarge
+			fragment = nil
+			lineBuffer = nil
+		}
+		lineBuffer = append(lineBuffer, fragment...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		line := string(lineBuffer)
+		lineBuffer = nil
 		if line != "" {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "data:") || strings.HasPrefix(trimmed, "event:") || strings.HasPrefix(trimmed, ":") {
+				seenSSE = true
+				fallback.Reset()
+			}
+			if !seenSSE {
+				if int64(fallback.Len())+int64(len(line)) > fallbackLimit {
+					return usage, count, sizes, first, ErrUpstreamResponseBodyTooLarge
+				}
+				fallback.WriteString(line)
+			}
 			accumulator.AddLine(strings.TrimRight(line, "\r\n"), process)
 		}
 		if err == io.EOF {
@@ -338,6 +397,50 @@ func (s *OpenAIGatewayService) handleCodexDirectImagesStreamingResponse(resp *ht
 		}
 	}
 	accumulator.Flush(process)
+	if !seenSSE && fallback.Len() > 0 {
+		body := bytes.TrimSpace(fallback.Bytes())
+		results, err := parseCodexDirectImagesJSONResult(body, parsed.OutputFormat)
+		if err != nil {
+			processErr = err
+		} else {
+			var items []gjson.Result
+			for _, item := range gjson.GetBytes(body, "data").Array() {
+				if strings.TrimSpace(item.Get("b64_json").String()) != "" {
+					items = append(items, item)
+				}
+			}
+			for i, result := range results {
+				event := "image_generation.completed"
+				if parsed.IsEdits() {
+					event = "image_edit.completed"
+				}
+				payload := []byte(`{}`)
+				if i < len(items) {
+					payload = []byte(items[i].Raw)
+				}
+				for _, key := range []string{"background", "quality", "output_format", "size"} {
+					if !gjson.GetBytes(payload, key).Exists() {
+						if v := gjson.GetBytes(body, key); v.Exists() {
+							payload, _ = sjson.SetRawBytes(payload, key, []byte(v.Raw))
+						}
+					}
+				}
+				payload, _ = sjson.SetBytes(payload, "type", event)
+				payload, _ = sjson.SetBytes(payload, "b64_json", result.Result)
+				payload, _ = sjson.SetBytes(payload, "output_format", result.OutputFormat)
+				if created := gjson.GetBytes(body, "created"); created.Exists() {
+					payload, _ = sjson.SetRawBytes(payload, "created_at", []byte(created.Raw))
+				}
+				payload, _ = sjson.DeleteBytes(payload, "usage")
+				if i == len(results)-1 {
+					if value := gjson.GetBytes(body, "usage"); value.Exists() {
+						payload, _ = sjson.SetRawBytes(payload, "usage", []byte(value.Raw))
+					}
+				}
+				process(payload)
+			}
+		}
+	}
 	if clientWriteErr != nil {
 		return usage, count, sizes, first, &codexDirectImagesOutputWrittenError{err: clientWriteErr}
 	}

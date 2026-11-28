@@ -4,11 +4,17 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -1738,6 +1744,284 @@ func TestOpenAIStreamingPreambleKeepaliveUsesDownstreamIdle(t *testing.T) {
 	require.NotNil(t, result)
 	require.Contains(t, rec.Body.String(), ":\n\n")
 	require.Contains(t, rec.Body.String(), "response.completed")
+}
+
+func TestOpenAIStreamingKeepaliveIdleEpochPrecedesTickerStructural(t *testing.T) {
+	// This checks the initialization invariant, not a reproduction of R3 scheduler timing.
+	sourcePath, err := filepath.Abs("openai_gateway_service.go")
+	require.NoError(t, err)
+	source, err := os.ReadFile(sourcePath)
+	require.NoError(t, err)
+	t.Logf("structural source path=%s bytes=%d sha256=%x", sourcePath, len(source), sha256.Sum256(source))
+	file, err := parser.ParseFile(token.NewFileSet(), sourcePath, source, 0)
+	require.NoError(t, err)
+	var methods []*ast.FuncDecl
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "handleStreamingResponse" {
+			methods = append(methods, fn)
+		}
+	}
+	require.Len(t, methods, 1)
+	fn := methods[0]
+	require.NotNil(t, fn.Recv)
+	require.Len(t, fn.Recv.List, 1)
+	pointer, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
+	require.True(t, ok)
+	receiver, ok := pointer.X.(*ast.Ident)
+	require.True(t, ok)
+	require.Equal(t, "OpenAIGatewayService", receiver.Name)
+
+	var epoch, interval, ticker *ast.Object
+	epochIndex, tickerIndex := -1, -1
+	for index, stmt := range fn.Body.List {
+		if assignment, ok := stmt.(*ast.AssignStmt); ok && assignment.Tok == token.DEFINE && len(assignment.Lhs) == 1 {
+			name, ok := assignment.Lhs[0].(*ast.Ident)
+			if !ok {
+				continue
+			}
+			switch name.Name {
+			case "lastDownstreamWriteAt":
+				require.Nil(t, epoch)
+				epoch, epochIndex = name.Obj, index
+				require.Len(t, assignment.Rhs, 1)
+				call, ok := assignment.Rhs[0].(*ast.CallExpr)
+				require.True(t, ok)
+				require.True(t, openAIKeepaliveTimeCall(call, "Now"))
+				require.Empty(t, call.Args)
+			case "keepaliveInterval":
+				interval = name.Obj
+			}
+		}
+		if declaration, ok := stmt.(*ast.DeclStmt); ok {
+			if general, ok := declaration.Decl.(*ast.GenDecl); ok {
+				for _, spec := range general.Specs {
+					if value, ok := spec.(*ast.ValueSpec); ok {
+						for _, name := range value.Names {
+							if name.Name == "keepaliveTicker" {
+								ticker = name.Obj
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	require.NotNil(t, epoch, "initial idle epoch must be declared in the method's outer scope")
+	require.NotNil(t, interval)
+	require.NotNil(t, ticker)
+	calls := 0
+	ast.Inspect(fn.Body, func(node ast.Node) bool {
+		if name, ok := node.(*ast.Ident); ok && name.Name == "lastDownstreamWriteAt" {
+			require.Same(t, epoch, name.Obj, "idle epoch must not be shadowed")
+		}
+		call, ok := node.(*ast.CallExpr)
+		if !ok || !openAIKeepaliveTimeCall(call, "NewTicker") {
+			return true
+		}
+		calls++
+		require.Len(t, call.Args, 1)
+		arg, ok := call.Args[0].(*ast.Ident)
+		require.True(t, ok)
+		require.Equal(t, "keepaliveInterval", arg.Name)
+		require.Same(t, interval, arg.Obj)
+		for index, stmt := range fn.Body.List {
+			conditional, ok := stmt.(*ast.IfStmt)
+			if !ok || len(conditional.Body.List) == 0 {
+				continue
+			}
+			assignment, ok := conditional.Body.List[0].(*ast.AssignStmt)
+			if !ok || len(assignment.Rhs) != 1 || assignment.Rhs[0] != call {
+				continue
+			}
+			require.Equal(t, token.ASSIGN, assignment.Tok)
+			require.Len(t, assignment.Lhs, 1)
+			name, ok := assignment.Lhs[0].(*ast.Ident)
+			require.True(t, ok)
+			require.Same(t, ticker, name.Obj)
+			require.Nil(t, conditional.Init)
+			condition, ok := conditional.Cond.(*ast.BinaryExpr)
+			require.True(t, ok)
+			require.Equal(t, token.GTR, condition.Op)
+			guard, ok := condition.X.(*ast.Ident)
+			require.True(t, ok)
+			require.Same(t, interval, guard.Obj)
+			zero, ok := condition.Y.(*ast.BasicLit)
+			require.True(t, ok)
+			require.Equal(t, token.INT, zero.Kind)
+			require.Equal(t, "0", zero.Value)
+			tickerIndex = index
+		}
+		return true
+	})
+	require.Equal(t, 1, calls, "keepalive ticker creation must be unique")
+	require.NotEqual(t, -1, tickerIndex, "ticker must use the intended outer-scope interval and ticker")
+	require.Less(t, epochIndex, tickerIndex, "initial downstream idle epoch must precede the ticker initialization statement")
+}
+
+func openAIKeepaliveTimeCall(call *ast.CallExpr, name string) bool {
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != name {
+		return false
+	}
+	qualifier, ok := selector.X.(*ast.Ident)
+	return ok && qualifier.Name == "time" && qualifier.Obj == nil
+}
+
+type openAIKeepaliveSnapshotWriter struct {
+	*httptest.ResponseRecorder
+	snapshots chan string
+	errors    chan error
+	cancel    context.CancelFunc
+}
+
+func (writer *openAIKeepaliveSnapshotWriter) Flush() {
+	writer.ResponseRecorder.Flush()
+	// Only this writer goroutine reads the Recorder while streaming is active.
+	snapshot := writer.Body.String()
+	select {
+	case writer.snapshots <- snapshot:
+	default:
+		select {
+		case writer.errors <- errors.New("keepalive flush snapshot channel saturated"):
+		default:
+		}
+		writer.cancel()
+	}
+}
+
+func TestOpenAIStreamingPreambleKeepaliveFlushesBeforeCompletion(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, cancel := context.WithCancel(context.Background())
+	writer := &openAIKeepaliveSnapshotWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+		snapshots:        make(chan string, 32),
+		errors:           make(chan error, 1),
+		cancel:           cancel,
+	}
+	c, _ := gin.CreateTestContext(writer)
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
+	reader, upstream := io.Pipe()
+	releaseCompletion := make(chan struct{})
+	lifecycleWrites := make(chan struct{}, 128)
+	feederErrors := make(chan error, 1)
+	feederDone := make(chan struct{})
+	handlerDone := make(chan struct{})
+	type outcome struct {
+		result *openaiStreamingResult
+		err    error
+	}
+	finished := make(chan outcome, 1)
+	t.Cleanup(func() {
+		cancel()
+		_ = upstream.Close()
+		_ = reader.Close()
+		for _, worker := range []struct {
+			name string
+			done <-chan struct{}
+		}{{"upstream feeder", feederDone}, {"stream handler", handlerDone}} {
+			select {
+			case <-worker.done:
+			case <-time.After(3 * time.Second):
+				t.Errorf("%s did not join after cancellation and pipe close", worker.name)
+			}
+		}
+	})
+	go func() {
+		defer close(feederDone)
+		defer upstream.Close()
+		write := func(frame string) bool {
+			_, err := io.WriteString(upstream, frame)
+			if err != nil {
+				feederErrors <- err
+				return false
+			}
+			return true
+		}
+		if !write("data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_keepalive_gate\"}}\n\n") {
+			return
+		}
+		pulse := time.NewTicker(25 * time.Millisecond)
+		defer pulse.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-releaseCompletion:
+				write("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_keepalive_gate\",\"status\":\"completed\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}}\n\n")
+				return
+			case <-pulse.C:
+				if !write("data: {\"type\":\"response.in_progress\",\"response\":{\"id\":\"resp_keepalive_gate\"}}\n\n") {
+					return
+				}
+				select {
+				case lifecycleWrites <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+	go func() {
+		defer close(handlerDone)
+		svc := &OpenAIGatewayService{cfg: &config.Config{Gateway: config.GatewayConfig{
+			StreamKeepaliveInterval: 1,
+			MaxLineSize:             defaultMaxLineSize,
+		}}}
+		result, err := svc.handleStreamingResponse(ctx, &http.Response{StatusCode: http.StatusOK, Body: reader, Header: http.Header{}}, c,
+			&Account{ID: 1, Platform: PlatformOpenAI, Name: "acc"}, time.Now(), "model", "model")
+		finished <- outcome{result: result, err: err}
+	}()
+
+	watchdog := time.NewTimer(5 * time.Second)
+	defer watchdog.Stop()
+	var before string
+	select {
+	case before = <-writer.snapshots:
+	case err := <-writer.errors:
+		t.Fatalf("flush snapshot failed: %v", err)
+	case err := <-feederErrors:
+		t.Fatalf("upstream feeder failed before release: %v", err)
+	case <-handlerDone:
+		t.Fatal("stream ended while completion remained withheld")
+	case <-watchdog.C:
+		t.Fatal("standalone keepalive did not flush while lifecycle input remained ongoing")
+	}
+	require.Equal(t, ":\n\n", before, "only a standalone comment may flush before completion")
+	require.NotContains(t, before, "response.created")
+	require.NotContains(t, before, "response.in_progress")
+	require.NotContains(t, before, "response.completed")
+	require.NotEmpty(t, lifecycleWrites, "lifecycle input must continue while awaiting keepalive")
+	close(releaseCompletion)
+	var got outcome
+	select {
+	case got = <-finished:
+	case err := <-writer.errors:
+		t.Fatalf("flush snapshot failed: %v", err)
+	case err := <-feederErrors:
+		t.Fatalf("upstream feeder failed: %v", err)
+	case <-watchdog.C:
+		t.Fatal("stream did not finish after releasing completion")
+	}
+	select {
+	case <-handlerDone:
+	case <-watchdog.C:
+		t.Fatal("stream handler failed to join")
+	}
+	select {
+	case <-feederDone:
+	case <-watchdog.C:
+		t.Fatal("upstream feeder failed to join")
+	}
+	require.NoError(t, got.err)
+	require.NotNil(t, got.result)
+	require.Equal(t, 7, got.result.usage.InputTokens)
+	require.Equal(t, 3, got.result.usage.OutputTokens)
+	require.Equal(t, "resp_keepalive_gate", got.result.responseID)
+	body := writer.Body.String() // Both workers have joined; no concurrent Recorder read.
+	require.True(t, strings.HasPrefix(body, before))
+	require.Contains(t, body, "response.completed")
+	require.Less(t, strings.Index(body, ":\n\n"), strings.Index(body, "response.completed"))
+	require.Empty(t, writer.errors)
+	require.Empty(t, feederErrors)
 }
 
 func TestOpenAIStreamingNormalizesTerminalOutputFromDeltas(t *testing.T) {

@@ -1,4 +1,11 @@
 export default {
+    codexExport: {
+      authMode: 'Codex 认证方式',
+      apiKeyMode: 'API Key 模式（推荐）',
+      legacyMode: '旧版兼容认证',
+      apiKeyModeHint: '使用此提供商密钥启用原生图片生成。请妥善保管导出的 bearer token，勿公开分享。',
+      legacyModeHint: '使用 auth.json 兼容认证，此模式不启用原生图片生成。'
+    },
     exportRateLimited: '请求过于频繁，{seconds} 秒后自动继续导出',
     console: {
       workspace: '我的工作空间',

@@ -171,6 +171,19 @@ describe('CreateAccountModal OpenAI billing default', () => {
     }))
   })
 
+  it('writes selected image tiers on creation without dropping existing OpenAI flags', async () => {
+    const wrapper = mountModal()
+    await flushPromises()
+    await selectOpenAI(wrapper)
+    await wrapper.findAll('[data-tour="account-form-type"] button')[1].trigger('click')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('Image tiers')
+    await wrapper.get('input[type="password"]').setValue('sk-test')
+    await wrapper.get('[data-testid="openai-image-size-tiers"] input[value="2K"]').setValue(true)
+    await wrapper.get('#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccount).toHaveBeenCalledWith(expect.objectContaining({ extra: expect.objectContaining({ openai_image_size_tiers: ['2K'], openai_long_context_billing_enabled: false }) }))
+  })
+
   it('writes an explicit enabled long-context billing flag after opt-in', async () => {
     const wrapper = mountModal()
     await flushPromises()

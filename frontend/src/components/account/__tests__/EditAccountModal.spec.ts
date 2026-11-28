@@ -262,6 +262,42 @@ describe('EditAccountModal Grok API key', () => {
 })
 
 describe('EditAccountModal', () => {
+  it('keeps the concurrent rate-sync control as a direct full-width grid sibling of the rate cell', async () => {
+    const wrapper = mountModal()
+    await flushPromises()
+    const rate = wrapper.get('[data-testid="account-rate-multiplier"]').element
+    const sync = wrapper.get('[data-testid="upstream-billing-rate-sync"]').element
+    const rateCell = rate.parentElement!
+    const syncRow = sync.parentElement!
+    const grid = rateCell.parentElement!
+    expect(syncRow).not.toBe(rateCell)
+    expect(rateCell.contains(sync)).toBe(false)
+    expect(syncRow.parentElement).toBe(grid)
+    expect(Array.from(grid.children)).toContain(rateCell)
+    expect(Array.from(grid.children)).toContain(syncRow)
+    expect(grid.classList.contains('grid')).toBe(true)
+    expect(syncRow.classList.contains('col-span-full')).toBe(true)
+    expect(grid.children[4]).toBe(syncRow)
+  })
+
+  it('loads, updates and clears image tiers while preserving unrelated extra', async () => {
+    updateAccountMock.mockReset().mockResolvedValue({ id: 1 })
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    const account = { ...buildAccount(), extra: { openai_image_size_tiers: ['2k'], unrelated_private: 'keep' } }
+    const wrapper = mountModal(account)
+    await flushPromises()
+    expect((wrapper.get('[data-testid="openai-image-size-tiers"] input[value="2K"]').element as HTMLInputElement).checked).toBe(true)
+    await wrapper.get('[data-testid="openai-image-size-tiers"] input[value="4K"]').setValue(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock).toHaveBeenLastCalledWith(1, expect.objectContaining({ extra: expect.objectContaining({ openai_image_size_tiers: ['2K', '4K'], unrelated_private: 'keep' }) }))
+    await wrapper.get('[data-testid="openai-image-size-tiers"] button').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock).toHaveBeenLastCalledWith(1, expect.objectContaining({ extra: expect.objectContaining({ openai_image_size_tiers: [], unrelated_private: 'keep' }) }))
+    expect(account.extra.openai_image_size_tiers).toEqual(['2k'])
+  })
+
 	it('places account settings on the left and group controls on the right on wide screens', async () => {
 		authStoreMock.isSimpleMode = false
 		try {

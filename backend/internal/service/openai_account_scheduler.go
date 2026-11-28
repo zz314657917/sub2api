@@ -271,6 +271,7 @@ func (s *defaultOpenAIAccountScheduler) Select(
 	ctx context.Context,
 	req OpenAIAccountScheduleRequest,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+	ctx = withOpenAIImageSizeStickyAccount(ctx, req.StickyAccountID)
 	decision := OpenAIAccountScheduleDecision{}
 	start := time.Now()
 	defer func() {
@@ -371,6 +372,7 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 		}
 	}
 
+	ctx = withOpenAIImageSizeStickyAccount(ctx, accountID)
 	account, err := s.service.getSchedulableAccount(ctx, accountID)
 	if err != nil || account == nil {
 		_ = s.service.deleteStickySessionAccountID(ctx, req.GroupID, sessionHash)
@@ -1022,6 +1024,9 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatible(ctx context.C
 		s.service.isUpstreamModelRestrictedByChannel(ctx, *req.GroupID, account, req.RequestedModel, req.RequireCompact) {
 		return false
 	}
+	if vetoed, _ := openAIImageSizeVetoReason(ctx, account); vetoed {
+		return false
+	}
 	return accountSupportsOpenAICapabilities(account, req.RequiredCapability, req.RequiredImageCapability, req.RequiredAccountCapability)
 }
 
@@ -1318,7 +1323,7 @@ func (s *OpenAIGatewayService) selectAccountWithScheduler(
 		}
 		return selection, decision, err
 	}
-	selection, decision, err := s.selectAccountWithSchedulerOnce(ctx, groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requiredAccountCapability, requireCompact, platform)
+	selection, decision, err := s.selectAccountWithSchedulerBySize(ctx, groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requiredAccountCapability, requireCompact, platform)
 	if err == nil || openAIProxyStreamQuarantineBypassed(ctx) {
 		return selection, decision, err
 	}
@@ -1337,7 +1342,29 @@ func (s *OpenAIGatewayService) selectAccountWithScheduler(
 		return selection, decision, err
 	}
 	s.logOpenAIProxyStreamQuarantineFailOpen(requestedModel, blocked)
-	return s.selectAccountWithSchedulerOnce(withOpenAIProxyStreamQuarantineBypass(ctx), groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requiredAccountCapability, requireCompact, platform)
+	return s.selectAccountWithSchedulerBySize(withOpenAIProxyStreamQuarantineBypass(ctx), groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requiredAccountCapability, requireCompact, platform)
+}
+
+func (s *OpenAIGatewayService) selectAccountWithSchedulerBySize(
+	ctx context.Context, groupID *int64, previousResponseID, sessionHash, requestedModel string,
+	excludedIDs map[int64]struct{}, requiredTransport OpenAIUpstreamTransport,
+	requiredCapability OpenAIEndpointCapability, requiredImageCapability OpenAIImagesCapability,
+	requiredAccountCapability AccountCapability, requireCompact bool, platform string,
+) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+	var initialID int64
+	if sessionHash != "" && openAIImageSizeRoutingUsesPreference(ctx) {
+		initialID, _ = s.getStickySessionAccountID(ctx, groupID, sessionHash)
+	}
+	return selectOpenAIAccountByImageSizePasses(ctx, func(passCtx context.Context) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+		selection, decision, err := s.selectAccountWithSchedulerOnce(passCtx, groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requiredAccountCapability, requireCompact, platform)
+		if err == nil && selection != nil && selection.Account != nil && selection.Acquired && openAIImageSizeSpilloverPass(passCtx) && sessionHash != "" {
+			current, _ := s.getStickySessionAccountID(passCtx, groupID, sessionHash)
+			if initialID <= 0 || current != initialID {
+				_ = s.BindStickySession(context.WithValue(passCtx, openAIImageSizePassCtxKey{}, (*openAIImageSizePass)(nil)), groupID, sessionHash, selection.Account.ID)
+			}
+		}
+		return selection, decision, err
+	})
 }
 
 // selectAccountWithSchedulerOnce performs one ordinary pool selection. Callers

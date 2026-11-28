@@ -24,12 +24,25 @@ type AsyncImageHandler struct {
 	tasks   *service.ImageTaskService
 	openAI  *OpenAIGatewayHandler
 	execute func(platform string, c *gin.Context)
+	engine  *gin.Engine
 }
 
 func NewAsyncImageHandler(tasks *service.ImageTaskService, openAI *OpenAIGatewayHandler) *AsyncImageHandler {
 	h := &AsyncImageHandler{tasks: tasks, openAI: openAI}
 	h.execute = h.executeWithGateway
 	return h
+}
+
+// BindEngine initializes the exact ingress engine before serving requests.
+// One handler belongs to one engine; configuration cannot be cleared or rebound.
+func (h *AsyncImageHandler) BindEngine(engine *gin.Engine) {
+	if h == nil || engine == nil {
+		panic("async image handler requires an ingress engine")
+	}
+	if h.engine != nil && h.engine != engine {
+		panic("async image handler is already bound to another ingress engine")
+	}
+	h.engine = engine
 }
 
 // Submit accepts the same payload as the synchronous Images endpoint and
@@ -56,7 +69,7 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 		imageTaskJSONError(c, http.StatusForbidden, "permission_error", service.ImageGenerationPermissionMessage())
 		return
 	}
-	if h.execute == nil {
+	if h.execute == nil || h.engine == nil {
 		imageTaskError(c, service.ErrImageTaskUnavailable)
 		return
 	}
@@ -86,7 +99,7 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 		return
 	}
 
-	taskCtx, recorder, cancel := newAsyncImageContext(c, body, h.tasks.ExecutionTimeout())
+	taskCtx, recorder, cancel := newAsyncImageContext(c, h.engine, body, h.tasks.ExecutionTimeout())
 	task, err := h.tasks.Create(c.Request.Context(), service.ImageTaskOwner{UserID: apiKey.UserID, APIKeyID: apiKey.ID})
 	if err != nil {
 		cancel()
@@ -226,7 +239,7 @@ func (h *AsyncImageHandler) failTask(taskID string, statusCode int, taskErr json
 	}
 }
 
-func newAsyncImageContext(c *gin.Context, body []byte, timeoutDuration time.Duration) (*gin.Context, *httptest.ResponseRecorder, context.CancelFunc) {
+func newAsyncImageContext(c *gin.Context, engine *gin.Engine, body []byte, timeoutDuration time.Duration) (*gin.Context, *httptest.ResponseRecorder, context.CancelFunc) {
 	base := context.WithoutCancel(c.Request.Context())
 	executionCtx, cancel := context.WithTimeout(base, timeoutDuration)
 	request := c.Request.Clone(executionCtx)
@@ -237,10 +250,15 @@ func newAsyncImageContext(c *gin.Context, body []byte, timeoutDuration time.Dura
 	request.ContentLength = int64(len(body))
 	request.URL.Path = strings.TrimSuffix(request.URL.Path, "/async")
 
-	taskCtx := c.Copy()
+	// Copy snapshots Keys/Params under Gin's public API without inheriting its
+	// intentionally aborted execution state, writer or pending middleware.
+	snapshot := c.Copy()
 	recorder := httptest.NewRecorder()
-	recorderCtx, _ := gin.CreateTestContext(recorder)
-	taskCtx.Writer = recorderCtx.Writer
+	taskCtx := gin.CreateTestContextOnly(recorder, engine)
+	for key, value := range snapshot.Keys {
+		taskCtx.Set(key, value)
+	}
+	taskCtx.Params = append(gin.Params(nil), snapshot.Params...)
 	taskCtx.Request = request
 	return taskCtx, recorder, cancel
 }

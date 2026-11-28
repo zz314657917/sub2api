@@ -36,6 +36,38 @@ func TestNormalizeCodexDelegationBootstrapRejectsAmbiguousOrInvalidInput(t *test
 	}
 }
 
+func TestNormalizeCodexDelegationBootstrapWithHistoricalContext(t *testing.T) {
+	delegation := `{"type":"function_call_output","namespace":"codex_app","name":"send_message_to_thread","output":` + testJSON(t, testCodexDelegationEnvelope) + `}`
+	history := `{"type":"function_call","call_id":"call-1"},{"type":"function_call_output","call_id":"call-1","output":"done"},{"type":"item_reference","id":"item-1"},{"type":"computer_call","call_id":"call-2"}`
+	for _, previous := range []string{"", `,"previous_response_id":"resp_1"`} {
+		body := []byte(`{"model":"gpt-5","input":[` + history + `,` + delegation + `]` + previous + `}`)
+		got, changed := normalizeCodexDelegationBootstrap(body)
+		require.True(t, changed)
+		for i := 0; i < 4; i++ {
+			require.JSONEq(t, gjson.GetBytes(body, "input").Array()[i].Raw, gjson.GetBytes(got, "input").Array()[i].Raw)
+		}
+		require.Equal(t, "message", gjson.GetBytes(got, "input.4.type").String())
+		require.Equal(t, "user", gjson.GetBytes(got, "input.4.role").String())
+		require.Equal(t, testCodexDelegationEnvelope, gjson.GetBytes(got, "input.4.content.0.text").String())
+		require.Equal(t, gjson.GetBytes(body, "previous_response_id").Raw, gjson.GetBytes(got, "previous_response_id").Raw)
+	}
+}
+
+func TestNormalizeCodexDelegationBootstrapRejectsIncompleteHistory(t *testing.T) {
+	delegation := `{"type":"function_call_output","namespace":"codex_app","name":"send_message_to_thread","output":` + testJSON(t, testCodexDelegationEnvelope) + `}`
+	for _, item := range []string{
+		`{"type":"function_call","call_id":" "}`,
+		`{"type":"function_call_output","output":"done"}`,
+		`{"type":"item_reference","id":123}`,
+		`{"type":"tool_search_output","output":"done"}`,
+	} {
+		body := []byte(`{"model":"gpt-5","input":[` + item + `,` + delegation + `]}`)
+		got, changed := normalizeCodexDelegationBootstrap(body)
+		require.False(t, changed, item)
+		require.Equal(t, body, got)
+	}
+}
+
 func TestNormalizeCodexDelegationBootstrapRequiresCompleteEnvelope(t *testing.T) {
 	for _, envelope := range []string{
 		`<codex_delegation><source_thread_id>thread-1</source_thread_id></codex_delegation>`,

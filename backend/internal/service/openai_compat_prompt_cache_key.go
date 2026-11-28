@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 )
 
 const compatPromptCacheKeyPrefix = "compat_cc_"
@@ -15,7 +16,7 @@ func shouldAutoInjectPromptCacheKeyForCompat(model string) bool {
 	trimmed := strings.TrimSpace(strings.ToLower(model))
 	// GPT-6 is the public alias for Astra. Keep this scoped to the exact
 	// Astra predicate so unrelated GPT-6 families do not inherit compatibility state.
-	if isOpenAIGPT6AstraModel(trimmed) {
+	if isOpenAIGPT6AstraModel(trimmed) || openai.IsGPT61TerraModelSpelling(trimmed) {
 		return true
 	}
 	// 仅对 Responses 兼容路径支持的 GPT-5 族开启自动注入，避免 normalizeCodexModel

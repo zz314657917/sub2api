@@ -3,6 +3,8 @@ package openai
 
 import (
 	_ "embed"
+	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -19,6 +21,7 @@ type Model struct {
 // DefaultModels OpenAI models list
 var DefaultModels = []Model{
 	{ID: "gpt-5.6-sol", Object: "model", Created: 1780876800, OwnedBy: "openai", Type: "model", DisplayName: "GPT-5.6 Sol"},
+	{ID: "gpt-6.1-terra", Object: "model", Created: 1792972800, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.1 Terra"},
 	{ID: "gpt-6-astra", Object: "model", Created: 1788480000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 Astra"},
 	{ID: "gpt-6", Object: "model", Created: 1788480000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 (Astra)"},
 	{ID: "gpt-6-sol", Object: "model", Created: 1788480000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 Sol"},
@@ -36,6 +39,8 @@ var DefaultModels = []Model{
 	{ID: "gpt-image-1", Object: "model", Created: 1733875200, OwnedBy: "openai", Type: "model", DisplayName: "GPT Image 1"},
 	{ID: "gpt-image-1.5", Object: "model", Created: 1735689600, OwnedBy: "openai", Type: "model", DisplayName: "GPT Image 1.5"},
 	{ID: "gpt-image-2", Object: "model", Created: 1738368000, OwnedBy: "openai", Type: "model", DisplayName: "GPT Image 2"},
+	{ID: "gpt-image-2.6-flare", Object: "model", Created: 1793404800, OwnedBy: "openai", Type: "model", DisplayName: "GPT Image 2.6 Flare"},
+	{ID: "gpt-image-2.6-sunburst", Object: "model", Created: 1793404800, OwnedBy: "openai", Type: "model", DisplayName: "GPT Image 2.6 Sunburst"},
 	{ID: "gpt-image-2.5-flare", Object: "model", Created: 1788825600, OwnedBy: "openai", Type: "model", DisplayName: "GPT Image 2.5 Flare"},
 	{ID: "gpt-image-2.5-sunburst", Object: "model", Created: 1788825600, OwnedBy: "openai", Type: "model", DisplayName: "GPT Image 2.5 Sunburst"},
 	{ID: "gpt-image-2.5-flare-2026-09-08", Object: "model", Created: 1788825600, OwnedBy: "openai", Type: "model", DisplayName: "GPT Image 2.5 Flare (2026-09-08)"},
@@ -81,6 +86,12 @@ var instructionsGPT55 string
 //go:embed instructions_gpt6_astra.txt
 var instructionsGPT6Astra string
 
+// CodexGPT61TerraMetadata is the official descriptor bundled by the fixed
+// openai/codex 126a0ee92ed2c5e73cd8a8f7e37563e8527552d7 snapshot.
+//
+//go:embed codex_gpt61_terra.json
+var CodexGPT61TerraMetadata []byte
+
 func latestCodexInstructions() string {
 	if v := strings.TrimSpace(instructionsGPT55); v != "" {
 		return instructionsGPT55
@@ -103,6 +114,16 @@ func CodexBaseInstructionsForModel(model string) string {
 		m = strings.ReplaceAll(m, "--", "-")
 	}
 	switch {
+	case IsGPT61TerraModelSpelling(m):
+		var descriptor struct {
+			ModelMessages struct {
+				InstructionsTemplate string `json:"instructions_template"`
+			} `json:"model_messages"`
+		}
+		if err := json.Unmarshal(CodexGPT61TerraMetadata, &descriptor); err != nil {
+			panic(err)
+		}
+		return descriptor.ModelMessages.InstructionsTemplate
 	case m == "gpt-6" || m == "gpt-6-astra" || strings.HasPrefix(m, "gpt-6-astra-"):
 		if strings.TrimSpace(instructionsGPT6Astra) != "" {
 			return instructionsGPT6Astra
@@ -148,6 +169,47 @@ func IsGPT6SolOrLunaModelSpelling(model string) bool {
 		}
 	}
 	return false
+}
+
+// IsGPT61TerraModelSpelling recognizes only the published model and the local
+// effort/compact spellings. Minimal stays identifiable so validation can reject
+// it before compatibility normalization loses its meaning.
+func IsGPT61TerraModelSpelling(model string) bool {
+	id := strings.ToLower(strings.TrimSpace(model))
+	if slash := strings.LastIndexByte(id, '/'); slash >= 0 {
+		id = id[slash+1:]
+	}
+	id = strings.ReplaceAll(id, "_", "-")
+	id = strings.Join(strings.Fields(id), "-")
+	for strings.Contains(id, "--") {
+		id = strings.ReplaceAll(id, "--", "-")
+	}
+	if id == "gpt-6.1-terra" {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(id, "gpt-6.1-terra-")
+	if !ok {
+		return false
+	}
+	switch suffix {
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "openai-compact":
+		return true
+	}
+	return false
+}
+
+// ValidateGPT61TerraReasoningEffort uses the API scale, not the Codex
+// descriptor's separate low-through-ultra scale.
+func ValidateGPT61TerraReasoningEffort(model, effort string) error {
+	if !IsGPT61TerraModelSpelling(model) {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "", "none", "low", "medium", "high", "xhigh", "max":
+		return nil
+	default:
+		return fmt.Errorf("gpt-6.1-terra does not support reasoning effort %q; use none, low, medium, high, xhigh or max", effort)
+	}
 }
 
 // IsGPT61SolModelSpelling recognizes pricing aliases without accepting unknown variants.

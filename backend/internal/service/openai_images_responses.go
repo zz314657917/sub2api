@@ -305,6 +305,10 @@ func openAIImageOutputMIMEType(outputFormat string) string {
 		return "image/jpeg"
 	case "webp":
 		return "image/webp"
+	case "gif":
+		return "image/gif"
+	case "svg":
+		return "image/svg+xml"
 	default:
 		return "image/png"
 	}
@@ -324,6 +328,9 @@ func openAIImageUploadToDataURL(upload OpenAIImagesUpload) (string, error) {
 func buildOpenAIImagesResponsesRequest(parsed *OpenAIImagesRequest, toolModel string) ([]byte, error) {
 	if parsed == nil {
 		return nil, fmt.Errorf("parsed images request is required")
+	}
+	if parsed.Complexity != "" || parsed.FrameCount != nil || parsed.FrameDurationMS != nil || len(parsed.SVG) > 0 || parsed.MarkupImageURL != "" || parsed.MarkupUpload != nil {
+		return nil, fmt.Errorf("complexity, frame_count, frame_duration_ms, svg and markup require the native Images API")
 	}
 	prompt := strings.TrimSpace(parsed.Prompt)
 	if prompt == "" {
@@ -1764,6 +1771,14 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 	parsed *OpenAIImagesRequest,
 	channelMappedModel string,
 ) (*OpenAIForwardResult, error) {
+	// Limit the OAuth view to transport construction. All scheduling, error,
+	// accounting and identity decisions retain the original credential type.
+	transportAccount := account
+	if account.Type == AccountTypeSetupToken && account.Platform == PlatformOpenAI {
+		imageAccount := *account
+		imageAccount.Type = AccountTypeOAuth
+		transportAccount = &imageAccount
+	}
 	startTime := time.Now()
 	requestModel := strings.TrimSpace(parsed.Model)
 	if mapped := strings.TrimSpace(channelMappedModel); mapped != "" {
@@ -1779,7 +1794,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 	if err := validateOpenAIImagesModel(upstreamModel); err != nil {
 		return nil, err
 	}
-	direct := usesCodexDirectImages(upstreamModel) && !isOpenAIImagesForceResponses(ctx)
+	direct := requiresCodexDirectImages(upstreamModel) || (usesCodexDirectImages(upstreamModel) && !isOpenAIImagesForceResponses(ctx))
 	logger.LegacyPrintf(
 		"service.openai_gateway",
 		"[OpenAI] Images request routing request_model=%s endpoint=%s account_type=%s uploads=%d",
@@ -1791,7 +1806,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 	defer releaseUpstreamCtx()
 
-	token, _, err := s.GetAccessToken(upstreamCtx, account)
+	token, _, err := s.GetAccessToken(upstreamCtx, transportAccount)
 	if err != nil {
 		return nil, err
 	}
@@ -1809,6 +1824,8 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 		cloned.Uploads = nil
 		cloned.MaskImageURL = preparedInputs.MaskURL
 		cloned.MaskUpload = nil
+		cloned.MarkupImageURL = preparedInputs.MarkupURL
+		cloned.MarkupUpload = nil
 		forwardParsed = &cloned
 	}
 
@@ -1828,7 +1845,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 	}
 	setOpsUpstreamRequestBody(c, responsesBody)
 
-	upstreamReq, err := s.buildUpstreamRequest(upstreamCtx, c, account, responsesBody, token, true, forwardParsed.StickySessionSeed(), false)
+	upstreamReq, err := s.buildUpstreamRequest(upstreamCtx, c, transportAccount, responsesBody, token, true, forwardParsed.StickySessionSeed(), false)
 	if err != nil {
 		return nil, err
 	}
@@ -1873,7 +1890,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 		_ = resp.Body.Close()
 		respBody = s.redactAgentIdentitySensitiveBody(upstreamCtx, account, respBody)
-		if direct && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed) {
+		if direct && !requiresCodexDirectImages(upstreamModel) && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed) {
 			return s.forwardOpenAIImagesOAuth(withOpenAIImagesForceResponses(ctx), c, account, parsed, channelMappedModel)
 		}
 		if !agentIdentityTaskRecoveryWasTried(ctx) && s.isAgentIdentityAccount(ctx, account) && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, respBody) {

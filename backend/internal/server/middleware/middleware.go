@@ -110,7 +110,9 @@ func NewErrorResponse(code, message string) ErrorResponse {
 
 // AbortWithError 中断请求并返回JSON错误
 func AbortWithError(c *gin.Context, statusCode int, code, message string) {
-	c.JSON(statusCode, NewErrorResponse(code, message))
+	if !c.GetBool(resolvingUpgradedSocket) {
+		c.JSON(statusCode, NewErrorResponse(code, message))
+	}
 	c.Abort()
 }
 

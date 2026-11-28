@@ -106,19 +106,17 @@ func upstreamTransportContextError(ctx context.Context, err error) error {
 
 // handleOpenAIUpstreamTransportError handles a transport-level upstream failure
 // (Do/DoWithTLS returned a non-HTTP error: proxy/DNS/TCP/TLS). It:
-//  1. records the failure in Ops error logs (status 0, kind=request_error);
-//  2. for durable faults (expired/rejected proxy creds, dead proxy, DNS/routing)
-//     temporarily unschedules the account (DB + in-memory) and logs a stable
-//     warn event that alert rules can key on;
-//  3. returns an error that is *UpstreamFailoverError (so the handler fails over
-//     to a healthy account) for all non-canceled errors, or a plain error for
-//     context.Canceled (client gone — no failover, no eviction).
+//  1. returns request cancellation or expiration without logging or eviction;
+//  2. records other failures in Ops error logs (status 0, kind=request_error);
+//  3. temporarily unschedules accounts with durable proxy/network faults;
+//  4. returns an *UpstreamFailoverError for account failover.
 //
-// It deliberately does NOT write to the response: the handler owns the response
-// (failover, or a protocol-correct error once failover is exhausted).
-//
+// It does not write to the response: the handler owns response rendering.
 // passthrough tags the Ops error event for the OpenAI passthrough forward path.
 func (s *OpenAIGatewayService) handleOpenAIUpstreamTransportError(ctx context.Context, c *gin.Context, account *Account, err error, passthrough bool) error {
+	if ctxErr := upstreamTransportContextError(ctx, err); ctxErr != nil {
+		return ctxErr
+	}
 	safeErr := sanitizeUpstreamErrorMessage(err.Error())
 	setOpsUpstreamError(c, 0, safeErr, "")
 	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
@@ -132,17 +130,9 @@ func (s *OpenAIGatewayService) handleOpenAIUpstreamTransportError(ctx context.Co
 		Kind:               "request_error",
 		Message:            safeErr,
 	})
-
-	// Client disconnected: do NOT fail over to another account and do NOT evict
-	// this one — the upstream never had a chance to exhibit a fault.
-	if errors.Is(err, context.Canceled) {
-		return err
-	}
-
 	if classifyOpenAITransportError(err).Persistent {
 		s.tempUnscheduleOpenAITransportError(ctx, account, safeErr)
 	}
-
 	return &UpstreamFailoverError{
 		StatusCode:   http.StatusBadGateway,
 		ResponseBody: openAITransportFailoverBody,

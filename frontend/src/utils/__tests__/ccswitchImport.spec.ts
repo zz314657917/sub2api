@@ -111,6 +111,27 @@ describe('ccswitchImport utils', () => {
     expect(params.get('endpoint')).toBe('https://ai.3zapi.top')
   })
 
+  it('embeds UTF-8 escaped provider auth without global features for Codex', () => {
+    const apiKey = 'sk-"\\\n中文'
+    const baseUrl = 'https://example.test/中文'
+    const params = paramsFromDeeplink(buildCcSwitchImportDeeplink({ ...baseInput, apiKey, baseUrl, platform: 'openai', clientType: 'claude' }))
+    const bytes = Uint8Array.from(atob(params.get('config') || ''), char => char.charCodeAt(0))
+    const payload = JSON.parse(new TextDecoder().decode(bytes)) as { config: string }
+    expect(payload.config).toContain('model = "gpt-6.1-sol"')
+    expect(payload.config).toContain('name = "3Z API"')
+    expect(payload.config).toContain(`base_url = ${JSON.stringify(baseUrl)}`)
+    expect(payload.config).toContain(`experimental_bearer_token = ${JSON.stringify(apiKey)}`)
+    expect(payload.config).toContain('requires_openai_auth = false')
+    expect(payload.config).toContain('"x-openai-actor-authorization" = "local-image-extension"')
+    expect(payload.config.split('[model_providers.')[0]).toContain('web_search = "live"')
+    expect(payload.config).not.toContain('[features]')
+  })
+
+  it.each(['grok', 'anthropic', 'gemini', 'antigravity'] as const)('does not embed Codex configuration for %s', platform => {
+    const params = paramsFromDeeplink(buildCcSwitchImportDeeplink({ ...baseInput, platform, clientType: 'claude' }))
+    expect(params.has('config')).toBe(false)
+  })
+
   it('normalizes the usage request URL after template replacement', () => {
     const script = buildCcSwitchUsageScript().replaceAll('{{baseUrl}}', 'https://ai.3zapi.top/')
     const config = Function(`return ${script}`)()

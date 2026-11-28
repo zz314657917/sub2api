@@ -132,6 +132,50 @@ func TestWire_UnknownEventFallsBackToDefault(t *testing.T) {
 	require.Contains(t, m, "response")
 }
 
+func TestSevenWireRefusalContentPart(t *testing.T) {
+	for _, event := range []string{"response.content_part.added", "response.content_part.done"} {
+		for _, refusal := range []string{"no", ""} {
+			for _, index := range []int{0, 3} {
+				m := marshalEvent(t, ResponsesStreamEvent{
+					Type: event, SequenceNumber: 7, ItemID: "msg_refusal",
+					OutputIndex: index, ContentIndex: index,
+					Part: &ResponsesContentPart{Type: "refusal", Refusal: refusal, Text: "must not leak"},
+				})
+				require.Equal(t, event, m["type"])
+				require.EqualValues(t, 7, m["sequence_number"])
+				require.Equal(t, "msg_refusal", m["item_id"])
+				require.EqualValues(t, index, m["output_index"])
+				require.EqualValues(t, index, m["content_index"])
+				require.Equal(t, map[string]any{"type": "refusal", "refusal": refusal}, m["part"])
+			}
+		}
+	}
+}
+
+func TestSevenWireContentPartOutputTextControls(t *testing.T) {
+	for _, event := range []string{"response.content_part.added", "response.content_part.done"} {
+		for _, part := range []*ResponsesContentPart{
+			nil,
+			{Type: "", Text: "empty type"},
+			{Type: "output_text", Text: "text"},
+			{Type: "unknown", Text: "unknown type"},
+		} {
+			text := ""
+			if part != nil {
+				text = part.Text
+			}
+			m := marshalEvent(t, ResponsesStreamEvent{Type: event, Part: part})
+			require.EqualValues(t, 0, m["sequence_number"])
+			require.EqualValues(t, 0, m["output_index"])
+			require.EqualValues(t, 0, m["content_index"])
+			require.Equal(t, map[string]any{
+				"type": "output_text", "text": text,
+				"annotations": []any{}, "logprobs": []any{},
+			}, m["part"])
+		}
+	}
+}
+
 func TestWire_SequenceNumberPresentAtZero(t *testing.T) {
 	for _, event := range []ResponsesStreamEvent{
 		{Type: "response.created", Response: &ResponsesResponse{ID: "resp_1", Object: "response", Status: "in_progress"}},

@@ -516,8 +516,9 @@ func codexModelsManifestBodyETag(body []byte) string {
 }
 
 var apiKeyCodexModelsWithoutResponsesLite = map[string]struct{}{
-	"gpt-6-astra": {},
-	"gpt-5.6-sol": {}, "gpt-5.6-terra": {}, "gpt-5.6-luna": {},
+	"gpt-6.1-terra": {},
+	"gpt-6-astra":   {},
+	"gpt-5.6-sol":   {}, "gpt-5.6-terra": {}, "gpt-5.6-luna": {},
 }
 
 // adjustAPIKeyCodexModelsManifest applies API-key capability adjustments and
@@ -542,6 +543,18 @@ func adjustAPIKeyCodexModelsManifest(body []byte) ([]byte, error) {
 			continue
 		}
 		modelChanged := false
+		if openai.IsGPT61TerraModelSpelling(slug) {
+			var defaults map[string]json.RawMessage
+			if err := json.Unmarshal(openai.CodexGPT61TerraMetadata, &defaults); err != nil {
+				return nil, fmt.Errorf("decode Terra descriptor: %w", err)
+			}
+			for key, value := range defaults {
+				if _, present := model[key]; !present {
+					model[key] = value
+					modelChanged = true
+				}
+			}
+		}
 		if openai.IsGPT61SolModelSpelling(slug) {
 			if contextWindow, present := model["context_window"]; !present || bytes.Equal(bytes.TrimSpace(contextWindow), []byte("null")) {
 				model["context_window"] = json.RawMessage("500000")

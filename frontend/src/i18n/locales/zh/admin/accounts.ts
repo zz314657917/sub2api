@@ -1,4 +1,10 @@
 export default {
+      openaiImageSizeTiers: {
+        label: '支持的图片尺寸档位',
+        hint: '不选或全选表示不限。明确尺寸必须匹配；自动尺寸优先不限账号，再依次使用 4K、2K、1K。',
+        unrestricted: '不限尺寸',
+        bulkEnable: '修改图片尺寸档位（不勾选则保持原值）'
+      },
       title: '账号管理',
       description: '管理主站自有 AI 平台账号和 Cookie',
       createAccount: '添加账号',

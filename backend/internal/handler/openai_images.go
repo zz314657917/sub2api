@@ -74,6 +74,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		return
 	}
 
+	c.Request = c.Request.WithContext(service.WithOpenAIImageSizeRouting(c.Request.Context(), parsed.Size))
 	reqLog = reqLog.With(
 		zap.String("model", parsed.Model),
 		zap.Bool("stream", parsed.Stream),
@@ -166,6 +167,10 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
 			)
 			if len(failedAccountIDs) == 0 {
+				if tier, unsupported := h.gatewayService.OpenAIImageSizeTierUnsupported(c.Request.Context(), apiKey.GroupID, parsed.Model, parsed.Size, "", parsed.RequiredCapability); unsupported {
+					h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error", service.OpenAIImageSizeTierUnsupportedMessage(parsed.Size, tier), streamStarted)
+					return
+				}
 				cls := classifyNoAccountErrorFromGin(c, h.gatewayService, apiKey, parsed.Model, parsed.Model, service.PlatformOpenAI)
 				if !cls.ModelNotFound {
 					markOpsRoutingCapacityLimitedIfNoAvailable(c, err)

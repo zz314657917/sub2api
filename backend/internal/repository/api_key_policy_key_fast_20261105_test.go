@@ -112,7 +112,7 @@ func TestKeyFast20261105RedisSnapshotRoundTripAndDelete(t *testing.T) {
 		out, err := cache.GetAuthCache(ctx, "key-fast-test")
 		require.NoError(t, err)
 		require.Equal(t, policy, out.Snapshot.OpenAIFastPolicy)
-		require.Equal(t, 21, out.Snapshot.Version)
+		require.Equal(t, 22, out.Snapshot.Version)
 		require.NoError(t, cache.DeleteAuthCache(ctx, "key-fast-test"))
 		out, err = cache.GetAuthCache(ctx, "key-fast-test")
 		require.ErrorIs(t, err, redis.Nil)

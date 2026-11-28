@@ -1860,6 +1860,9 @@ func (s *AccountTestService) testOpenAIImageAPIKey(c *gin.Context, ctx context.C
 		"prompt": prompt,
 		"n":      1,
 	}
+	if size := account.OpenAIImageTestSize(); size != "" {
+		payload["size"] = size
+	}
 	payloadBytes, _ := json.Marshal(payload)
 
 	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(payloadBytes))
@@ -1955,9 +1958,10 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 		Model:    strings.TrimSpace(modelID),
 		Prompt:   prompt,
 	}
+	parsed.Size = account.OpenAIImageTestSize()
 	applyOpenAIImagesDefaults(parsed)
 	upstreamModel := account.GetMappedModel(parsed.Model)
-	direct := usesCodexDirectImages(upstreamModel) && !isOpenAIImagesForceResponses(ctx)
+	direct := requiresCodexDirectImages(upstreamModel) || (usesCodexDirectImages(upstreamModel) && !isOpenAIImagesForceResponses(ctx))
 	var (
 		requestBody []byte
 		requestURL  = chatgptCodexAPIURL
@@ -2024,7 +2028,7 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 		_ = resp.Body.Close()
 		body = redactAgentIdentitySensitiveBodyForAccount(ctx, s.accountRepo, credentialAccount, body)
-		if direct && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed) {
+		if direct && !requiresCodexDirectImages(upstreamModel) && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed) {
 			return s.testOpenAIImageOAuth(c, withOpenAIImagesForceResponses(ctx), account, modelID, prompt)
 		}
 		message := strings.TrimSpace(extractUpstreamErrorMessage(body))

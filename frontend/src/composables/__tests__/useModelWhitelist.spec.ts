@@ -16,6 +16,14 @@ describe('useModelWhitelist', () => {
     expect(getModelsByPlatform(platform)).toContain('gemini-4-carbon')
     expect(getModelsByPlatform(platform)).not.toContain('gemini-4-hydrogen')
   })
+  it('adds Terra and native Image2.6 to only the OpenAI whitelist and mappings', () => {
+    for (const model of ['gpt-6.1-terra', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst']) {
+      expect(getModelsByPlatform('openai')).toContain(model)
+      expect(getPresetMappingsByPlatform('openai')).toContainEqual(expect.objectContaining({ from: model, to: model }))
+      expect(getModelsByPlatform('antigravity')).not.toContain(model)
+    }
+  })
+
   it('openai 模型列表包含 GPT-5.4 官方快照', () => {
     const models = getModelsByPlatform('openai')
 

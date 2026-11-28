@@ -1,4 +1,10 @@
 export default {
+      openaiImageSizeTiers: {
+        label: 'Supported image size tiers',
+        hint: 'No selection or all tiers means unrestricted. Explicit sizes must match; automatic sizes prefer unrestricted accounts, then 4K, 2K and 1K.',
+        unrestricted: 'Unrestricted',
+        bulkEnable: 'Change image size tiers (leave unchecked to keep current values)'
+      },
       title: 'Account Management',
       description: 'Manage site-owned AI platform accounts and credentials',
       createAccount: 'Create Account',

@@ -472,3 +472,18 @@ func newGrokImageIntentRoutingContext(body string) *gin.Context {
 	})
 	return c
 }
+
+func TestFeature20261108GatewayRoutesBindExactAsyncEngine(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	require.NoError(t, engine.SetTrustedProxies(nil))
+	engine.RemoteIPHeaders = []string{"X-Task-IP"}
+	async := handler.NewAsyncImageHandler(service.NewImageTaskService(nil), &handler.OpenAIGatewayHandler{})
+	RegisterGatewayRoutes(engine, &handler.Handlers{Gateway: &handler.GatewayHandler{}, OpenAIGateway: &handler.OpenAIGatewayHandler{}, AsyncImage: async}, servermiddleware.APIKeyAuthMiddleware(func(c *gin.Context) { c.Next() }), nil, nil, nil, nil, &config.Config{Gateway: config.GatewayConfig{MaxBodySize: 1024 * 1024}})
+	// Same-engine initialization is idempotent; an unrelated ingress engine or
+	// nil cannot replace the route registration's exact binding.
+	require.NotPanics(t, func() { async.BindEngine(engine) })
+	require.Panics(t, func() { async.BindEngine(gin.New()) })
+	require.Panics(t, func() { async.BindEngine(nil) })
+	require.NotPanics(t, func() { async.BindEngine(engine) })
+}

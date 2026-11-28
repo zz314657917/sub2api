@@ -3004,9 +3004,16 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		if changed {
 			normalized = accountScoped
 		}
+		frameCtx := WithOpenAIResponsesImageSizeRouting(context.Background(), normalized)
+		if vetoed, _ := openAIImageSizeVetoReason(frameCtx, account); vetoed {
+			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "image size is not supported by the connected account", nil)
+		}
 		upstreamModel := originalModel
 		if !account.IsOpenAIPassthroughModelFilterEnabled() {
 			upstreamModel = normalizeOpenAIModelForUpstream(account, account.GetMappedModel(originalModel))
+		}
+		if err := validateGPT61TerraCompatRequest(normalized, upstreamModel); err != nil {
+			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 		}
 		if modelMissing || upstreamModel != originalModel {
 			next, setErr := applyPayloadMutation(normalized, "model", upstreamModel)
@@ -4907,6 +4914,7 @@ func (s *OpenAIGatewayService) SelectAccountByPreviousResponseIDForCapability(
 		}
 	}
 
+	ctx = withOpenAIImageSizeStickyAccount(ctx, accountID)
 	account, err := s.getSchedulableAccount(ctx, accountID)
 	if err != nil || account == nil {
 		_ = store.DeleteResponseAccount(ctx, derefGroupID(groupID), responseID)

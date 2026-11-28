@@ -1,5 +1,6 @@
 import type { GroupPlatform } from '@/types'
 import { DEFAULT_CODEX_MODEL } from '@/utils/codexConfig'
+import { buildCodexApiKeyAuthConfig } from '@/utils/codexAuthConfig'
 
 export const OPENAI_CC_SWITCH_CODEX_MODEL = DEFAULT_CODEX_MODEL
 export const GROK_CC_SWITCH_MODEL = 'grok-4.5'
@@ -105,6 +106,23 @@ export function buildCcSwitchImportDeeplink(input: CcSwitchImportDeeplinkInput):
 
   if (config.model) {
     entries.splice(2, 0, ['model', config.model])
+  }
+
+  if (config.app === 'codex') {
+    // Embedded imports preserve provider authentication without changing the
+    // user's global feature switches in CC Switch.
+    const codexConfig = `model_provider = "OpenAI"
+model = ${JSON.stringify(config.model)}
+web_search = "live"
+
+[model_providers.OpenAI]
+name = "3Z API"
+base_url = ${JSON.stringify(config.endpoint)}
+wire_api = "responses"
+${buildCodexApiKeyAuthConfig(input.apiKey)}
+`
+    const bytes = new TextEncoder().encode(JSON.stringify({ config: codexConfig }))
+    entries.push(['config', btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''))])
   }
 
   return `ccswitch://v1/import?${new URLSearchParams(entries).toString()}`

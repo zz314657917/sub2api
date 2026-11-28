@@ -113,6 +113,34 @@ func apiKeyRouteRetryAssertNoHealthWrites(t *testing.T, cache *apiKeyRouteRetryM
 	require.Zero(t, cache.cooldownDeletes)
 }
 
+func TestUpgradedSocketModelResolution(t *testing.T) {
+	for _, tc := range []struct {
+		model              string
+		cancelled, allowed bool
+	}{
+		{"gpt-5.6", false, true},
+		{"unmatched", false, false},
+		{"gpt-5.6", true, false},
+	} {
+		key := apiKeyRouteRetryMiddlewareKey()
+		svc := apiKeyRouteRetryMiddlewareService(key, &apiKeyRouteRetryMiddlewareCache{}, &config.Config{})
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		ctx, cancel := context.WithCancel(context.Background())
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil).WithContext(ctx)
+		c.Status(http.StatusSwitchingProtocols)
+		c.Writer.WriteHeaderNow()
+		if tc.cancelled {
+			cancel()
+		}
+		_, allowed := ResolveAPIKeyForUpgradedWebSocket(c, svc, key, tc.model, false)
+		cancel()
+		require.Equal(t, tc.allowed, allowed)
+		require.Equal(t, !tc.allowed, c.IsAborted())
+		require.Empty(t, rec.Body.String(), "no HTTP error body after upgrade")
+	}
+}
+
 func TestAPIKeyRouteRetryAuthFinalizerTerminalOutcomes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, mode := range []string{config.RunModeSimple, config.RunModeStandard} {

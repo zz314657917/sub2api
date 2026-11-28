@@ -10,6 +10,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestFeature20261108ImageSizeSchedulerProjection(t *testing.T) {
+	for _, tiers := range [][]string{nil, {}, {"1K"}, {"2K", "4K"}, {"1K", "2K", "4K"}} {
+		account := service.Account{ID: 1, Platform: service.PlatformOpenAI, Extra: map[string]any{service.AccountExtraOpenAIImageSizeTiers: tiers, "unused_large_field": "drop"}}
+		projected := buildSchedulerMetadataAccount(account)
+		require.Equal(t, account.OpenAIImageSizeTiers(), projected.OpenAIImageSizeTiers())
+		require.Equal(t, tiers, projected.Extra[service.AccountExtraOpenAIImageSizeTiers])
+		require.NotContains(t, projected.Extra, "unused_large_field")
+	}
+}
+
 func TestBuildSchedulerMetadataAccount_KeepsOpenAIWSFlags(t *testing.T) {
 	account := service.Account{
 		ID:       42,

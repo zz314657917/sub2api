@@ -1,6 +1,33 @@
 # Sub2API 知识库入口
 
-最后更新：2026-08-24
+最后更新：2026-10-30
+
+## 当前状态（2026-10-30）
+
+- 默认续做基线已推进至10月28日选择性网关修复：路由暂时不可用重试 `b3091c1c9`，上游 A1–A7 `691a1f8d5`、空流／过载 B2 `416410eac`、断开计费与收尾 `8f0d51ba8`。三批发布记录见 [当前快照](tasks/current-task.md)，长期边界见 [后端知识](backend-notes.md)。
+- 本次只读本地 Git：HEAD 与 `origin/main` 均为 `8f0d51ba8`；三批已推送依据10月28日发布记录，本次未联网刷新远端。此前 Kimi 提交 `22acdfa5d` 已包含在该本地引用中，不再沿用历史“尚未推送”结论。
+- 路由重选、空流重试和断开后保留可信 usage 是不同边界；已输出内容不重放，无可信 usage 不造账，body／并发／租约按既定路径收尾。具体资格和限制以 [当前重点](05-current-focus.md) 与专属报告为准。
+- 历史定向构建／测试和本地 loopback 证据不能代表全宽测试全绿；既有 service／WebSocket 失败保留，真实 provider、数据库、race detector、容器及部署未验收。本次只补写知识，不执行这些验证。
+
+## 历史状态（2026-10-27，提交及阻断状态以最新记录为准）
+
+- 10 月 22 日已提交的 `ff1623ee7`、`cb1c1516a`、`1337699e1`、`ed996b332` 收口了选定的 upstream v0.2.17 修复、DeepSeek 账号与 Responses 兼容，以及 CN 平台账号筛选；接手这些协议问题时先以 `docs/workflow/status.md` 和 `knowledge/tasks/current-task.md` 的最新条目为准。
+- 10 月 26 日的 `bc820ffaf` 已提交新模型计费及 DeepSeek Pro 人民币 1:1 额度规则，`55b3b1dce` 已提交鹈鹕计划弹窗与有序优先账号。两批均已包含在本地 `origin/main` 引用 `445d5ed38` 中，取代先前“仅本地 dirty、未提交”的状态；计划迁移 `252` 仍未执行。
+- 渠道监控提交 `445d5ed38` 已按任务记录推送：选择性适配 V1 九平台、Chat/Responses、探活/配额/组合、关联账号、路径兼容与间隔抖动，配额明细仅管理端可见；迁移 `253` 未执行，不引入 V2/OpenCode/账号架构迁移。长期边界见 `knowledge/backend-notes.md`。
+- Kimi K3.1 Pro 国内标准计费已本地提交 `22acdfa5d`，尚未推送；不能将价卡与替身结算测试理解为真实 Chat/Responses 1h 缓存写协议或 TTL 账号成本统计验收。上述提交状态由本地 Git 与专属报告交叉核对，本次未联网刷新远端。
+- 真实付费 provider、生产数据库、Redis 跨进程、容器、部署和线上浏览器流程仍未由本轮知识补写验收；Store/支付及其他 dirty 范围继续保持隔离。
+
+## 历史状态（2026-10-17，提交及阻断状态以最新记录为准）
+
+- 默认续做入口已从 `v0.2.7` / 2026-09-23 Pelican 基线前移。已推送的稳定主线包括 `v0.2.15` 协议与前端兼容、Pelican 多模型/画廊与最多四计划并发、登录态首页布局、GPT-6.1 Sol 500k 上下文及订阅凭据长上下文计费豁免，以及 Pelican 单 SVG 预览宽度自适应。
+- `v0.2.16` 前端六项兼容修复已在共享工作区通过独立合同、QA、类型检查、lint 和生产构建，但未提交、推送或部署。网关三项适配仍受基线 `-tags unit` service 测试编译漂移阻塞；继续前先以 `docs/workflow/status.md` 和 `knowledge/tasks/current-task.md` 为事实源。
+- 当前证据不等于真实付费 provider、生产数据库、Redis 跨进程、容器或部署验收。Store/支付及其他共享脏改继续保护，不得由知识同步顺带提交或发布。
+
+## 当前状态（2026-09-23）
+
+- 默认续做基线是 Pelican 多平台与长预览的共享集成：八平台协议/资格/lease 边界、分组模型历史，以及 290px masonry 和受限可滚动长预览均已按合同独立验收。用户已确认保留预览高度上限。
+- `v0.2.7` 只以精确业务补丁本地合入，覆盖 Gemini、OpenAI/DeepSeek、CN quota 与 Anthropic tool/schema 兼容；没有整体合并上游、推送或部署。此前 `cf3577a3c` behavior port、S300 支付履约隔离和 Store 路由拆分仍是稳定背景。
+- 当前证据覆盖 focused/backend build、fake-provider、专用 PostgreSQL、UI fixture、typecheck/lint/production build 和受保护共享集成；真实付费 provider、Redis 跨进程、生产数据库、Docker/部署和线上浏览器流程未验证。商店改动仍在共享工作区，未经授权不得提交、推送或改变部署。
 
 ## 项目定位
 

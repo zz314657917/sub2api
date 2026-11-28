@@ -492,8 +492,18 @@ func releaseUnusedAPIKeyRouteProbe(c *gin.Context, apiKeyService *service.APIKey
 	apiKeyService.ReleaseUnusedAPIKeyRouteBreakerProbe(c.Request.Context(), apiKey)
 }
 
+const resolvingUpgradedSocket = "api_key_resolving_upgraded_socket"
+
+// ResolveAPIKeyForUpgradedWebSocket runs the same checks after a successful
+// handshake. The caller reports denials on the socket, not the HTTP writer.
+func ResolveAPIKeyForUpgradedWebSocket(c *gin.Context, svc *service.APIKeyService, key *service.APIKey, model string, imageIntent bool) (*service.APIKey, bool) {
+	c.Set(resolvingUpgradedSocket, true)
+	defer c.Set(resolvingUpgradedSocket, false)
+	return ResolveAPIKeyForModelRequest(c, svc, key, model, imageIntent)
+}
+
 func abortAPIKeyRouteRetryIfStopped(c *gin.Context) bool {
-	if c.IsAborted() || c.Writer.Written() {
+	if c.IsAborted() || (c.Writer.Written() && !c.GetBool(resolvingUpgradedSocket)) {
 		c.Set(contextKeyAPIKeyRouteLocalTerminal, true)
 		c.Abort()
 		return true

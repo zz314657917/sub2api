@@ -1431,6 +1431,8 @@
         <AccountCapabilitySelector v-model="accountSupportedCapabilities" />
       </div>
 
+      <OpenAIImageSizeTiersField v-if="account?.platform === 'openai'" v-model="openAIImageSizeTiers" />
+
       <!-- OpenAI 自动透传开关（OAuth/API Key） -->
       <div
         v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'apikey')"
@@ -2695,6 +2697,8 @@ import ProxySelector from '@/components/common/ProxySelector.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import AccountCapabilitySelector from '@/components/account/AccountCapabilitySelector.vue'
+import OpenAIImageSizeTiersField from './OpenAIImageSizeTiersField.vue'
+import { normalizeOpenAIImageSizeTiers, writeOpenAIImageSizeTiers, type OpenAIImageSizeTier } from './openaiImageSizeTiers'
 import AccountTimeAvailabilityWindow from '@/components/account/AccountTimeAvailabilityWindow.vue'
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import ShareDisplayCard from '@/components/account/ShareDisplayCard.vue'
@@ -2891,6 +2895,7 @@ const customBaseUrl = ref('')
 // OpenAI 自动透传开关（OAuth/API Key）
 const openaiPassthroughEnabled = ref(false)
 const openaiPassthroughModelFilterEnabled = ref(false)
+const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([])
 const openAILongContextBillingEnabled = ref(false)
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
@@ -2986,6 +2991,9 @@ function applySupportedCapabilitiesToExtra(updatePayload: Record<string, unknown
     newExtra.supported_capabilities = [...accountSupportedCapabilities.value]
   } else {
     delete newExtra.supported_capabilities
+  }
+  if (props.account?.platform === 'openai') {
+    writeOpenAIImageSizeTiers(newExtra, openAIImageSizeTiers.value)
   }
   applyAccountAvailabilityToExtra(newExtra)
   updatePayload.extra = newExtra
@@ -3512,6 +3520,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   mixedScheduling.value = false
   allowOverages.value = false
   const extra = newAccount.extra as Record<string, unknown> | undefined
+  openAIImageSizeTiers.value = normalizeOpenAIImageSizeTiers(extra?.openai_image_size_tiers)
   accountAvailabilityEnabled.value = extra?.account_availability_enabled === true
   accountAvailabilityStart.value = typeof extra?.account_availability_start === 'string'
     ? normalizeTimeInputValue(extra.account_availability_start)

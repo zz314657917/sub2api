@@ -4,12 +4,16 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 )
 
 func NormalizeOpenAICompatRequestedModel(model string) string {
 	trimmed := strings.TrimSpace(model)
 	if trimmed == "" {
 		return ""
+	}
+	if openai.IsGPT61TerraModelSpelling(trimmed) {
+		return "gpt-6.1-terra"
 	}
 
 	normalized, _, ok := splitOpenAICompatReasoningModel(trimmed)
@@ -21,6 +25,18 @@ func NormalizeOpenAICompatRequestedModel(model string) string {
 
 func applyOpenAICompatModelNormalization(req *apicompat.AnthropicRequest) {
 	if req == nil {
+		return
+	}
+
+	if openai.IsGPT61TerraModelSpelling(req.Model) {
+		canonical := canonicalizeOpenAIModelAliasSpelling(req.Model)
+		req.Model = "gpt-6.1-terra"
+		if suffix, ok := strings.CutPrefix(canonical, "gpt-6.1-terra-"); ok && suffix != "openai-compact" && (req.OutputConfig == nil || strings.TrimSpace(req.OutputConfig.Effort) == "") {
+			if req.OutputConfig == nil {
+				req.OutputConfig = &apicompat.AnthropicOutputConfig{}
+			}
+			req.OutputConfig.Effort = suffix
+		}
 		return
 	}
 
@@ -103,6 +119,12 @@ func openAIReasoningEffortToClaudeOutputEffort(effort string) string {
 }
 
 func openAICompatAnthropicReasoningEffort(req *apicompat.AnthropicRequest, upstreamModel, convertedEffort string) string {
+	if req != nil && openai.IsGPT61TerraModelSpelling(upstreamModel) && req.OutputConfig != nil && (req.Thinking == nil || req.Thinking.Type != "disabled") {
+		effort := strings.ToLower(strings.TrimSpace(req.OutputConfig.Effort))
+		if effort == "none" || effort == "max" {
+			return effort
+		}
+	}
 	if req == nil || req.OutputConfig == nil || !strings.EqualFold(strings.TrimSpace(req.OutputConfig.Effort), "max") {
 		return convertedEffort
 	}

@@ -57,7 +57,8 @@ type ModelPricing struct {
 	UltrafastMultiplier                float64
 	InputPricePerToken                 float64 // 每token输入价格 (USD)
 	InputPricePerTokenPriority         float64 // priority service tier 下每token输入价格 (USD)
-	ImageInputPricePerToken            float64 // 图片输入 token 价格 (USD)，为 0 时回退到 InputPricePerToken
+	ImageInputPricePerToken            float64 // 图片输入 token 价格 (USD)，未显式设定且为 0 时回退文本价
+	ImageInputPriceExplicit            bool    // 显式零价保持免费，随 ModelPricing 值复制保留
 	ImageCacheReadPricePerToken        float64 // 图片缓存输入价格；无独立价格时沿用缓存读取价
 	OutputPricePerToken                float64 // 每token输出价格 (USD)
 	OutputPricePerTokenPriority        float64 // priority service tier 下每token输出价格 (USD)
@@ -312,6 +313,15 @@ func (s *BillingService) initFallbackPricing() {
 	s.fallbackPrices["gpt-5.5-pro"] = s.fallbackPrices["gpt-5.4"]
 
 	// GPT-5.6 preview family pricing.
+	s.fallbackPrices["gpt-6.1-terra"] = &ModelPricing{
+		InputPricePerToken: 1e-6, OutputPricePerToken: 5e-6,
+		InputPricePerTokenPriority: 2e-6, OutputPricePerTokenPriority: 10e-6,
+		CacheCreationPricePerToken: 1.25e-6, CacheCreationPricePerTokenPriority: 2.5e-6,
+		CacheReadPricePerToken: 0.05e-6, CacheReadPricePerTokenPriority: 0.1e-6,
+		CacheCreationPriceExplicit: true, CacheCreationPricePriorityExplicit: true, StrictPriorityTier: true,
+		LongContextInputThreshold: 272000, LongContextInputMultiplier: 2,
+		LongContextOutputMultiplier: 1.5, LongContextMetadataPresent: true,
+	}
 	s.fallbackPrices["gpt-6.1-sol"] = &ModelPricing{
 		InputPricePerToken: 2e-6, OutputPricePerToken: 10e-6,
 		InputPricePerTokenPriority: 4e-6, OutputPricePerTokenPriority: 20e-6,
@@ -513,6 +523,9 @@ func newOpenAIGPT56FallbackModelPricing(inputPricePerToken, outputPricePerToken 
 // getFallbackPricing 根据模型系列获取回退价格
 func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	modelLower := strings.ToLower(model)
+	if requiresCodexDirectImages(modelLower) {
+		return s.modelPricingFromLiteLLM(model, openAIGPTImage26FallbackPricing)
+	}
 	if known, reserved := kimi31ProPricingKey(modelLower); reserved {
 		if known {
 			return s.modelPricingFromLiteLLM(model, kimi31ProDefaultPricing())
@@ -707,6 +720,8 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	}
 	if normalized := normalizeKnownOpenAICodexModel(modelLower); normalized != "" {
 		switch normalized {
+		case "gpt-6.1-terra":
+			return s.fallbackPrices["gpt-6.1-terra"]
 		case "gpt-6.1-sol":
 			return s.fallbackPrices["gpt-6.1-sol"]
 		case "gpt-6-astra":
@@ -881,7 +896,7 @@ func (s *BillingService) modelPricingFromLiteLLM(model string, litellmPricing *L
 		CacheCreationPricePerTokenPriority: litellmPricing.CacheCreationInputTokenCostPriority,
 		CacheCreationPriceExplicit:         litellmPricing.CacheCreationInputTokenCostExplicit,
 		CacheCreationPricePriorityExplicit: litellmPricing.CacheCreationInputTokenCostPriorityExplicit,
-		StrictPriorityTier:                 isOpus55 || openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model),
+		StrictPriorityTier:                 isOpus55 || openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model),
 		CacheReadPricePerToken:             cacheRead,
 		CacheReadPricePerTokenPriority:     litellmPricing.CacheReadInputTokenCostPriority,
 		CacheCreation5mPrice:               price5m,
@@ -936,11 +951,7 @@ func (s *BillingService) GetModelPricingWithChannel(model string, channelPricing
 		pricing.CacheReadPricePerToken = *channelPricing.CacheReadPrice
 		pricing.CacheReadPricePerTokenPriority = *channelPricing.CacheReadPrice
 	}
-	if channelPricing.ImageOutputPrice != nil {
-		pricing.ImageOutputPricePerToken = *channelPricing.ImageOutputPrice
-	}
-	pricing.ImageOutputPriceExplicit = true
-	applyChannelImageInputPrice(channelPricing, pricing)
+	applyChannelImagePriceOverrides(channelPricing, pricing)
 	return pricing, nil
 }
 
@@ -1124,7 +1135,7 @@ func (s *BillingService) computeTokenBreakdown(
 			imageInputTokens = tokens.InputTokens
 		}
 		imageInputPrice := pricing.ImageInputPricePerToken
-		if imageInputPrice == 0 {
+		if imageInputPrice == 0 && !pricing.ImageInputPriceExplicit {
 			imageInputPrice = inputPrice
 		}
 		bd.InputCost = float64(textInputTokens) * inputPrice
@@ -1325,7 +1336,7 @@ func (s *BillingService) applyModelSpecificPricingPolicy(model string, pricing *
 	}
 	normalized := normalizeKnownOpenAICodexModel(model)
 	isGPT56 := normalized == "gpt-5.6-sol" || normalized == "gpt-5.6-terra" || normalized == "gpt-5.6-luna"
-	isGPT6 := openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model)
+	isGPT6 := openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model)
 	isAstra := isOpenAIGPT6AstraPricingModel(model)
 	usesLongContextPricing := isOpenAIGPT54Model(model) || isGPT6 || isAstra
 	if !isGPT56 && !isGPT6 && !usesLongContextPricing {

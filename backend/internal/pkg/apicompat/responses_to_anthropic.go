@@ -26,17 +26,9 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 	for _, item := range resp.Output {
 		switch item.Type {
 		case "reasoning":
-			summaryText := ""
-			for _, s := range item.Summary {
-				if s.Type == "summary_text" && s.Text != "" {
-					summaryText += s.Text
-				}
-			}
-			if summaryText != "" {
-				blocks = append(blocks, AnthropicContentBlock{
-					Type:     "thinking",
-					Thinking: summaryText,
-				})
+			reasoningText := responsesReasoningText(item)
+			if reasoningText != "" {
+				blocks = append(blocks, AnthropicContentBlock{Type: "thinking", Thinking: reasoningText})
 			}
 		case "message":
 			for _, part := range item.Content {

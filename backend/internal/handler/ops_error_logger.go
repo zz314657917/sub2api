@@ -22,6 +22,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/internal/util/logredact"
 	"github.com/gin-gonic/gin"
 )
 
@@ -881,8 +882,7 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 }
 
 // logOpsStreamError records an in-band error emitted after an SSE response was
-// committed. It is only called for wire statuses below 400 when no upstream
-// error context exists, so recovered upstream attempts are not double logged.
+// committed. Upstream context alone does not establish a terminal failure.
 func logOpsStreamError(c *gin.Context, ops *service.OpsService, wireStatus int) {
 	streamErr, ok := service.GetOpsStreamError(c)
 	if !ok {
@@ -895,7 +895,13 @@ func logOpsStreamError(c *gin.Context, ops *service.OpsService, wireStatus int) 
 		}
 	}
 
-	if shouldSkipOpsErrorLog(c.Request.Context(), ops, streamErr.Message, streamErr.Message, c.Request.URL.Path) {
+	message := streamErr.Message
+	if streamErr.ErrType == "upstream_error" && hasOpsUpstreamErrorContext(c) {
+		if upstream := strings.TrimSpace(c.GetString(service.OpsUpstreamErrorMessageKey)); upstream != "" {
+			message = truncateString(logredact.RedactText(upstream), 1024)
+		}
+	}
+	if shouldSkipOpsErrorLog(c.Request.Context(), ops, streamErr.Message, message, c.Request.URL.Path) {
 		return
 	}
 
@@ -985,7 +991,7 @@ func logOpsStreamError(c *gin.Context, ops *service.OpsService, wireStatus int) 
 		IsBusinessLimited: isBusinessLimited,
 		IsCountTokens:     isCountTokensRequest(c),
 
-		ErrorMessage: streamErr.Message,
+		ErrorMessage: message,
 		ErrorBody:    "",
 		ErrorSource:  errorSource,
 		ErrorOwner:   errorOwner,

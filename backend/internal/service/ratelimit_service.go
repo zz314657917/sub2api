@@ -186,6 +186,11 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 	// Official Anthropic 5h / 7d window exhaustion is a hard account limit.
 	// Keep it before user temp-unsched rules so a broad 429 keyword rule cannot shorten it.
 	if statusCode == http.StatusTooManyRequests && account.Platform == PlatformAnthropic {
+		// Capture all passive windows once per response before any specialized
+		// 429 branch can return early.
+		if account.Type == AccountTypeSetupToken {
+			s.samplePassiveUsageFromHeaders(ctx, account, headers)
+		}
 		requested := ""
 		if len(requestedModel) > 0 {
 			requested = requestedModel[0]
@@ -1022,14 +1027,17 @@ func (s *RateLimitService) handle429(ctx context.Context, account *Account, head
 			return
 		}
 
-		// 更新 session window：优先使用 5h-reset 头精确计算，否则从 resetAt 反推
-		windowEnd := result.resetAt
-		if result.fiveHourReset != nil {
-			windowEnd = *result.fiveHourReset
-		}
-		windowStart := windowEnd.Add(-5 * time.Hour)
-		if err := s.accountRepo.UpdateSessionWindow(ctx, account.ID, &windowStart, &windowEnd, "rejected"); err != nil {
-			slog.Warn("rate_limit_update_session_window_failed", "account_id", account.ID, "error", err)
+		// A 7d-only response can omit the 5h status. Keep the durable rate
+		// limit, but do not invent or overwrite the 5h session window.
+		if headers.Get("anthropic-ratelimit-unified-5h-status") != "" {
+			windowEnd := result.resetAt
+			if result.fiveHourReset != nil {
+				windowEnd = *result.fiveHourReset
+			}
+			windowStart := windowEnd.Add(-5 * time.Hour)
+			if err := s.accountRepo.UpdateSessionWindow(ctx, account.ID, &windowStart, &windowEnd, "rejected"); err != nil {
+				slog.Warn("rate_limit_update_session_window_failed", "account_id", account.ID, "error", err)
+			}
 		}
 
 		slog.Info("anthropic_account_rate_limited", "account_id", account.ID, "reset_at", result.resetAt, "reset_in", time.Until(result.resetAt).Truncate(time.Second))
@@ -1076,6 +1084,9 @@ func (s *RateLimitService) handle429(ctx context.Context, account *Account, head
 				"account_id", account.ID,
 				"platform", account.Platform,
 				"reason", "no rate limit reset time in headers, likely not a real rate limit")
+			if account.Type != AccountTypeSetupToken {
+				s.samplePassiveUsageFromHeaders(ctx, account, headers)
+			}
 			s.apply429FallbackRateLimit(ctx, account, "anthropic_no_reset_time")
 			return
 		}
@@ -1232,13 +1243,15 @@ func (s *RateLimitService) persistAnthropicExhaustedWindowLimit(ctx context.Cont
 		slog.Warn("anthropic_window_rate_limit_set_failed", "account_id", account.ID, "reset_at", result.resetAt, "error", err)
 		return true
 	}
-	windowEnd := result.resetAt
-	if result.fiveHourReset != nil {
-		windowEnd = *result.fiveHourReset
-	}
-	windowStart := windowEnd.Add(-5 * time.Hour)
-	if err := s.accountRepo.UpdateSessionWindow(ctx, account.ID, &windowStart, &windowEnd, "rejected"); err != nil {
-		slog.Warn("anthropic_window_rate_limit_update_session_window_failed", "account_id", account.ID, "error", err)
+	if headers.Get("anthropic-ratelimit-unified-5h-status") != "" {
+		windowEnd := result.resetAt
+		if result.fiveHourReset != nil {
+			windowEnd = *result.fiveHourReset
+		}
+		windowStart := windowEnd.Add(-5 * time.Hour)
+		if err := s.accountRepo.UpdateSessionWindow(ctx, account.ID, &windowStart, &windowEnd, "rejected"); err != nil {
+			slog.Warn("anthropic_window_rate_limit_update_session_window_failed", "account_id", account.ID, "error", err)
+		}
 	}
 	slog.Info("anthropic_window_rate_limited", "account_id", account.ID, "reset_at", result.resetAt, "reset_in", time.Until(result.resetAt).Truncate(time.Second))
 	return true
@@ -1349,7 +1362,9 @@ func (s *RateLimitService) persistAnthropicFableWindowLimit(ctx context.Context,
 	if limit == nil {
 		return false
 	}
-	s.samplePassiveUsageFromHeaders(ctx, account, headers)
+	if account.Type != AccountTypeSetupToken {
+		s.samplePassiveUsageFromHeaders(ctx, account, headers)
+	}
 	if err := s.accountRepo.SetModelRateLimit(ctx, account.ID, anthropicFableRateLimitKey, limit.resetAt); err != nil {
 		slog.Warn("anthropic_fable_window_rate_limit_set_failed", "account_id", account.ID, "scope", anthropicFableRateLimitKey, "reset_at", limit.resetAt, "error", err)
 	}
@@ -1693,6 +1708,12 @@ func (s *RateLimitService) handle529(ctx context.Context, account *Account) {
 func (s *RateLimitService) UpdateSessionWindow(ctx context.Context, account *Account, headers http.Header) {
 	status := headers.Get("anthropic-ratelimit-unified-5h-status")
 	if status == "" {
+		// A successful response may omit the 5h status while still exposing
+		// weekly quota headers. Sample those headers without touching the 5h
+		// session-window state.
+		if account != nil && account.Type == AccountTypeSetupToken {
+			s.samplePassiveUsageFromHeaders(ctx, account, headers)
+		}
 		return
 	}
 

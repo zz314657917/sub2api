@@ -467,9 +467,9 @@ func (s *AccountUsageService) GetUsage(ctx context.Context, accountID int64, for
 		return usage, nil
 	}
 
-	// Setup Token账号：根据session_window推算（没有profile scope，无法调用usage API）
+	// Setup Token账号：根据已加载账号的被动快照构建（没有profile scope，无法调用usage API）。
 	if account.Type == AccountTypeSetupToken {
-		usage := s.estimateSetupTokenUsage(account)
+		usage := s.buildPassiveUsageInfo(account)
 		// 添加窗口统计
 		s.addWindowStats(ctx, account, usage)
 		return usage, nil
@@ -491,11 +491,18 @@ func (s *AccountUsageService) GetPassiveUsage(ctx context.Context, accountID int
 		return nil, fmt.Errorf("passive usage only supported for Anthropic OAuth/SetupToken accounts")
 	}
 
-	// 复用 estimateSetupTokenUsage 构建 5h 窗口（OAuth 和 SetupToken 逻辑一致）
+	info := s.buildPassiveUsageInfo(account)
+	// 添加窗口统计
+	s.addWindowStats(ctx, account, info)
+	return info, nil
+}
+
+// buildPassiveUsageInfo constructs the same passive snapshot for regular and
+// passive usage queries. It never fetches upstream usage data.
+func (s *AccountUsageService) buildPassiveUsageInfo(account *Account) *UsageInfo {
 	info := s.estimateSetupTokenUsage(account)
 	info.Source = "passive"
 
-	// 设置采样时间
 	if raw, ok := account.Extra["passive_usage_sampled_at"]; ok {
 		if str, ok := raw.(string); ok {
 			if t, err := time.Parse(time.RFC3339, str); err == nil {
@@ -504,15 +511,9 @@ func (s *AccountUsageService) GetPassiveUsage(ctx context.Context, accountID int
 		}
 	}
 
-	// 构建 7d 窗口（从被动采样数据）
 	info.SevenDay = buildPassiveUsageWindow(account.Extra, "passive_usage_7d_utilization", "passive_usage_7d_reset")
-	// 构建 7d Fable 窗口（从被动采样的 7d_oi 响应头数据）
 	info.SevenDayFable = buildPassiveUsageWindow(account.Extra, "passive_usage_7d_oi_utilization", "passive_usage_7d_oi_reset")
-
-	// 添加窗口统计
-	s.addWindowStats(ctx, account, info)
-
-	return info, nil
+	return info
 }
 
 func buildPassiveUsageWindow(extra map[string]any, utilizationKey, resetKey string) *UsageProgress {

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 )
 
 // AnthropicToResponses converts an Anthropic Messages request directly into
@@ -11,6 +13,11 @@ import (
 // Chat Completions intermediary round-trip (e.g. thinking, cache_control,
 // structured system prompts).
 func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
+	if req.OutputConfig != nil {
+		if err := openai.ValidateGPT61TerraReasoningEffort(req.Model, req.OutputConfig.Effort); err != nil {
+			return nil, err
+		}
+	}
 	input, err := convertAnthropicToResponsesInput(req.System, req.Messages)
 	if err != nil {
 		return nil, err
@@ -58,6 +65,11 @@ func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
 	// Explicitly disabled thinking must win over output_config.effort. This is
 	// important for clients that send both fields while opting out of reasoning.
 	effort := anthropicReasoningEffort(req)
+	if openai.IsGPT61TerraModelSpelling(req.Model) && req.OutputConfig != nil && (req.Thinking == nil || req.Thinking.Type != "disabled") {
+		if explicit := strings.ToLower(strings.TrimSpace(req.OutputConfig.Effort)); explicit == "none" || explicit == "max" {
+			effort = explicit
+		}
+	}
 	out.Reasoning = &ResponsesReasoning{
 		Effort: effort,
 	}

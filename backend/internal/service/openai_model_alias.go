@@ -58,6 +58,13 @@ func normalizeKnownOpenAICodexModel(model string) string {
 	if normalized == "" {
 		return ""
 	}
+	if openai.IsGPT61TerraModelSpelling(normalized) {
+		return "gpt-6.1-terra"
+	}
+	// Unknown Terra spellings must not fall through to broad Codex aliases.
+	if strings.HasPrefix(normalized, "gpt-6.1-terra-") {
+		return ""
+	}
 	if openai.IsGPT61SolModelSpelling(normalized) {
 		return "gpt-6.1-sol"
 	}

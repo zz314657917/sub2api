@@ -1,4 +1,11 @@
 export default {
+    codexExport: {
+      authMode: 'Codex authentication',
+      apiKeyMode: 'API Key Mode (recommended)',
+      legacyMode: 'Legacy authentication',
+      apiKeyModeHint: 'Enables native image generation with this provider key. Keep the exported bearer token private.',
+      legacyModeHint: 'Uses auth.json compatibility authentication. Native image generation is not enabled in this mode.'
+    },
     exportRateLimited: 'Too many requests, export will resume in {seconds} seconds',
     console: {
       workspace: 'YOUR WORKSPACE',

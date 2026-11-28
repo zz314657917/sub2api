@@ -23,7 +23,17 @@ import (
 )
 
 var (
-	aboveTierPricePattern         = regexp.MustCompile(`^(input|output)_cost_per_token_above_(\d+)k_tokens$`)
+	aboveTierPricePattern           = regexp.MustCompile(`^(input|output)_cost_per_token_above_(\d+)k_tokens$`)
+	openAIGPT61TerraFallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken: 1e-6, OutputCostPerToken: 5e-6,
+		InputCostPerTokenPriority: 2e-6, OutputCostPerTokenPriority: 10e-6,
+		CacheCreationInputTokenCost: 1.25e-6, CacheCreationInputTokenCostPriority: 2.5e-6,
+		CacheReadInputTokenCost: 0.05e-6, CacheReadInputTokenCostPriority: 0.1e-6,
+		CacheCreationInputTokenCostExplicit: true, CacheCreationInputTokenCostPriorityExplicit: true,
+		LongContextInputTokenThreshold: 272000, LongContextInputCostMultiplier: 2,
+		LongContextOutputCostMultiplier: 1.5, LongContextMetadataPresent: true,
+		SupportsServiceTier: true, SupportsPromptCaching: true, LiteLLMProvider: "openai", Mode: "chat",
+	}
 	openAIGPT61SolFallbackPricing = &LiteLLMModelPricing{
 		InputCostPerToken: 2e-6, OutputCostPerToken: 10e-6,
 		InputCostPerTokenPriority: 4e-6, OutputCostPerTokenPriority: 20e-6,
@@ -36,6 +46,12 @@ var (
 	}
 	openAIModelDatePattern          = regexp.MustCompile(`-\d{8}$`)
 	openAIModelBasePattern          = regexp.MustCompile(`^(gpt-\d+(?:\.\d+)?)(?:-|$)`)
+	openAIGPTImage26FallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken: 5e-6, CacheReadInputTokenCost: 1.25e-6,
+		InputCostPerImageToken: 8e-6, CacheReadInputImageTokenCost: 2e-6,
+		OutputCostPerImageToken: 30e-6,
+		LiteLLMProvider:         "openai", Mode: "image_generation", SupportsPromptCaching: true,
+	}
 	openAIGPTImage25FallbackPricing = &LiteLLMModelPricing{
 		InputCostPerToken:       5e-06,
 		CacheReadInputTokenCost: 1.25e-06,
@@ -1188,6 +1204,15 @@ func (s *PricingService) matchByModelFamily(model string) *LiteLLMModelPricing {
 // 5. gpt-5.4* -> 业务静态兜底价
 // 6. 最终回退到 DefaultTestModel (gpt-5.1-codex)
 func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
+	if openai.IsGPT61TerraModelSpelling(model) {
+		if pricing, ok := s.pricingData["gpt-6.1-terra"]; ok {
+			return pricing
+		}
+		return openAIGPT61TerraFallbackPricing
+	}
+	if strings.HasPrefix(canonicalizeOpenAIModelAliasSpelling(model), "gpt-6.1-terra-") {
+		return nil
+	}
 	if openai.IsGPT61SolModelSpelling(model) {
 		if pricing, ok := s.pricingData["gpt-6.1-sol"]; ok {
 			return pricing
@@ -1271,6 +1296,9 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 		return openAIGPT54FallbackPricing
 	}
 
+	if requiresCodexDirectImages(model) {
+		return openAIGPTImage26FallbackPricing
+	}
 	for _, imageModel := range []string{"gpt-image-2.5-flare", "gpt-image-2.5-sunburst"} {
 		if model == imageModel || model == imageModel+"-2026-09-08" {
 			return openAIGPTImage25FallbackPricing

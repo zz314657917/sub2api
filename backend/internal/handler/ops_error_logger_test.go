@@ -301,7 +301,7 @@ func TestLogOpsStreamError_UpstreamContextDoesNotDoubleLog(t *testing.T) {
 	r := gin.New()
 	r.POST("/v1/messages", OpsErrorLoggerMiddleware(ops), func(c *gin.Context) {
 		service.MarkOpsStreamError(c, "upstream_error", "In-band fallback", http.StatusBadGateway)
-		service.SetOpsUpstreamError(c, http.StatusBadGateway, "Upstream request failed", "")
+		service.SetOpsUpstreamError(c, http.StatusBadGateway, "Upstream request failed: access_token=test-secret", "")
 		c.Status(http.StatusOK)
 	})
 
@@ -316,6 +316,7 @@ func TestLogOpsStreamError_UpstreamContextDoesNotDoubleLog(t *testing.T) {
 	require.Equal(t, "upstream", job.entry.ErrorPhase)
 	require.Equal(t, "upstream_error", job.entry.ErrorType)
 	require.Contains(t, job.entry.ErrorMessage, "Upstream request failed")
+	require.NotContains(t, job.entry.ErrorMessage, "test-secret")
 }
 
 func TestOpsAnthropicTerminalFramePreservesMapped401(t *testing.T) {

@@ -210,6 +210,16 @@ func applyCodexOAuthTransform(reqBody map[string]any, isCodexCLI bool, isCompact
 
 func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuthTransformOptions) codexTransformResult {
 	result := codexTransformResult{}
+	if model, ok := reqBody["model"].(string); ok {
+		body, err := json.Marshal(reqBody)
+		if err == nil {
+			err = validateGPT61TerraCompatRequest(body, model)
+		}
+		if err != nil {
+			result.Error = err
+			return result
+		}
+	}
 	toolNameReverse, toolNamesChanged, err := aliasOpenAIOAuthReservedToolNames(reqBody)
 	if err != nil {
 		result.Error = err

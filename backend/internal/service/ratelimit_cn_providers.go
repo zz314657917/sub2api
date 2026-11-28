@@ -95,17 +95,7 @@ func (s *RateLimitService) handleCNProviderQuotaExhausted403(
 }
 
 func (s *RateLimitService) handleCNProviderConcurrencyLimit403(ctx context.Context, account *Account) {
-	until := time.Now().Add(time.Duration(openAI403CooldownMinutesDefault) * time.Minute)
-	reason := cnConcurrencyLimitReasonPrefix + ": " + kimiConcurrentRequestLimitMessage
-	if err := s.accountRepo.SetTempUnschedulable(ctx, account.ID, until, reason); err != nil {
-		slog.Warn("cn_concurrency_limit_set_temp_unschedulable_failed", "account_id", account.ID, "error", err)
-		return
-	}
-	slog.Info("cn_provider_concurrency_limited",
-		"account_id", account.ID,
-		"platform", account.Platform,
-		"until", until.UTC(),
-	)
+	s.apply429FallbackRateLimit(ctx, account, cnConcurrencyLimitReasonPrefix)
 }
 
 // cnProviderResponseIndicatesInsufficientBalance 通过响应体文案识别余额不足

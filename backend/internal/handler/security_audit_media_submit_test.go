@@ -79,6 +79,7 @@ func TestAsyncImagePromptGuardRunsBeforeTaskCreation(t *testing.T) {
 	h.execute = func(string, *gin.Context) { executions++ }
 
 	router := gin.New()
+	h.BindEngine(router)
 	router.Use(securityAuditMediaTestMiddleware)
 	router.POST("/v1/images/generations/async", h.Submit)
 	request := httptest.NewRequest(http.MethodPost, "/v1/images/generations/async", strings.NewReader(`{"model":"gpt-image-2","prompt":"blocked async prompt"}`))
@@ -117,6 +118,7 @@ func TestAsyncImageSuccessfulPrecheckIsNotRepeatedByDetachedExecution(t *testing
 	}
 
 	router := gin.New()
+	h.BindEngine(router)
 	router.Use(securityAuditMediaTestMiddleware)
 	router.POST("/v1/images/generations/async", h.Submit)
 	request := httptest.NewRequest(http.MethodPost, "/v1/images/generations/async", strings.NewReader(`{"model":"gpt-image-2","prompt":"allowed async prompt"}`))
@@ -154,6 +156,7 @@ func TestAsyncImagePromptGuardUsesSanitizedBodyBeforePersistence(t *testing.T) {
 	h := &AsyncImageHandler{tasks: tasks, openAI: openAI}
 	h.execute = func(string, *gin.Context) {}
 	router := gin.New()
+	h.BindEngine(router)
 	router.Use(securityAuditMediaTestMiddleware)
 	router.POST("/v1/images/generations/async", h.Submit)
 	request := httptest.NewRequest(http.MethodPost, "/v1/images/generations/async", strings.NewReader(`{"model":"gpt-image-2","prompt":"blocked async prompt","metadata":"BINARY_CANARY"}`))

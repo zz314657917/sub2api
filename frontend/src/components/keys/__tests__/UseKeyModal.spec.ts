@@ -31,6 +31,44 @@ describe('UseKeyModal', () => {
     wrapper.unmount()
   })
 
+  it('defaults to API-key image auth, retains legacy mode, and resets on reopen/platform change', async () => {
+    const apiKey = 'sk-"\\\n中文'
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey, baseUrl: 'https://example.test/', platform: 'openai' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' }, Icon: { template: '<span />' } } }
+    })
+    const config = () => wrapper.findAll('pre code')[0].text()
+    expect((wrapper.get('input[value="api-key"]').element as HTMLInputElement).checked).toBe(true)
+    expect(config()).toContain('requires_openai_auth = false')
+    expect(config()).toContain(`experimental_bearer_token = ${JSON.stringify(apiKey)}`)
+    expect(config()).toContain('image_generation = true')
+    expect(config().split('[model_providers.')[0]).toContain('web_search = "live"')
+    expect(config()).toContain('"x-openai-actor-authorization" = "local-image-extension"')
+    expect(wrapper.findAll('pre code')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('/auth.json')
+    await wrapper.findAll('button').find(b => b.text().includes('cliTabs.codexCliWs'))!.trigger('click')
+    expect(config()).toContain('responses_websockets_v2 = true')
+    expect(config()).toContain('image_generation = true')
+    const ws = config()
+    await wrapper.findAll('button').find(b => b.text().trim() === 'Windows')!.trigger('click')
+    expect(config()).toBe(ws)
+    await wrapper.get('input[value="legacy"]').setValue()
+    expect(config()).toContain('requires_openai_auth = true')
+    expect(config()).not.toContain('experimental_bearer_token')
+    expect(config()).not.toContain('image_generation')
+    expect(config()).not.toContain('local-image-extension')
+    expect(JSON.parse(wrapper.findAll('pre code')[1].text())).toEqual({ OPENAI_API_KEY: apiKey })
+    expect(wrapper.text()).toContain('%userprofile%\\.codex/auth.json')
+    expect(config().split('[model_providers.')[0]).toContain('web_search = "live"')
+    await wrapper.setProps({ show: false }); await wrapper.setProps({ show: true })
+    expect(config()).toContain('requires_openai_auth = false')
+    await wrapper.get('input[value="legacy"]').setValue()
+    await wrapper.setProps({ platform: 'gemini' }); await wrapper.setProps({ platform: 'openai' })
+    expect(config()).toContain('requires_openai_auth = false')
+    expect(config()).toContain('model = "gpt-6.1-sol"')
+    expect(config()).toContain('name = "3Z API"')
+  })
+
   it.each(['anthropic', 'grok'])('preserves Claude attribution for %s shell and settings variants', async (platform) => {
     const wrapper = mount(UseKeyModal, {
       props: {
@@ -121,6 +159,11 @@ describe('UseKeyModal', () => {
       }
     })
 
+    // The compatibility export remains available explicitly; retain every
+    // existing legacy/default-model assertion under that mode.
+    await wrapper.get('input[value="legacy"]').setValue()
+    await nextTick()
+
     const assertCurrentDefaults = (config: string) => {
       expect(config).toContain('model = "gpt-6.1-sol"')
       expect(config).toContain('review_model = "gpt-6.1-sol"')
@@ -172,6 +215,135 @@ describe('UseKeyModal', () => {
     await codexTab!.trigger('click')
     await nextTick()
     expect(wrapper.findAll('pre code')[0].text()).toBe(httpConfig)
+  })
+
+  it.each([
+    { transport: 'HTTP', ws: false, os: 'macOS / Linux', windows: false },
+    { transport: 'HTTP', ws: false, os: 'Windows', windows: true },
+    { transport: 'WebSocket', ws: true, os: 'macOS / Linux', windows: false },
+    { transport: 'WebSocket', ws: true, os: 'Windows', windows: true }
+  ])('protects rendered default API-key Codex export for $transport on $os', async ({ ws, os, windows }) => {
+    // Actual quote, backslash and newline characters; expected TOML is an
+    // independent literal, not the production JSON.stringify implementation.
+    const apiKey = 'sk-r4-' + '"' + '\\' + '\n' + '中文'
+    const expectedBearerLine = String.raw`experimental_bearer_token = "sk-r4-\"\\\n中文"`
+    const wrapper = mount(UseKeyModal, {
+      props: {
+        show: true,
+        apiKey,
+        baseUrl: 'https://example.test/',
+        platform: 'openai'
+      },
+      global: {
+        stubs: {
+          BaseDialog: {
+            template: '<div><slot /><slot name="footer" /></div>'
+          },
+          Icon: {
+            template: '<span />'
+          }
+        }
+      }
+    })
+
+    const buttonFor = (label: string) => {
+      const button = wrapper.findAll('button').find((candidate) => candidate.text().trim() === label)
+      expect(button).toBeDefined()
+      return button!
+    }
+    const assertRendered = (websocket: boolean, onWindows: boolean) => {
+      expect((wrapper.get('input[value="api-key"]').element as HTMLInputElement).checked).toBe(true)
+      expect((wrapper.get('input[value="legacy"]').element as HTMLInputElement).checked).toBe(false)
+      expect(wrapper.findAll('pre code')).toHaveLength(1)
+      const config = wrapper.get('pre code').text()
+
+      // A narrow generated-TOML section reader: preserve exact entry bytes and
+      // enforce complete section contents, including provider inline headers.
+      const sections: Record<string, string[]> = { root: [] }
+      let section = 'root'
+      for (const line of config.split('\n')) {
+        if (!line.trim()) continue
+        if (/^\[.*\]$/.test(line)) {
+          expect(sections).not.toHaveProperty(line)
+          section = line
+          sections[section] = []
+        } else {
+          sections[section].push(line)
+        }
+      }
+      expect(Object.keys(sections)).toEqual(['root', '[model_providers.OpenAI]', '[features]'])
+      expect(sections.root).toEqual([
+        'model_provider = "OpenAI"',
+        'model = "gpt-6.1-sol"',
+        'review_model = "gpt-6.1-sol"',
+        'model_reasoning_effort = "xhigh"',
+        'web_search = "live"'
+      ])
+      expect(sections['[model_providers.OpenAI]']).toEqual([
+        'name = "3Z API"',
+        'base_url = "https://example.test"',
+        'wire_api = "responses"',
+        'requires_openai_auth = false',
+        expectedBearerLine,
+        'http_headers = { "x-openai-actor-authorization" = "local-image-extension" }',
+        'request_max_retries = 0',
+        'stream_max_retries = 1',
+        ...(websocket ? ['supports_websockets = true'] : [])
+      ])
+      expect(sections['[features]']).toEqual([
+        'image_generation = true',
+        ...(websocket ? ['responses_websockets_v2 = true'] : [])
+      ])
+      if (!websocket) {
+        expect(config).not.toContain('supports_websockets')
+        expect(config).not.toContain('responses_websockets_v2')
+      }
+      expect(config).not.toContain('model = "gpt-5.4"')
+      expect(config).not.toContain('model_context_window')
+      expect(config).not.toContain('model_auto_compact_token_limit')
+      expect(config).not.toContain('disable_response_storage')
+      expect(config).not.toContain('network_access')
+      expect(config).not.toContain('windows_wsl_setup_acknowledged')
+      expect(wrapper.text()).not.toContain('auth.json')
+      const expectedPath = onWindows ? '%userprofile%\\.codex/config.toml' : '~/.codex/config.toml'
+      const otherPath = onWindows ? '~/.codex/config.toml' : '%userprofile%\\.codex/config.toml'
+      expect(wrapper.text()).toContain(expectedPath)
+      expect(wrapper.text()).not.toContain(otherPath)
+      expect(buttonFor(onWindows ? 'Windows' : 'macOS / Linux').classes()).toContain('border-primary-500')
+      expect(buttonFor(websocket ? 'keys.useKeyModal.cliTabs.codexCliWs' : 'keys.useKeyModal.cliTabs.codexCli').classes()).toContain('border-primary-500')
+      return config
+    }
+    const selectOS = async (onWindows: boolean, websocket: boolean) => {
+      await buttonFor(onWindows ? 'Windows' : 'macOS / Linux').trigger('click')
+      await nextTick()
+      return assertRendered(websocket, onWindows)
+    }
+    const selectTransport = async (websocket: boolean) => {
+      await buttonFor(websocket ? 'keys.useKeyModal.cliTabs.codexCliWs' : 'keys.useKeyModal.cliTabs.codexCli').trigger('click')
+      await nextTick()
+      // Both transitions deliberately verify the existing client watcher reset;
+      // select the requested row's OS only after verifying this unix state.
+      return assertRendered(websocket, false)
+    }
+
+    assertRendered(false, false)
+    if (ws) await selectTransport(true)
+    expect(os).toBe(windows ? 'Windows' : 'macOS / Linux')
+    const selectedConfig = await selectOS(windows, ws)
+
+    // Every row makes a complete OS round trip and verifies both paths, selected
+    // tab, API-key mode, exact semantics and byte preservation at each step.
+    expect(await selectOS(!windows, ws)).toBe(selectedConfig)
+    expect(await selectOS(windows, ws)).toBe(selectedConfig)
+
+    // Every row also changes transport and returns to its original transport.
+    // The OS watcher reset is asserted before restoring that row's requested OS.
+    await selectTransport(!ws)
+    const oppositeConfig = await selectOS(windows, !ws)
+    expect(oppositeConfig).not.toBe(selectedConfig)
+    await selectTransport(ws)
+    expect(await selectOS(windows, ws)).toBe(selectedConfig)
+    wrapper.unmount()
   })
 
   it('renders GPT-5.4 mini entry in OpenCode config', async () => {

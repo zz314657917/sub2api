@@ -463,6 +463,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	setOpsRequestContext(c, reqModel, reqStream, body)
 	setOpsEndpointContext(c, "", int16(service.RequestTypeFromLegacy(reqStream, false)))
 
+	c.Request = c.Request.WithContext(service.WithOpenAIResponsesImageSizeRouting(c.Request.Context(), body))
 	imageIntent := service.IsImageGenerationIntentForPlatform("/v1/responses", reqModel, body, openAICompatibleRequestPlatform(apiKey))
 	if resolved, ok := h.resolveAPIKeyForModelRequest(c, apiKey, reqModel, imageIntent); !ok {
 		return
@@ -616,6 +617,19 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
 			)
 			if len(failedAccountIDs) == 0 {
+				for _, tool := range gjson.GetBytes(body, "tools").Array() {
+					if tool.Get("type").String() != "image_generation" {
+						continue
+					}
+					size := tool.Get("size").String()
+					if size == "" {
+						size = gjson.GetBytes(body, "size").String()
+					}
+					if tier, unsupported := h.gatewayService.OpenAIImageSizeTierUnsupported(selectionCtx, apiKey.GroupID, reqModel, size, requiredCapability, service.OpenAIImagesCapabilityBasic); unsupported {
+						h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error", service.OpenAIImageSizeTierUnsupportedMessage(size, tier), streamStarted)
+						return
+					}
+				}
 				if legacyCompact && errors.Is(err, service.ErrNoAvailableCompactAccounts) {
 					markOpsRoutingCapacityLimitedIfNoAvailable(c, err)
 					h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "compact_not_supported", "No available OpenAI accounts support /responses/compact", streamStarted)
@@ -1601,14 +1615,14 @@ func (h *OpenAIGatewayHandler) validateFunctionCallOutputRequest(c *gin.Context,
 }
 
 func normalizeCodexDelegationBootstrap(body []byte) ([]byte, bool) {
-	return normalizeCodexCallOutputBootstrap(body, isCodexDelegationCandidate)
+	return normalizeCodexCallOutputBootstrap(body, isCodexDelegationCandidate, true)
 }
 
 func normalizeCodexAutomationBootstrap(body []byte) ([]byte, bool) {
-	return normalizeCodexCallOutputBootstrap(body, isCodexAutomationCandidate)
+	return normalizeCodexCallOutputBootstrap(body, isCodexAutomationCandidate, false)
 }
 
-func normalizeCodexCallOutputBootstrap(body []byte, isCandidate func(map[string]any) bool) ([]byte, bool) {
+func normalizeCodexCallOutputBootstrap(body []byte, isCandidate func(map[string]any) bool, allowHistoricalContext bool) ([]byte, bool) {
 	if !hasUniqueJSONMembers(body) {
 		return body, false
 	}
@@ -1620,7 +1634,7 @@ func normalizeCodexCallOutputBootstrap(body []byte, isCandidate func(map[string]
 	}
 	if previousResponseID, exists := request["previous_response_id"]; exists {
 		value, ok := previousResponseID.(string)
-		if !ok || strings.TrimSpace(value) != "" {
+		if !ok || (!allowHistoricalContext && strings.TrimSpace(value) != "") {
 			return body, false
 		}
 	}
@@ -1634,14 +1648,26 @@ func normalizeCodexCallOutputBootstrap(body []byte, isCandidate func(map[string]
 			continue
 		}
 		typ := stringField(item, "type")
-		if typ == "item_reference" || strings.HasSuffix(typ, "_call") {
-			return body, false
-		}
-		if isResponsesCallOutputType(typ) {
+		switch {
+		case typ == "item_reference":
+			if !allowHistoricalContext || strings.TrimSpace(stringField(item, "id")) == "" {
+				return body, false
+			}
+		case strings.HasSuffix(typ, "_call"):
+			if !allowHistoricalContext || strings.TrimSpace(stringField(item, "call_id")) == "" {
+				return body, false
+			}
+		case isResponsesCallOutputType(typ):
 			callIDValue, exists := item["call_id"]
 			callID, isString := callIDValue.(string)
-			if exists && (!isString || strings.TrimSpace(callID) != "") {
+			if exists && !isString {
 				return body, false
+			}
+			if strings.TrimSpace(callID) != "" {
+				if !allowHistoricalContext || isCandidate(item) {
+					return body, false
+				}
+				continue
 			}
 			// The handler normalizes automation and delegation in sequence.
 			// A validated sibling bootstrap must not block the other pass.
@@ -2112,8 +2138,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	setOpsRequestContext(c, reqModel, true, firstMessage)
 	setOpsEndpointContext(c, "", int16(service.RequestTypeWSV2))
 
+	ctx = service.WithOpenAIResponsesImageSizeRouting(ctx, firstMessage)
+	c.Request = c.Request.WithContext(ctx)
 	imageIntent := service.IsImageGenerationIntentForPlatform("/v1/responses", reqModel, firstMessage, openAICompatibleRequestPlatform(apiKey))
-	if resolved, ok := h.resolveAPIKeyForModelRequest(c, apiKey, reqModel, imageIntent); !ok {
+	if resolved, ok := middleware2.ResolveAPIKeyForUpgradedWebSocket(c, h.apiKeyService, apiKey, reqModel, imageIntent); !ok {
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "API key group is unavailable")
 		return
 	} else {

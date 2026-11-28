@@ -141,6 +141,15 @@
         </nav>
       </div>
 
+      <div v-if="effectivePlatform === 'openai' && (activeClientTab === 'codex' || activeClientTab === 'codex-ws')" class="space-y-2 rounded-lg border border-gray-200 p-3 dark:border-dark-700" data-testid="codex-auth-mode">
+        <p class="text-sm font-medium">{{ t('dashboard.codexExport.authMode') }}</p>
+        <div class="flex flex-wrap gap-4 text-sm">
+          <label class="flex items-center gap-2"><input v-model="codexAuthMode" type="radio" value="api-key" />{{ t('dashboard.codexExport.apiKeyMode') }}</label>
+          <label class="flex items-center gap-2"><input v-model="codexAuthMode" type="radio" value="legacy" />{{ t('dashboard.codexExport.legacyMode') }}</label>
+        </div>
+        <p class="text-xs text-amber-600 dark:text-amber-400">{{ t(codexAuthMode === 'api-key' ? 'dashboard.codexExport.apiKeyModeHint' : 'dashboard.codexExport.legacyModeHint') }}</p>
+      </div>
+
       <!-- Code Blocks (Stacked for multi-file platforms) -->
       <div class="space-y-4">
         <div
@@ -252,6 +261,7 @@ const { copyToClipboard: clipboardCopy } = useClipboard()
 const copiedIndex = ref<number | null>(null)
 const activeTab = ref<string>('unix')
 const activeClientTab = ref<string>('codex')
+const codexAuthMode = ref<'api-key' | 'legacy'>('api-key')
 const effectivePlatform = computed<GroupPlatform>(() => props.platform ?? 'openai')
 const unifiedAccess = computed(() => props.unifiedAccess === true)
 const unifiedCapabilityState = computed<UnifiedAccessCapabilities>(() => ({
@@ -298,9 +308,14 @@ const defaultClientTab = computed(() => {
 })
 
 watch(effectivePlatform, () => {
+  codexAuthMode.value = 'api-key'
   activeTab.value = 'unix'
   activeClientTab.value = defaultClientTab.value
 }, { immediate: true })
+
+watch(() => props.show, show => {
+  if (show) codexAuthMode.value = 'api-key'
+})
 
 // Reset shell tab when client changes
 watch(activeClientTab, () => {
@@ -674,12 +689,15 @@ function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
 
   // config.toml content
-  const configContent = buildCodexConfig(baseUrl)
+  const configContent = buildCodexConfig(baseUrl, {
+    apiKeyMode: codexAuthMode.value === 'api-key',
+    apiKey,
+    webSearch: true,
+    imageGeneration: codexAuthMode.value === 'api-key'
+  })
 
   // auth.json content
-  const authContent = `{
-  "OPENAI_API_KEY": "${apiKey}"
-}`
+  const authContent = JSON.stringify({ OPENAI_API_KEY: apiKey }, null, 2)
 
   return [
     {
@@ -687,10 +705,10 @@ function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {
       content: configContent,
       hint: t('keys.useKeyModal.openai.configTomlHint')
     },
-    {
+    ...(codexAuthMode.value === 'legacy' ? [{
       path: `${configDir}/auth.json`,
       content: authContent
-    }
+    }] : [])
   ]
 }
 
@@ -699,12 +717,16 @@ function generateOpenAIWsFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
 
   // config.toml content with WebSocket v2
-  const configContent = buildCodexConfig(baseUrl, true)
+  const configContent = buildCodexConfig(baseUrl, {
+    apiKeyMode: codexAuthMode.value === 'api-key',
+    apiKey,
+    webSearch: true,
+    imageGeneration: codexAuthMode.value === 'api-key',
+    websockets: true
+  })
 
   // auth.json content
-  const authContent = `{
-  "OPENAI_API_KEY": "${apiKey}"
-}`
+  const authContent = JSON.stringify({ OPENAI_API_KEY: apiKey }, null, 2)
 
   return [
     {
@@ -712,10 +734,10 @@ function generateOpenAIWsFiles(baseUrl: string, apiKey: string): FileConfig[] {
       content: configContent,
       hint: t('keys.useKeyModal.openai.configTomlHint')
     },
-    {
+    ...(codexAuthMode.value === 'legacy' ? [{
       path: `${configDir}/auth.json`,
       content: authContent
-    }
+    }] : [])
   ]
 }
 

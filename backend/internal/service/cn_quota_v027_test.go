@@ -214,10 +214,14 @@ func TestV027CNQuotaNonTargetAndConcurrencyKeepExisting403Paths(t *testing.T) {
 		account := newV027CNQuotaAccount(time.Now().Add(time.Hour), time.Now().Add(7*24*time.Hour))
 		body := `{"error":{"message":"You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again.","type":"access_terminated_error"}}`
 
+		before := time.Now()
 		require.True(t, runV027CNQuota403(repo, account, body))
+		after := time.Now()
 		require.Zero(t, repo.errorCalls)
-		require.Zero(t, repo.rateCalls)
-		require.Equal(t, 1, repo.tempCalls)
-		require.Contains(t, repo.tempReason, cnConcurrencyLimitReasonPrefix)
+		require.Equal(t, 1, repo.rateCalls)
+		require.Zero(t, repo.tempCalls)
+		cooldown := time.Duration(defaultRateLimit429CooldownSeconds) * time.Second
+		require.False(t, repo.rateUntil.Before(before.Add(cooldown)))
+		require.False(t, repo.rateUntil.After(after.Add(cooldown)))
 	})
 }

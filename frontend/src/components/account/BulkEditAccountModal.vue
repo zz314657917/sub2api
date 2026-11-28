@@ -31,6 +31,11 @@
         </p>
       </div>
 
+      <div v-if="allOpenAIImageSizeCapable" class="space-y-2" data-testid="bulk-image-size-tiers">
+        <label class="flex items-center gap-2 text-sm"><input v-model="enableOpenAIImageSizeTiers" type="checkbox" data-testid="bulk-image-size-tiers-enable" />{{ t('admin.accounts.openaiImageSizeTiers.bulkEnable') }}</label>
+        <OpenAIImageSizeTiersField v-model="openAIImageSizeTiers" :disabled="!enableOpenAIImageSizeTiers" />
+      </div>
+
       <!-- OpenAI passthrough -->
       <div
         v-if="allOpenAIPassthroughCapable"
@@ -1322,6 +1327,8 @@ import ProxySelector from '@/components/common/ProxySelector.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import AccountCapabilitySelector from '@/components/account/AccountCapabilitySelector.vue'
+import OpenAIImageSizeTiersField from './OpenAIImageSizeTiersField.vue'
+import { writeOpenAIImageSizeTiers, type OpenAIImageSizeTier } from './openaiImageSizeTiers'
 import Icon from '@/components/icons/Icon.vue'
 import {
   buildModelMappingObject as buildModelMappingPayload,
@@ -1366,6 +1373,11 @@ const targetPreviewCount = computed(() => props.target?.previewCount ?? props.ac
 const targetSelectedPlatforms = computed(() => props.target?.selectedPlatforms ?? props.selectedPlatforms)
 const targetSelectedTypes = computed(() => props.target?.selectedTypes ?? props.selectedTypes)
 const isMixedPlatform = computed(() => targetSelectedPlatforms.value.length > 1)
+
+const allOpenAIImageSizeCapable = computed(() =>
+  targetSelectedPlatforms.value.length === 1 && targetSelectedPlatforms.value[0] === 'openai' &&
+  targetSelectedTypes.value.length > 0 && targetSelectedTypes.value.every(type => ['oauth', 'apikey', 'setup-token'].includes(type))
+)
 
 const allOpenAIPassthroughCapable = computed(() => {
   return (
@@ -1445,6 +1457,8 @@ const enableRateMultiplier = ref(false)
 const enableStatus = ref(false)
 const enableGroups = ref(false)
 const enableOpenAIPassthrough = ref(false)
+const enableOpenAIImageSizeTiers = ref(false)
+const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([])
 const enableOpenAIWSMode = ref(false)
 const enableOpenAIAPIKeyWSMode = ref(false)
 const enableUpstreamBillingAutoProbe = ref(false)
@@ -1658,6 +1672,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
       updates.extra = {}
     }
     return updates.extra as Record<string, unknown>
+  }
+
+  if (enableOpenAIImageSizeTiers.value && allOpenAIImageSizeCapable.value) {
+    writeOpenAIImageSizeTiers(ensureExtra(), openAIImageSizeTiers.value)
   }
 
   if (enableProxy.value) {
@@ -1886,6 +1904,7 @@ const handleSubmit = async () => {
   }
 
   const hasAnyFieldEnabled =
+    (enableOpenAIImageSizeTiers.value && allOpenAIImageSizeCapable.value) ||
     enableBaseUrl.value ||
     enableOpenAIPassthrough.value ||
     enableModelRestriction.value ||
@@ -1997,6 +2016,8 @@ watch(
   (newShow) => {
     if (!newShow) {
       // Reset all enable flags
+      enableOpenAIImageSizeTiers.value = false
+      openAIImageSizeTiers.value = []
       enableBaseUrl.value = false
       enableModelRestriction.value = false
       enableCustomErrorCodes.value = false

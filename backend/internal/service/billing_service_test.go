@@ -593,8 +593,10 @@ func TestIntervalToModelPricing_ChannelImagePriceSemantics(t *testing.T) {
 	require.Zero(t, withoutImages.ImageInputPricePerToken,
 		"zero image input price falls back to the interval text input price during billing")
 	require.Zero(t, withoutImages.ImageOutputPricePerToken,
-		"channel image output price is authoritative; nil keeps the established zero-price behavior")
-	require.True(t, withoutImages.ImageOutputPriceExplicit)
+		"without a catalog or explicit image price, billing falls back to interval text output")
+	// upstream-last-three-20261103 approves nil inheriting the catalog (or text
+	// without a catalog). Previously nil marked output explicit/free; now false.
+	require.False(t, withoutImages.ImageOutputPriceExplicit)
 }
 
 func TestComputeTokenBreakdown_GptImage2ImageEditIssue4386(t *testing.T) {
@@ -1363,7 +1365,7 @@ func TestFableFallbackPricing(t *testing.T) {
 	require.InDelta(t, 0.25e-6, fable51.CacheReadPricePerToken, 1e-12)
 }
 
-func TestGetModelPricingWithChannel_NilImageOutputPriceZerosAndMarksExplicit(t *testing.T) {
+func TestGetModelPricingWithChannel_NilImageOutputPriceKeepsFallback(t *testing.T) {
 	svc := newTestBillingService()
 
 	chPricing := &ChannelModelPricing{
@@ -1375,7 +1377,11 @@ func TestGetModelPricingWithChannel_NilImageOutputPriceZerosAndMarksExplicit(t *
 	require.NoError(t, err)
 
 	require.Equal(t, 0.0, pricing.ImageOutputPricePerToken)
-	require.True(t, pricing.ImageOutputPriceExplicit)
+	// Approved compatibility change: nil formerly marked output explicit/free.
+	// This catalog has no image rate, so nil now allows the text output fallback.
+	require.False(t, pricing.ImageOutputPriceExplicit)
+	cost := svc.computeTokenBreakdown(pricing, UsageTokens{OutputTokens: 50, ImageOutputTokens: 50}, 1, "", false)
+	require.InDelta(t, 50*20e-6, cost.ImageOutputCost, 1e-12)
 }
 
 func TestComputeTokenBreakdown_ExplicitZeroImagePrice_NoFallback(t *testing.T) {

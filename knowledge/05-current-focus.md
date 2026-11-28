@@ -1,5 +1,41 @@
 # 当前主线
 
+## 2026-10-30 默认续做基线
+
+- 本地主线及 `origin/main` 已到 `8f0d51ba8`：A1–A7（`691a1f8d5`）、B2（`416410eac`）、流式断开计费与收尾三批已按10月28日记录分批推送；包含此前路由修复 `b3091c1c9` 和 Kimi 提交。本次未刷新远端、重跑业务测试或部署。
+- 多分组仅在有资格且兼容的路由受冷却／熔断暂阻时重选，最多增加三次1／2／4秒等待；暂时耗尽返回 `503 GROUP_ROUTE_TEMPORARILY_UNAVAILABLE` 与 `Retry-After: 5`，永久不匹配仍403。这是转发前选路，不重放 provider 请求，不重复计费。
+- B2 只对有明确证据的空流及合资格 HTTP overload 放宽重试；未知／格式错误帧、工具内容和已有输出是保守边界。请求级 overload 不写账号健康失败，安全 `Retry-After` 等待最多8秒，旧认证／额度／429及其他协议策略保留。
+- 断开后保留可信部分 usage／错误，Gemini 图片只计完整交付；无 usage 不造账。真实输出后不重放，取消首响应的计费需显式 Committed 证据；读取有界，body、reader、slot 与 lease 按所属路径收尾，保留显式 overflow drop/sample 策略。
+- 发布时三个独立提交快照的定向 default/unit 为 A304／304、A+B2 934／934、组合1300／1300；这不是全宽测试结论。原 service-unit4和每标签 WebSocket7等失败、既有 flaky 及 race instrumentation unavailable 仍保留；真实 provider、DB、容器和部署未验收。
+- 规则、重新核对入口及各批报告见 [后端知识](backend-notes.md)；发布身份和历史“未提交”记录的解释以 [当前快照](tasks/current-task.md) 最新章节为准。
+
+## 2026-10-27 历史续做基线（提交及阻断状态以最新记录为准）
+
+- 已提交主线应先按 v0.2.17 选择性修复理解：`ff1623ee7`/`cb1c1516a` 包含 A1-A7、N1-N4 等已选上游修复，`1337699e1` 补齐 DeepSeek 账号与 Responses 兼容，`ed996b332` 补齐 CN 平台账号筛选。不要将未选 upstream 内容视为整体合并。
+- 计费与计划编辑已于 10 月 26 日分别提交为 `bc820ffaf`、`55b3b1dce`，并包含在本地 `origin/main` 引用 `445d5ed38` 中。DeepSeek Pro 按人民币 1:1 额度结算，保留自定义价、显式零价与分组倍率；法定节假日日历仍未实现。Pelican 优先账号按选择顺序尝试，不可用时有限自动回退，provider 尝试后不换号重试，不改变账号全局优先级，迁移 `252` 未执行。
+- 新监控基线是 `445d5ed38` 的 V1 九平台选择性适配：支持 Chat/Responses、探活/配额/组合及间隔抖动；MiniMax 仅探活、Antigravity 仅配额，配额明细仅管理端可见。不引入 V2/OpenCode/账号架构，迁移 `253` 未执行，真实 provider/DB 联调待验收。
+- `22acdfa5d` 新增 Kimi K3.1 Pro 国内标准计费，已本地提交、未推送；保留自定义价与旧 K3，不自动增加峰谷倍率。现有 OpenAI usage 缺少 1h 缓存写拆分，Gateway 账号成本仍传聚合缓存写，不能将定价测试等同真实协议及 TTL 账号成本验收。
+- 以上依据本地 Git、`docs/workflow/qa-reports/billing-publish-20261026.md`、`pelican-plans-publish-20261026.md`、`channel-monitor-upstream-20261026.md` 与 `kimi31-pro-cny-20261026.md`；报告覆盖定向测试、构建及模拟 API 浏览器范围，本次未重跑这些检查或刷新远端，不声明全库测试通过。
+- 继续处理协议、账号筛选或上游兼容时，先读 `docs/workflow/status.md`、`knowledge/tasks/current-task.md` 及对应 QA 报告；真实 provider、数据库/Redis、容器、部署和线上浏览器验收仍未覆盖。
+
+## 2026-10-17 历史续做基线（提交及阻断状态以最新记录为准）
+
+- 已推送的稳定主线以 `v0.2.15` 选择性兼容集成、Pelican 多模型/画廊和四计划并发、登录态首页调整、GPT-6.1 Sol 500k 上下文/订阅计费豁免为主；`547615718` 又收口了 Pelican 单 SVG 自适应和重复元数据。这些均不代表已更新本地容器或生产部署。
+- `v0.2.16` 前端批次已定向合入当前工作区并通过定向测试、typecheck、lint 和 production build，但仍是未提交/未推送/未部署的共享 dirty 范围。网关批次因旧 service test fixtures 编译漂移暂停；只能在前置测试兼容任务独立 PASS 后恢复。
+- 真实付费 provider、数据库/Redis 运行态、容器、部署与线上浏览器流程仍未验收。继续任务时优先读 `docs/workflow/status.md` 和 `knowledge/tasks/current-task.md`，不得将这些未验边界写成已交付。
+
+## 2026-09-23 默认续做基线
+
+- 默认从已收口的 Pelican 多平台与长预览共享集成继续：八平台 adapter/runner 的账号资格、单次 lease 与结果分组隔离已由 fake provider、定向后端、专用 PostgreSQL 和 UI fixture 覆盖；画廊保持 290px masonry，长预览保持内容感知的高度上限及详情滚动，不应回退为无限卡片高度。
+- `v0.2.7` 通过精确补丁本地集成，包含 Gemini/OpenAI/DeepSeek/CN quota 与 Anthropic request/tool schema 兼容；不要把它表述成完整上游合并。接手协议问题优先查 `docs/workflow/qa-reports/upstream-v027-main-integration.md` 与 `docs/workflow/status.md`。
+- 合同范围内的构建、fake provider、专用 PostgreSQL、浏览器 fixture 与共享集成均 PASS；真实 provider、Redis 跨进程 TTL/恢复、生产数据库、容器和部署仍未验证。Store/支付的既有未提交范围必须保留，不能由知识同步顺带提交或部署。
+
+## 2026-09-15 默认续做基线
+
+- 最近稳定主线是 2026-09-12 的 `cf3577a3c` behavior port，以及 S300 payment fulfillment isolation；继续接手前先以 `docs/workflow/status.md`、`knowledge/tasks/current-task.md` 和对应 QA 报告为事实源。
+- Store 页面已拆到独立 `codex/store` 工作树，主线保留首页预览、模型用途和计费说明；账户预计窗口额度展示和 stateless OAuth replay 修复也已进入最近提交。
+- 当前证据只覆盖代码级 focused tests、build、typecheck、production build、格式和 scoped diff；真实 provider、数据库往返、容器启动、部署和生产浏览器流程仍属未验证边界。
+
 ## 2026-08-28 之后
 
 - 默认续做心智已从已发布的 `S252-S256 Pixel Cafe` 前移到 `S271-S273` API Key 路由兼容与自适应熔断，以及 `S264` 原生工具续链 ID 修复；Pixel Cafe、S260/S262 和更早 S244-S259 仍是已发布稳定背景。

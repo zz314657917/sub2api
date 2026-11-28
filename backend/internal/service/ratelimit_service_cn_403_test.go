@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -43,15 +44,35 @@ func TestHandleUpstreamError_CNProviderStructured403ThresholdDisables(t *testing
 	require.Equal(t, 1, repo.setErrorCalls)
 }
 
+type kimiConcurrency403RecordingRepo struct {
+	*html403AccountRepoStub
+	rateCalls int
+	rateUntil time.Time
+}
+
+func (r *kimiConcurrency403RecordingRepo) SetRateLimited(_ context.Context, _ int64, until time.Time) error {
+	r.rateCalls++
+	r.rateUntil = until
+	return nil
+}
+
 func TestHandleUpstreamError_KimiConcurrency403UsesTemporaryCooldown(t *testing.T) {
-	svc, repo, counter := newHTML403Service(openAI403DisableThreshold)
+	svc, sharedRepo, counter := newHTML403Service(openAI403DisableThreshold)
+	repo := &kimiConcurrency403RecordingRepo{html403AccountRepoStub: sharedRepo}
+	svc.accountRepo = repo
 	account := &Account{ID: 604, Platform: PlatformKimi, Type: AccountTypeAPIKey}
 
+	before := time.Now()
 	require.True(t, svc.HandleUpstreamError(context.Background(), account,
 		http.StatusForbidden, http.Header{}, []byte(`{"error":{"message":"You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again."}}`)))
+	after := time.Now()
 	require.Zero(t, counter.increments)
-	require.Equal(t, 1, repo.tempCalls)
+	require.Equal(t, 1, repo.rateCalls)
+	require.Zero(t, repo.tempCalls)
 	require.Zero(t, repo.setErrorCalls)
+	cooldown := time.Duration(defaultRateLimit429CooldownSeconds) * time.Second
+	require.False(t, repo.rateUntil.Before(before.Add(cooldown)))
+	require.False(t, repo.rateUntil.After(after.Add(cooldown)))
 }
 
 func TestHandleUpstreamError_KimiConcurrency403NearMatchKeepsNormalPolicy(t *testing.T) {

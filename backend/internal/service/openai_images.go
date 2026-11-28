@@ -108,6 +108,12 @@ type OpenAIImagesRequest struct {
 	SequentialMode     string
 	SequentialMax      *int
 	Quality            string
+	Complexity         string
+	FrameCount         *int
+	FrameDurationMS    *int
+	SVG                json.RawMessage
+	MarkupImageURL     string
+	MarkupUpload       *OpenAIImagesUpload
 	Background         string
 	OutputFormat       string
 	Moderation         string
@@ -180,6 +186,14 @@ func (r *OpenAIImagesRequest) moderationImages() []map[string]string {
 	}
 	if r.MaskUpload != nil {
 		if dataURL := r.MaskUpload.ModerationDataURL(); dataURL != "" {
+			images = append(images, map[string]string{"image_url": dataURL})
+		}
+	}
+	if markupURL := strings.TrimSpace(r.MarkupImageURL); markupURL != "" {
+		images = append(images, map[string]string{"image_url": markupURL})
+	}
+	if r.MarkupUpload != nil {
+		if dataURL := r.MarkupUpload.ModerationDataURL(); dataURL != "" {
 			images = append(images, map[string]string{"image_url": dataURL})
 		}
 	}
@@ -352,6 +366,23 @@ func parseOpenAIImagesJSONRequest(body []byte, req *OpenAIImagesRequest) error {
 			req.Background = background
 		}
 	}
+	req.Complexity = strings.TrimSpace(gjson.GetBytes(body, "complexity").String())
+	for _, field := range []struct {
+		name string
+		dest any
+	}{{"frame_count", &req.FrameCount}, {"frame_duration_ms", &req.FrameDurationMS}} {
+		if value := gjson.GetBytes(body, field.name); value.Exists() {
+			if err := json.Unmarshal([]byte(value.Raw), field.dest); err != nil {
+				return fmt.Errorf("invalid %s field: %w", field.name, err)
+			}
+		}
+	}
+	if value := gjson.GetBytes(body, "svg"); value.Exists() && value.Type != gjson.Null {
+		if err := validateOpenAIImagesSVG([]byte(value.Raw)); err != nil {
+			return err
+		}
+		req.SVG = json.RawMessage(value.Raw)
+	}
 	req.OutputFormat = strings.TrimSpace(gjson.GetBytes(body, "output_format").String())
 	req.Moderation = strings.TrimSpace(gjson.GetBytes(body, "moderation").String())
 	req.InputFidelity = strings.TrimSpace(gjson.GetBytes(body, "input_fidelity").String())
@@ -453,6 +484,18 @@ func parseOpenAIImagesJSONRequest(body []byte, req *OpenAIImagesRequest) error {
 		if gjson.GetBytes(body, "mask.file_id").Exists() {
 			return fmt.Errorf("mask.file_id is not supported (use mask.image_url instead)")
 		}
+		if markup := gjson.GetBytes(body, "markup"); markup.Exists() && markup.Type != gjson.Null {
+			if !markup.IsObject() {
+				return fmt.Errorf("invalid markup field type")
+			}
+			if markup.Get("file_id").Exists() {
+				return fmt.Errorf("markup.file_id is not supported (use markup.image_url instead)")
+			}
+			req.MarkupImageURL = strings.TrimSpace(markup.Get("image_url").String())
+			if req.MarkupImageURL == "" {
+				return fmt.Errorf("markup.image_url is required")
+			}
+		}
 		if len(req.InputImageURLs) == 0 {
 			return fmt.Errorf("images[].image_url is required")
 		}
@@ -460,6 +503,24 @@ func parseOpenAIImagesJSONRequest(body []byte, req *OpenAIImagesRequest) error {
 	req.HasNativeOptions = hasOpenAINativeImageOptions(func(path string) bool {
 		return gjson.GetBytes(body, path).Exists()
 	})
+	return nil
+}
+
+// Validate known SVG option types without rebuilding the raw object: future
+// nested options and caller metadata must survive forwarding unchanged.
+func validateOpenAIImagesSVG(raw []byte) error {
+	if !gjson.ValidBytes(raw) || !gjson.ParseBytes(raw).IsObject() {
+		return fmt.Errorf("invalid svg field type")
+	}
+	var known struct {
+		Model     string `json:"model"`
+		Reasoning *struct {
+			Effort string `json:"effort"`
+		} `json:"reasoning"`
+	}
+	if err := json.Unmarshal(raw, &known); err != nil {
+		return fmt.Errorf("invalid svg field: %w", err)
+	}
 	return nil
 }
 
@@ -554,8 +615,7 @@ func parseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ope
 		fileName := strings.TrimSpace(part.FileName())
 		if fileName != "" {
 			partContentType := strings.TrimSpace(part.Header.Get("Content-Type"))
-			if name == "mask" && len(data) > 0 {
-				req.HasMask = true
+			if (name == "mask" || name == "markup") && len(data) > 0 {
 				width, height := parseOpenAIImageDimensions(part.Header)
 				maskUpload := OpenAIImagesUpload{
 					FieldName:   name,
@@ -565,7 +625,13 @@ func parseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ope
 					Width:       width,
 					Height:      height,
 				}
-				req.MaskUpload = &maskUpload
+				if name == "mask" {
+					req.HasMask = true
+					req.MaskUpload = &maskUpload
+				} else {
+					req.HasNativeOptions = true
+					req.MarkupUpload = &maskUpload
+				}
 			}
 			if name == "image" || strings.HasPrefix(name, "image[") {
 				width, height := parseOpenAIImageDimensions(part.Header)
@@ -607,6 +673,26 @@ func parseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ope
 				return fmt.Errorf("n must be a positive integer")
 			}
 			req.N = n
+		case "complexity":
+			req.Complexity = value
+			req.HasNativeOptions = true
+		case "frame_count", "frame_duration_ms":
+			n, err := strconv.Atoi(value)
+			if err != nil {
+				return fmt.Errorf("invalid %s field value", name)
+			}
+			if name == "frame_count" {
+				req.FrameCount = &n
+			} else {
+				req.FrameDurationMS = &n
+			}
+			req.HasNativeOptions = true
+		case "svg":
+			if err := validateOpenAIImagesSVG(data); err != nil {
+				return err
+			}
+			req.SVG = append(json.RawMessage(nil), data...)
+			req.HasNativeOptions = true
 		case "quality":
 			req.Quality = value
 			req.HasNativeOptions = true
@@ -934,6 +1020,7 @@ func validateAPIMartSeedream50Request(req *OpenAIImagesRequest) error {
 type preparedOpenAIImageURLInputs struct {
 	ImageURLs []string
 	MaskURL   string
+	MarkupURL string
 	keys      []string
 }
 
@@ -976,6 +1063,12 @@ func openAIImagesLocalInputExceedsLimit(parsed *OpenAIImagesRequest, limit int64
 		}
 	}
 	if parsed.MaskUpload != nil && int64(len(parsed.MaskUpload.Data)) > limit {
+		return true
+	}
+	if parsed.MarkupUpload != nil && int64(len(parsed.MarkupUpload.Data)) > limit {
+		return true
+	}
+	if data, _, ok, err := parseOpenAIImagesDataURL(parsed.MarkupImageURL); err == nil && ok && int64(len(data)) > limit {
 		return true
 	}
 	for _, raw := range parsed.InputImageURLs {
@@ -1105,6 +1198,28 @@ func (s *OpenAIGatewayService) prepareOpenAIImagesObjectURLInputs(
 		prepared.keys = append(prepared.keys, key)
 	}
 	prepared.MaskURL = maskURL
+	markupURL := strings.TrimSpace(parsed.MarkupImageURL)
+	if markupURL != "" {
+		converted, key, err := s.openAIImageInputURLAsObjectURL(ctx, account, markupURL)
+		if err != nil {
+			prepared.cleanup(s)
+			return preparedOpenAIImageURLInputs{}, err
+		}
+		markupURL = converted
+		if key != "" {
+			prepared.keys = append(prepared.keys, key)
+		}
+	}
+	if parsed.MarkupUpload != nil {
+		converted, key, err := s.uploadOpenAIImageInputObject(ctx, account, parsed.MarkupUpload.Data, parsed.MarkupUpload.ContentType, parsed.MarkupUpload.FileName)
+		if err != nil {
+			prepared.cleanup(s)
+			return preparedOpenAIImageURLInputs{}, err
+		}
+		markupURL = converted
+		prepared.keys = append(prepared.keys, key)
+	}
+	prepared.MarkupURL = markupURL
 	return prepared, nil
 }
 
@@ -1264,6 +1379,11 @@ func classifyOpenAIImagesCapability(req *OpenAIImagesRequest) OpenAIImagesCapabi
 }
 
 func hasOpenAINativeImageOptions(exists func(path string) bool) bool {
+	for _, path := range []string{"complexity", "frame_count", "frame_duration_ms", "svg", "markup"} {
+		if exists(path) {
+			return true
+		}
+	}
 	for _, path := range []string{
 		"background",
 		"transparent_background",
@@ -1286,6 +1406,8 @@ func hasOpenAINativeImageOptions(exists func(path string) bool) bool {
 
 func isOpenAINativeImageOption(name string) bool {
 	switch strings.TrimSpace(strings.ToLower(name)) {
+	case "complexity", "frame_count", "frame_duration_ms", "svg", "markup":
+		return true
 	case "background", "transparent_background", "quality", "style", "output_format", "output_compression", "moderation", "input_fidelity", "partial_images", "google_search", "google_image_search":
 		return true
 	default:
@@ -1311,7 +1433,7 @@ func (s *OpenAIGatewayService) ForwardImages(
 	switch account.Type {
 	case AccountTypeAPIKey:
 		return s.forwardOpenAIImagesAPIKey(ctx, c, account, body, parsed, channelMappedModel)
-	case AccountTypeOAuth:
+	case AccountTypeOAuth, AccountTypeSetupToken:
 		return s.forwardOpenAIImagesOAuth(ctx, c, account, parsed, channelMappedModel)
 	default:
 		return nil, fmt.Errorf("unsupported account type: %s", account.Type)
@@ -1372,10 +1494,6 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 			return nil, err
 		}
 		defer preparedInputs.cleanup(s)
-		forwardBody, err = buildOpenAIImagesURLFieldsPayload(parsed, upstreamModel, preparedInputs.ImageURLs, preparedInputs.MaskURL)
-		if err != nil {
-			return nil, err
-		}
 		cloned := *parsed
 		cloned.ContentType = "application/json"
 		cloned.Multipart = false
@@ -1383,7 +1501,13 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 		cloned.Uploads = nil
 		cloned.MaskImageURL = preparedInputs.MaskURL
 		cloned.MaskUpload = nil
+		cloned.MarkupImageURL = preparedInputs.MarkupURL
+		cloned.MarkupUpload = nil
 		forwardParsed = &cloned
+		forwardBody, err = buildOpenAIImagesURLFieldsPayload(&cloned, upstreamModel, preparedInputs.ImageURLs, preparedInputs.MaskURL)
+		if err != nil {
+			return nil, err
+		}
 		forwardContentType = "application/json"
 	}
 	if !forwardParsed.Multipart {
@@ -2431,10 +2555,34 @@ func buildOpenAIImagesURLFieldsPayload(parsed *OpenAIImagesRequest, upstreamMode
 	if parsed == nil {
 		return nil, fmt.Errorf("parsed images request is required")
 	}
-	payload := map[string]any{
-		"model":  strings.TrimSpace(upstreamModel),
-		"prompt": strings.TrimSpace(parsed.Prompt),
-		"n":      parsed.N,
+	payload := map[string]any{}
+	if !parsed.Multipart && gjson.ValidBytes(parsed.Body) {
+		if err := json.Unmarshal(parsed.Body, &payload); err != nil {
+			return nil, err
+		}
+	}
+	payload["model"] = strings.TrimSpace(upstreamModel)
+	payload["prompt"] = strings.TrimSpace(parsed.Prompt)
+	payload["n"] = parsed.N
+	if parsed.Complexity != "" {
+		payload["complexity"] = parsed.Complexity
+	}
+	if parsed.FrameCount != nil {
+		payload["frame_count"] = *parsed.FrameCount
+	}
+	if parsed.FrameDurationMS != nil {
+		payload["frame_duration_ms"] = *parsed.FrameDurationMS
+	}
+	if len(parsed.SVG) > 0 {
+		payload["svg"] = parsed.SVG
+	}
+	if parsed.MarkupImageURL != "" {
+		markup, _ := payload["markup"].(map[string]any)
+		if markup == nil {
+			markup = map[string]any{}
+		}
+		markup["image_url"] = parsed.MarkupImageURL
+		payload["markup"] = markup
 	}
 	for _, field := range []struct {
 		key   string

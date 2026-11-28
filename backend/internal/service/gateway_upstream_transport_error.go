@@ -6,16 +6,45 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
 
 const gatewayTransportErrorTempUnschedDuration = 10 * time.Minute
+
+var gatewayTransportFailoverBody = []byte(`{"type":"error","error":{"type":"upstream_error","message":"Upstream request failed"}}`)
 
 // closeUpstreamTransportErrorResponse owns bodies returned alongside a transport
 // error. Call it before every return, including canceled-context returns.
 func closeUpstreamTransportErrorResponse(resp *http.Response) {
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
+	}
+}
+
+// handleUpstreamTransportError leaves response rendering and account selection
+// to the handler. The event retains the caller's URL, passthrough and duration.
+func (s *GatewayService) handleUpstreamTransportError(ctx context.Context, c *gin.Context, account *Account, err error, event OpsUpstreamErrorEvent) error {
+	if ctxErr := upstreamTransportContextError(ctx, err); ctxErr != nil {
+		return ctxErr
+	}
+	safeErr := sanitizeUpstreamErrorMessage(err.Error())
+	setOpsUpstreamError(c, 0, safeErr, "")
+	event.ProxyID = opsUpstreamProxyID(account)
+	event.ProxyName = opsUpstreamProxyName(account)
+	event.Platform = account.Platform
+	event.AccountID = account.ID
+	event.AccountName = account.Name
+	event.UpstreamStatusCode = 0
+	event.Kind = "request_error"
+	event.Message = safeErr
+	appendOpsUpstreamError(c, event)
+	if classifyOpenAITransportError(err).Persistent {
+		tempUnscheduleAccountForTransportError(ctx, s.accountRepo, account, safeErr)
+	}
+	return &UpstreamFailoverError{
+		StatusCode:   http.StatusBadGateway,
+		ResponseBody: gatewayTransportFailoverBody,
 	}
 }
 
