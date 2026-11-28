@@ -301,6 +301,7 @@ func mergeAnthropicCompatCacheDetails(usage *ClaudeUsage, payload string) {
 	if root.Get("type").String() == "message_start" {
 		node = root.Get("message.usage")
 	}
+	usage.observedCache.observeClaude(node)
 	if n := node.Get("cache_creation.ephemeral_5m_input_tokens").Int(); n > 0 {
 		usage.CacheCreation5mTokens = int(n)
 	}

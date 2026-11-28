@@ -27,6 +27,8 @@ const (
 	FieldCheckMode = "check_mode"
 	// FieldAccountID holds the string denoting the account_id field in the database.
 	FieldAccountID = "account_id"
+	// FieldTrafficChannelID holds the string denoting the traffic_channel_id field in the database.
+	FieldTrafficChannelID = "traffic_channel_id"
 	// FieldAPIMode holds the string denoting the api_mode field in the database.
 	FieldAPIMode = "api_mode"
 	// FieldEndpoint holds the string denoting the endpoint field in the database.
@@ -97,6 +99,7 @@ var Columns = []string{
 	FieldProvider,
 	FieldCheckMode,
 	FieldAccountID,
+	FieldTrafficChannelID,
 	FieldAPIMode,
 	FieldEndpoint,
 	FieldAPIKeyEncrypted,
@@ -235,6 +238,11 @@ func ByCheckMode(opts ...sql.OrderTermOption) OrderOption {
 // ByAccountID orders the results by the account_id field.
 func ByAccountID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAccountID, opts...).ToFunc()
+}
+
+// ByTrafficChannelID orders the results by the traffic_channel_id field.
+func ByTrafficChannelID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTrafficChannelID, opts...).ToFunc()
 }
 
 // ByAPIMode orders the results by the api_mode field.

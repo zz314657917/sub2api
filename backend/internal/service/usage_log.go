@@ -154,6 +154,10 @@ type UsageLog struct {
 	CacheCreationTokens int
 	CacheReadTokens     int
 
+	// Raw upstream telemetry before billing overrides; nil when not measured.
+	ObservedCacheReadTokens  *int `json:"-"`
+	ObservedCacheInputTokens *int `json:"-"`
+
 	CacheCreation5mTokens int `gorm:"column:cache_creation_5m_tokens"`
 	CacheCreation1hTokens int `gorm:"column:cache_creation_1h_tokens"`
 

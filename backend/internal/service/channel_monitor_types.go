@@ -54,6 +54,9 @@ type ChannelMonitor struct {
 	CheckMode string // probe（默认）/ quota / quota_probe；空串按 probe 处理
 	AccountID *int64 // 关联账号 ID；账号删除后被 DB 置空（监控保留并报「账号未关联」）
 
+	// Business channel explicitly selected for real traffic metrics, independent of quota account.
+	TrafficChannelID *int64
+
 	// 请求自定义快照（来自模板拷贝 or 用户手填，运行时直接读取）
 	TemplateID       *int64            // 仅用于 UI 分组 + 一键应用，运行时不用
 	ExtraHeaders     map[string]string // 与 adapter 默认 headers 合并，用户优先
@@ -93,6 +96,8 @@ type ChannelMonitorCreateParams struct {
 	BodyOverrideMode string
 	BodyOverride     map[string]any
 
+	TrafficChannelID *int64
+
 	// 配额模式：CheckMode 空串默认 probe；quota/quota_probe 必须关联账号。
 	CheckMode string
 	AccountID *int64
@@ -119,6 +124,9 @@ type ChannelMonitorUpdateParams struct {
 	ExtraHeaders     *map[string]string
 	BodyOverrideMode *string
 	BodyOverride     *map[string]any
+
+	TrafficChannelID    *int64
+	ClearTrafficChannel bool // explicit JSON null; omission preserves the current binding
 
 	// 配额模式：CheckMode nil = 不更新；AccountID nil = 不更新，
 	// 指向 0 = 清空关联（退回 probe 模式时由 CheckMode 分支兜底）。
@@ -150,6 +158,7 @@ type UserMonitorView struct {
 	PrimaryPingLatencyMs *int    // 主模型最近一次 ping 延迟
 	Availability7d       float64 // 0-100
 	ExtraModels          []ExtraModelStatus
+	TrafficMetrics       *ChannelTrafficMetrics
 	Timeline             []UserMonitorTimelinePoint // 主模型最近 N 个历史点（按 checked_at DESC，最新在前）
 }
 

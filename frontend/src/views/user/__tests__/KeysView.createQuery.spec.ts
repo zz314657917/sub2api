@@ -156,6 +156,40 @@ describe('KeysView create query', () => {
     })
   })
 
+  it('waits for groups and selects the requested provider without creating a key', async () => {
+    routeState.query = { create: '1', group_id: '42' }
+    let resolveGroups!: (groups: unknown[]) => void
+    availableGroups.mockReturnValue(new Promise(resolve => { resolveGroups = resolve }))
+    const wrapper = mountView()
+    await flushPromises()
+    const state = (wrapper.vm as any).$?.setupState
+    expect(state.formData.group_id).toBeNull()
+    resolveGroups([groupFixture(1, 'Same name', 1, { platform: 'anthropic' }), groupFixture(42, 'Same name', 0)])
+    await flushPromises()
+    expect(state.createProvider).toBe('openai')
+    expect(state.formData.group_id).toBe(42)
+    expect(keysCreate).not.toHaveBeenCalled()
+    expect(routerReplace).toHaveBeenCalledWith({ path: '/keys', query: { create: undefined, group_id: undefined } })
+  })
+
+  it.each(['999', '0', '-1', '1.2', '9007199254740993', ['42', '42']])('does not substitute an unauthorized or invalid requested group %p', async (groupId) => {
+    routeState.query = { create: '1', group_id: groupId }
+    availableGroups.mockResolvedValue([groupFixture(42, 'Available', 1)])
+    const wrapper = mountView()
+    await flushPromises()
+    expect((wrapper.vm as any).$?.setupState.formData.group_id).toBeNull()
+    expect(keysCreate).not.toHaveBeenCalled()
+  })
+
+  it('ignores group_id without the legacy create flag', async () => {
+    routeState.query = { group_id: '42' }
+    availableGroups.mockResolvedValue([groupFixture(42, 'Available', 1)])
+    const wrapper = mountView()
+    await flushPromises()
+    expect((wrapper.vm as any).$?.setupState.showCreateModal).toBe(false)
+    expect(keysCreate).not.toHaveBeenCalled()
+  })
+
   it('derives route priority from drag order and resets legacy route knobs', async () => {
     const wrapper = mountView()
     await flushPromises()

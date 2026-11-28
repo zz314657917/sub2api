@@ -5,7 +5,7 @@
         <h2 class="dashboard-panel-title">{{ t('dashboard.platformBreakdown') }}</h2>
         <p class="dashboard-panel-subtitle">{{ t('dashboard.console.platformDescription') }}</p>
       </div>
-      <span class="dashboard-platform-count">
+      <span v-if="sortedPlatforms.length" class="dashboard-platform-count">
         {{ t('dashboard.platformCount', { count: sortedPlatforms.length }) }}
       </span>
     </div>

@@ -421,10 +421,12 @@ type ResponsesSummary struct {
 
 // ResponsesUsage holds token counts in Responses API format.
 type ResponsesUsage struct {
-	InputTokens              int `json:"input_tokens"`
-	OutputTokens             int `json:"output_tokens"`
-	TotalTokens              int `json:"total_tokens"`
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	// Only set on raw upstream JSON containing an explicit cache-read counter.
+	ObservedCachedTokens     *int `json:"-"`
+	InputTokens              int  `json:"input_tokens"`
+	OutputTokens             int  `json:"output_tokens"`
+	TotalTokens              int  `json:"total_tokens"`
+	CacheCreationInputTokens int  `json:"cache_creation_input_tokens,omitempty"`
 
 	// Optional detailed breakdown
 	InputTokensDetails  *ResponsesInputTokensDetails  `json:"input_tokens_details,omitempty"`
@@ -434,6 +436,7 @@ type ResponsesUsage struct {
 func (u *ResponsesUsage) UnmarshalJSON(data []byte) error {
 	type responsesUsageAlias ResponsesUsage
 	type cacheTokenPresence struct {
+		CachedTokens        *int `json:"cached_tokens"`
 		CacheCreationTokens *int `json:"cache_creation_tokens"`
 		CacheWriteTokens    *int `json:"cache_write_tokens"`
 	}
@@ -458,6 +461,11 @@ func (u *ResponsesUsage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*u = ResponsesUsage(aux.responsesUsageAlias)
+	if nestedPresence.InputTokensDetails != nil && nestedPresence.InputTokensDetails.CachedTokens != nil {
+		u.ObservedCachedTokens = nestedPresence.InputTokensDetails.CachedTokens
+	} else if nestedPresence.PromptTokensDetails != nil {
+		u.ObservedCachedTokens = nestedPresence.PromptTokensDetails.CachedTokens
+	}
 	if u.InputTokens == 0 && aux.PromptTokens != 0 {
 		u.InputTokens = aux.PromptTokens
 	}

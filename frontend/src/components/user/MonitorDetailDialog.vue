@@ -66,6 +66,7 @@ import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import {
   status as fetchChannelMonitorDetail,
+  groupMonitorStatus,
   type UserMonitorDetail,
 } from '@/api/channelMonitor'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -75,6 +76,7 @@ import { displayModelLabel } from '@/utils/modelDisplay'
 const props = defineProps<{
   show: boolean
   monitorId: number | null
+  groupId?: number
   title: string
 }>()
 
@@ -89,26 +91,31 @@ const { statusLabel, statusBadgeClass, formatLatency, formatPercent } = useChann
 const detail = ref<UserMonitorDetail | null>(null)
 const loading = ref(false)
 
-async function load(id: number) {
+let requestVersion = 0
+async function load(id: number, groupId?: number) {
+  const version = ++requestVersion
   detail.value = null
   loading.value = true
   try {
-    detail.value = await fetchChannelMonitorDetail(id)
+    const result = await (groupId == null ? fetchChannelMonitorDetail(id) : groupMonitorStatus(groupId, id))
+    if (version === requestVersion) detail.value = result
   } catch (err: unknown) {
-    appStore.showError(extractApiErrorMessage(err, t('channelStatus.detailLoadError')))
+    if (version === requestVersion) appStore.showError(extractApiErrorMessage(err, t('channelStatus.detailLoadError')))
   } finally {
-    loading.value = false
+    if (version === requestVersion) loading.value = false
   }
 }
 
 watch(
-  () => [props.show, props.monitorId] as const,
-  ([show, id]) => {
+  () => [props.show, props.monitorId, props.groupId] as const,
+  ([show, id, groupId]) => {
     if (!show) {
+      requestVersion++
       detail.value = null
+      loading.value = false
       return
     }
-    if (id != null) void load(id)
+    if (id != null) void load(id, groupId)
   },
   { immediate: true },
 )

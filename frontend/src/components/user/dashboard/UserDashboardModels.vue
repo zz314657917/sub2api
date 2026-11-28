@@ -1,74 +1,47 @@
 <template>
-  <section class="dashboard-panel">
-    <div class="dashboard-panel-header">
-      <div>
-        <p class="dashboard-eyebrow">{{ t('dashboard.console.modelInsights') }}</p>
-        <h2 class="dashboard-panel-title">{{ t('dashboard.console.modelSpendingRank') }}</h2>
-        <p class="dashboard-panel-subtitle">{{ t('dashboard.console.modelDescription') }}</p>
-      </div>
-      <router-link to="/usage" class="dashboard-inline-link"
-        >{{ t('dashboard.viewUsage') }} <Icon name="arrowRight" size="xs"
-      /></router-link>
-    </div>
-    <div v-if="loading" class="dashboard-chart-state" role="status">
-      <LoadingSpinner size="md" />
-    </div>
-    <div v-else-if="error" class="dashboard-chart-state" role="alert">
-      <p>{{ t('dashboard.console.loadError') }}</p>
-      <button class="btn btn-secondary" type="button" @click="$emit('retry')">
-        {{ t('dashboard.console.retry') }}
-      </button>
-    </div>
-    <div v-else-if="!models.length" class="dashboard-model-empty">
-      {{ t('dashboard.console.noModels') }}
-    </div>
-    <div v-else class="dashboard-model-table-wrap">
-      <table class="dashboard-model-table">
-        <thead>
-          <tr>
-            <th>{{ t('dashboard.model') }}</th>
-            <th>{{ t('dashboard.requests') }}</th>
-            <th>{{ t('dashboard.tokens') }}</th>
-            <th>{{ t('dashboard.actual') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(model, index) in rankedModels" :key="model.model">
-            <td>
-              <div class="dashboard-model-name">
-                <span class="dashboard-model-rank">{{ String(index + 1).padStart(2, '0') }}</span
-                ><span :title="model.model">{{ displayModelLabel(model.model) }}</span>
-              </div>
-              <div class="dashboard-model-track">
-                <i :style="{ width: `${maxCost ? (model.actual_cost / maxCost) * 100 : 0}%` }" />
-              </div>
-            </td>
-            <td>{{ model.requests.toLocaleString() }}</td>
-            <td>{{ compact(model.total_tokens) }}</td>
-            <td>{{ formatCreditAmount(model.actual_cost, { maximumFractionDigits: 4 }) }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+  <section v-if="loading || error || models.length" class="model-breakdown">
+    <header class="mb-3 flex flex-wrap items-baseline justify-between gap-1">
+      <h3 class="text-sm font-semibold">{{ t('dashboard.console.modelDetails') }}</h3>
+      <small v-if="startDate && endDate">{{ startDate }} — {{ endDate }}</small>
+    </header>
+    <div v-if="loading" role="status"><LoadingSpinner size="sm" /></div>
+    <div v-else-if="error" role="alert" class="text-xs">{{ t('dashboard.console.loadError') }} <button class="dashboard-inline-link" type="button" @click="$emit('retry')">{{ t('dashboard.console.retry') }}</button></div>
+    <table v-else>
+      <thead><tr><th>{{ t('dashboard.console.model') }}</th><th>{{ t('dashboard.console.share') }}</th><th>Token</th><th>{{ t('dashboard.console.actualSpend') }}</th></tr></thead>
+      <tbody><tr v-for="row in rows" :key="row.model">
+        <th :title="row.model">{{ displayModelLabel(row.model) }}</th>
+        <td><span class="share"><i aria-hidden="true"><b :style="{ width: `${row.pct}%` }" /></i>{{ total ? `${Number(row.pct.toFixed(1))}%` : '—' }}</span></td>
+        <td :title="row.total_tokens.toLocaleString(locale)">{{ short.format(row.total_tokens) }}</td>
+        <td>{{ formatCreditAmount(row.actual_cost, { maximumFractionDigits: 4 }) }}</td>
+      </tr></tbody>
+    </table>
   </section>
 </template>
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import Icon from '@/components/icons/Icon.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { displayModelLabel } from '@/utils/modelDisplay'
 import { formatCreditAmount } from '@/utils/credits'
 import type { ModelStat } from '@/types'
-const props = defineProps<{ models: ModelStat[]; loading: boolean; error: boolean }>()
+const props = defineProps<{ models: ModelStat[]; loading: boolean; error: boolean; startDate?: string; endDate?: string }>()
 defineEmits<{ retry: [] }>()
-const { t } = useI18n()
-const rankedModels = computed(() =>
-  [...props.models]
-    .sort((a, b) => b.actual_cost - a.actual_cost || b.requests - a.requests)
-    .slice(0, 6)
-)
-const maxCost = computed(() => Math.max(0, ...props.models.map((m) => m.actual_cost)))
-const compact = (v: number) =>
-  new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(v)
+const { t, locale } = useI18n()
+const short = computed(() => new Intl.NumberFormat(locale.value, { notation: 'compact', maximumFractionDigits: 1 }))
+const total = computed(() => props.models.reduce((sum, m) => sum + m.total_tokens, 0))
+const rows = computed(() => [...props.models].sort((a, b) => b.total_tokens - a.total_tokens || b.actual_cost - a.actual_cost).map(m => ({ ...m, pct: total.value ? m.total_tokens * 100 / total.value : 0 })))
 </script>
+<style scoped>
+.model-breakdown { container-type: inline-size; }
+section + .model-breakdown { border-top: 1px solid var(--console-border); margin-top: 1rem; padding-top: 1rem; }
+small, thead { color: var(--console-muted-strong); }
+table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .8rem; }
+th, td { padding: .65rem .2rem; text-align: right; border-bottom: 1px solid var(--console-border); font-variant-numeric: tabular-nums; }
+th:first-child { text-align: left; width: 36%; overflow-wrap: anywhere; }
+thead th { font-size: .72rem; font-weight: 500; }
+tbody tr:last-child > * { border-bottom: 0; }
+.share { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; }
+.share i { flex: 1; height: 3px; background: var(--console-border); }
+.share b { display: block; height: 100%; background: var(--console-accent); }
+@container (max-width: 430px) { .share i { display: none; } th:first-child { width: 32%; } }
+</style>

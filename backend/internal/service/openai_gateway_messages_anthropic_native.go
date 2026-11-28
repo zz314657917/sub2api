@@ -611,6 +611,7 @@ func claudeUsageToOpenAIUsage(u *ClaudeUsage) OpenAIUsage {
 		return OpenAIUsage{}
 	}
 	return OpenAIUsage{
+		observedCache:            u.observedCache,
 		InputTokens:              u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
 		OutputTokens:             u.OutputTokens,
 		CacheCreationInputTokens: u.CacheCreationInputTokens,
@@ -690,6 +691,7 @@ func parseCNAnthropicSSEUsagePassthrough(data string, usage *ClaudeUsage) {
 	if parsed.Get("type").String() == "message_start" {
 		usageNode = parsed.Get("message.usage")
 	}
+	usage.observedCache.observeClaude(usageNode)
 	normalizeAnthropicCompatiblePromptUsage(usageNode, usage)
 }
 

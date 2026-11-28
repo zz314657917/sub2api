@@ -16,7 +16,14 @@ func TestChannelMonitorQuotaPublicDTOProjectionStaysPrivate(t *testing.T) {
 	}
 	data, err := json.Marshal(userMonitorViewToItem(view))
 	require.NoError(t, err)
-	for _, secret := range []string{"account_id", "latest_quota", "balance", "credential", "api_key", "endpoint"} {
+	require.Contains(t, string(data), `"traffic_metrics":null`)
+	view.TrafficMetrics = &service.ChannelTrafficMetrics{}
+	data, err = json.Marshal(userMonitorViewToItem(view))
+	require.NoError(t, err)
+	var item map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &item))
+	require.JSONEq(t, `{"7d":{"avg_first_token_ms":null,"cache_read_pct":null},"15d":{"avg_first_token_ms":null,"cache_read_pct":null},"30d":{"avg_first_token_ms":null,"cache_read_pct":null}}`, string(item["traffic_metrics"]))
+	for _, secret := range []string{"user_id", "channel_id", "account_id", "traffic_channel_id", "latest_quota", "balance", "credential", "api_key", "endpoint"} {
 		require.NotContains(t, strings.ToLower(string(data)), secret)
 	}
 	require.Contains(t, string(data), `"availability_7d":98`)

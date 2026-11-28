@@ -1,5 +1,18 @@
 export default {
-    title: 'Channel Status',
+    title: 'Group Status',
+    summary: '{total} groups · {abnormal} not operational',
+    groups: {
+      name: 'Group', history: 'History · 20 slots',
+      firstTokenHint: 'Average time to first token for real requests in this group over {window}: {value}',
+      cacheHint: 'Cache read percentage for real requests in this group over {window}: {value}',
+      empty: 'No available groups', emptyHint: 'Only groups this account can use to create keys are shown.',
+      viewChannels: 'View channels for {name}', createKey: 'Create a key for {name}',
+      noMonitors: 'This group has no enabled linked channel monitors; availability is unknown.',
+      status: { operational: 'Operational', partial: 'Partially abnormal', failed: 'Unavailable', unknown: 'No monitor samples', unmonitored: 'No linked monitors' }
+    },
+    expand: 'Expand',
+    collapse: 'Collapse',
+    retry: 'Retry',
     description: 'Inspect channel availability, latency and recent status',
     monitorTitle: 'Channel Monitor',
     monitorDescription: 'Review availability, latency, and recent probes by time window.',
@@ -23,6 +36,14 @@ export default {
         highLatency: 'High latency',
         maintenance: 'Maintenance'
       }
+    },
+    traffic: {
+      firstToken: 'TTFT',
+      cache: 'Cache',
+      firstTokenHint: 'Average time to first token for real system requests on this channel over the past {window}: {value}',
+      cacheHint: 'Cache read percentage for real system requests on this channel over the past {window}: {value}',
+      noSamples: 'No samples',
+      seconds: '{value}s'
     },
     windowTab: {
       '7d': '7 days',

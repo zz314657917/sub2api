@@ -218,6 +218,7 @@ func (s *OpenAICodexUsageSnapshot) Normalize() *NormalizedCodexLimits {
 
 // OpenAIUsage represents OpenAI API response usage
 type OpenAIUsage struct {
+	observedCache            observedCacheUsage
 	InputTokens              int `json:"input_tokens"`
 	ImageInputTokens         int `json:"image_input_tokens,omitempty"`
 	ImageCacheReadTokens     int `json:"image_cache_read_tokens,omitempty"`
@@ -7019,6 +7020,7 @@ func mergeOpenAIUsageNonZero(dst *OpenAIUsage, src OpenAIUsage) {
 		return
 	}
 	if src.InputTokens > 0 {
+		dst.observedCache = src.observedCache
 		dst.InputTokens = src.InputTokens
 	}
 	if src.OutputTokens > 0 {
@@ -7116,6 +7118,7 @@ func openAIUsageFromGJSON(value gjson.Result) (OpenAIUsage, bool) {
 	imageCacheReadTokens := firstPositiveBoundedGJSONInt(value.Get("input_tokens_details.image_cache_read_tokens"), value.Get("prompt_tokens_details.image_cache_read_tokens"))
 	imageOutputTokens := firstPositiveBoundedGJSONInt(value.Get("output_tokens_details.image_tokens"), value.Get("completion_tokens_details.image_tokens"))
 	return OpenAIUsage{
+		observedCache:            observedOpenAIUsage(value),
 		InputTokens:              inputTokens,
 		OutputTokens:             outputTokens,
 		CacheCreationInputTokens: cacheCreationTokens,
@@ -8562,6 +8565,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	usageLog.FirstTokenMs = result.FirstTokenMs
 	usageLog.CreatedAt = time.Now()
 	// 设置渠道信息
+	result.Usage.observedCache.attach(usageLog)
 	usageLog.ChannelID = optionalInt64Ptr(input.ChannelID)
 	usageLog.ModelMappingChain = optionalTrimmedStringPtr(input.ModelMappingChain)
 	// 设置计费模式

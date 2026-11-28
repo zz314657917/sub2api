@@ -79,6 +79,37 @@ func (r *monitorCRUDRepo) Create(_ context.Context, m *ChannelMonitor) error {
 	return nil
 }
 
+func TestMonitorCRUDTrafficChannelExplicitBinding(t *testing.T) {
+	ctx := context.Background()
+	repo := &monitorCRUDRepo{}
+	svc := NewChannelMonitorService(repo, &monitorQuotaTestEncryptor{})
+	p := ChannelMonitorCreateParams{Name: "business", Provider: MonitorProviderOpenAI, Endpoint: "https://8.8.8.8", APIKey: "key", PrimaryModel: "model", IntervalSeconds: 60}
+	created, err := svc.Create(ctx, p)
+	require.NoError(t, err)
+	require.Nil(t, created.TrafficChannelID)
+	p.TrafficChannelID = monitorQuotaInt64Ptr(12)
+	created, err = svc.Create(ctx, p)
+	require.NoError(t, err)
+	require.Equal(t, int64(12), *created.TrafficChannelID)
+	for _, tc := range []struct {
+		p    ChannelMonitorUpdateParams
+		want *int64
+	}{
+		{ChannelMonitorUpdateParams{}, monitorQuotaInt64Ptr(12)},
+		{ChannelMonitorUpdateParams{TrafficChannelID: monitorQuotaInt64Ptr(24)}, monitorQuotaInt64Ptr(24)},
+		{ChannelMonitorUpdateParams{ClearTrafficChannel: true}, nil},
+	} {
+		m, err := svc.Update(ctx, created.ID, tc.p)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, m.TrafficChannelID)
+	}
+	p.TrafficChannelID = monitorQuotaInt64Ptr(0)
+	_, err = svc.Create(ctx, p)
+	require.ErrorIs(t, err, ErrInvalidMonitorTrafficChannel)
+	_, err = svc.Update(ctx, created.ID, ChannelMonitorUpdateParams{TrafficChannelID: monitorQuotaInt64Ptr(-1)})
+	require.ErrorIs(t, err, ErrInvalidMonitorTrafficChannel)
+}
+
 func TestMonitorCRUDQuotaBindingAndExplicitUnbind(t *testing.T) {
 	repo := &monitorCRUDRepo{}
 	svc := NewChannelMonitorService(repo, &monitorQuotaTestEncryptor{})

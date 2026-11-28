@@ -1313,12 +1313,18 @@ const formatLocalDate = (date: Date): string => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-// Initialize the usage/subscription page to today's records.
 const today = formatLocalDate(new Date())
-
-// Date range state
-const startDate = ref(today)
-const endDate = ref(today)
+const queryDates = new URLSearchParams(window.location.search)
+const from = queryDates.get('start_date')
+const to = queryDates.get('end_date')
+const isCalendarDate = (value: string | null): value is string => {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const date = new Date(`${value}T00:00:00Z`)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+const linkedRange = isCalendarDate(from) && isCalendarDate(to) && from <= to
+const startDate = ref(linkedRange ? from : today)
+const endDate = ref(linkedRange ? to : today)
 
 const filters = ref<UsageQueryParams>({
   api_key_id: undefined,

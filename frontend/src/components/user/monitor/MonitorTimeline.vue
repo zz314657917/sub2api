@@ -1,9 +1,11 @@
 <template>
   <div
-    class="mt-3 min-w-0 w-full pt-3 border-t border-gray-100 dark:border-dark-700/60"
+    class="min-w-0 w-full"
+    :class="{ 'mt-3 pt-3 border-t border-gray-100 dark:border-dark-700/60': !compact }"
     data-testid="monitor-timeline"
   >
     <div
+      v-if="!compact"
       class="flex justify-between text-[10px] font-semibold uppercase tracking-widest text-gray-400 mb-2"
     >
       <span>{{ t('monitorCommon.history60pts', { n: length }) }}</span>
@@ -18,7 +20,10 @@
     </div>
     <div
       v-else
-      class="flex items-stretch gap-[2px] h-5 w-full"
+      class="flex items-stretch w-full"
+      :class="compact ? 'h-4 gap-[clamp(1px,0.45cqw,4px)]' : 'h-5 gap-[2px]'"
+      role="img"
+      :aria-label="t('monitorCommon.history60pts', { n: length })"
       data-testid="monitor-timeline-bars"
     >
       <div
@@ -32,6 +37,7 @@
     </div>
 
     <div
+      v-if="!compact"
       class="mt-1 flex justify-between text-[9px] uppercase tracking-widest text-gray-400"
     >
       <span>{{ t('monitorCommon.past') }}</span>
@@ -50,6 +56,7 @@ const props = withDefaults(defineProps<{
   buckets?: MonitorTimelinePoint[]
   countdownSeconds: number
   length?: number
+  compact?: boolean
   maintenance?: boolean
 }>(), {
   buckets: () => [],

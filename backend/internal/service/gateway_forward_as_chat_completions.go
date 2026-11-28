@@ -273,6 +273,9 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 			continue
 		}
 
+		if event.Type == "message_start" || event.Type == "message_delta" {
+			usage.observedCache.observeClaudeEvent(payload)
+		}
 		// message_start carries the initial response structure and cache usage
 		if event.Type == "message_start" && event.Message != nil {
 			finalResp = event.Message

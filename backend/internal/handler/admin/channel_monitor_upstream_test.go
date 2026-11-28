@@ -56,6 +56,20 @@ func TestChannelMonitorAdminJSONBindingAcceptsQuotaWithoutProbeSecrets(t *testin
 	require.Equal(t, "kimi", template.Provider)
 }
 
+func TestChannelMonitorAdminTrafficChannelContract(t *testing.T) {
+	var omitted, cleared, bound channelMonitorUpdateRequest
+	require.NoError(t, json.Unmarshal([]byte(`{}`), &omitted))
+	require.False(t, omitted.TrafficChannelID.set)
+	require.NoError(t, json.Unmarshal([]byte(`{"traffic_channel_id":null}`), &cleared))
+	require.True(t, cleared.TrafficChannelID.set)
+	require.Nil(t, cleared.TrafficChannelID.value)
+	require.NoError(t, json.Unmarshal([]byte(`{"traffic_channel_id":44}`), &bound))
+	require.EqualValues(t, 44, *bound.TrafficChannelID.value)
+	encoded, err := json.Marshal(channelMonitorToResponse(&service.ChannelMonitor{TrafficChannelID: bound.TrafficChannelID.value}))
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"traffic_channel_id":44`)
+}
+
 func TestChannelMonitorUpdateRequestAccountOmissionAndExplicitUnbind(t *testing.T) {
 	var omitted, unbind channelMonitorUpdateRequest
 	require.NoError(t, json.Unmarshal([]byte(`{"name":"renamed"}`), &omitted))

@@ -107,6 +107,33 @@ func (_u *ChannelMonitorUpdate) ClearAccountID() *ChannelMonitorUpdate {
 	return _u
 }
 
+// SetTrafficChannelID sets the "traffic_channel_id" field.
+func (_u *ChannelMonitorUpdate) SetTrafficChannelID(v int64) *ChannelMonitorUpdate {
+	_u.mutation.ResetTrafficChannelID()
+	_u.mutation.SetTrafficChannelID(v)
+	return _u
+}
+
+// SetNillableTrafficChannelID sets the "traffic_channel_id" field if the given value is not nil.
+func (_u *ChannelMonitorUpdate) SetNillableTrafficChannelID(v *int64) *ChannelMonitorUpdate {
+	if v != nil {
+		_u.SetTrafficChannelID(*v)
+	}
+	return _u
+}
+
+// AddTrafficChannelID adds value to the "traffic_channel_id" field.
+func (_u *ChannelMonitorUpdate) AddTrafficChannelID(v int64) *ChannelMonitorUpdate {
+	_u.mutation.AddTrafficChannelID(v)
+	return _u
+}
+
+// ClearTrafficChannelID clears the value of the "traffic_channel_id" field.
+func (_u *ChannelMonitorUpdate) ClearTrafficChannelID() *ChannelMonitorUpdate {
+	_u.mutation.ClearTrafficChannelID()
+	return _u
+}
+
 // SetAPIMode sets the "api_mode" field.
 func (_u *ChannelMonitorUpdate) SetAPIMode(v string) *ChannelMonitorUpdate {
 	_u.mutation.SetAPIMode(v)
@@ -575,6 +602,15 @@ func (_u *ChannelMonitorUpdate) sqlSave(ctx context.Context) (_node int, err err
 	if _u.mutation.AccountIDCleared() {
 		_spec.ClearField(channelmonitor.FieldAccountID, field.TypeInt64)
 	}
+	if value, ok := _u.mutation.TrafficChannelID(); ok {
+		_spec.SetField(channelmonitor.FieldTrafficChannelID, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedTrafficChannelID(); ok {
+		_spec.AddField(channelmonitor.FieldTrafficChannelID, field.TypeInt64, value)
+	}
+	if _u.mutation.TrafficChannelIDCleared() {
+		_spec.ClearField(channelmonitor.FieldTrafficChannelID, field.TypeInt64)
+	}
 	if value, ok := _u.mutation.APIMode(); ok {
 		_spec.SetField(channelmonitor.FieldAPIMode, field.TypeString, value)
 	}
@@ -851,6 +887,33 @@ func (_u *ChannelMonitorUpdateOne) AddAccountID(v int64) *ChannelMonitorUpdateOn
 // ClearAccountID clears the value of the "account_id" field.
 func (_u *ChannelMonitorUpdateOne) ClearAccountID() *ChannelMonitorUpdateOne {
 	_u.mutation.ClearAccountID()
+	return _u
+}
+
+// SetTrafficChannelID sets the "traffic_channel_id" field.
+func (_u *ChannelMonitorUpdateOne) SetTrafficChannelID(v int64) *ChannelMonitorUpdateOne {
+	_u.mutation.ResetTrafficChannelID()
+	_u.mutation.SetTrafficChannelID(v)
+	return _u
+}
+
+// SetNillableTrafficChannelID sets the "traffic_channel_id" field if the given value is not nil.
+func (_u *ChannelMonitorUpdateOne) SetNillableTrafficChannelID(v *int64) *ChannelMonitorUpdateOne {
+	if v != nil {
+		_u.SetTrafficChannelID(*v)
+	}
+	return _u
+}
+
+// AddTrafficChannelID adds value to the "traffic_channel_id" field.
+func (_u *ChannelMonitorUpdateOne) AddTrafficChannelID(v int64) *ChannelMonitorUpdateOne {
+	_u.mutation.AddTrafficChannelID(v)
+	return _u
+}
+
+// ClearTrafficChannelID clears the value of the "traffic_channel_id" field.
+func (_u *ChannelMonitorUpdateOne) ClearTrafficChannelID() *ChannelMonitorUpdateOne {
+	_u.mutation.ClearTrafficChannelID()
 	return _u
 }
 
@@ -1351,6 +1414,15 @@ func (_u *ChannelMonitorUpdateOne) sqlSave(ctx context.Context) (_node *ChannelM
 	}
 	if _u.mutation.AccountIDCleared() {
 		_spec.ClearField(channelmonitor.FieldAccountID, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.TrafficChannelID(); ok {
+		_spec.SetField(channelmonitor.FieldTrafficChannelID, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedTrafficChannelID(); ok {
+		_spec.AddField(channelmonitor.FieldTrafficChannelID, field.TypeInt64, value)
+	}
+	if _u.mutation.TrafficChannelIDCleared() {
+		_spec.ClearField(channelmonitor.FieldTrafficChannelID, field.TypeInt64)
 	}
 	if value, ok := _u.mutation.APIMode(); ok {
 		_spec.SetField(channelmonitor.FieldAPIMode, field.TypeString, value)

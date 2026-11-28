@@ -101,6 +101,8 @@ func TestUsageLogRepositoryCreateSyncRequestTypeAndLegacyFields(t *testing.T) {
 			sqlmock.AnyArg(), // account_stats_cost
 			sqlmock.AnyArg(), // media_type
 			createdAt,
+			nil,              // observed_cache_read_tokens
+			nil,              // observed_cache_input_tokens
 			sqlmock.AnyArg(), // usage stats timezone
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(int64(99), createdAt))
@@ -193,6 +195,8 @@ func TestUsageLogRepositoryCreate_PersistsServiceTier(t *testing.T) {
 			sqlmock.AnyArg(), // account_stats_cost
 			sqlmock.AnyArg(), // media_type
 			createdAt,
+			nil,              // observed_cache_read_tokens
+			nil,              // observed_cache_input_tokens
 			sqlmock.AnyArg(), // usage stats timezone
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(int64(100), createdAt))
@@ -259,6 +263,30 @@ func TestPrepareUsageLogInsert_ArgCountMatchesTypes(t *testing.T) {
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 }
 
+func TestPrepareUsageLogInsert_ObservedCacheSamples(t *testing.T) {
+	zero, total := 0, 100
+	for _, sample := range []*service.UsageLog{
+		{CacheReadTokens: 42},
+		{CacheReadTokens: 42, ObservedCacheReadTokens: &zero, ObservedCacheInputTokens: &total},
+	} {
+		prepared := prepareUsageLogInsert(sample)
+		check := func(args []any) {
+			t.Helper()
+			require.Equal(t, sample.ObservedCacheReadTokens, args[len(args)-2])
+			require.Equal(t, sample.ObservedCacheInputTokens, args[len(args)-1])
+		}
+		check(prepared.args)
+		batch, batchArgs := buildUsageLogBatchInsertQuery([]string{"k"}, map[string]usageLogInsertPrepared{"k": prepared})
+		bestEffort, bestEffortArgs := buildUsageLogBestEffortInsertQuery([]usageLogInsertPrepared{prepared})
+		for _, query := range []string{batch, bestEffort} {
+			require.Equal(t, 3, strings.Count(query, "observed_cache_read_tokens,"))
+			require.Equal(t, 3, strings.Count(query, "observed_cache_input_tokens"))
+		}
+		check(batchArgs[:len(batchArgs)-1]) // exclude timezone
+		check(bestEffortArgs[:len(bestEffortArgs)-1])
+	}
+}
+
 func TestPrepareUsageLogInsert_PersistsImageSizeMetadata(t *testing.T) {
 	imageSize := "4K"
 	inputSize := "1024x1024"
@@ -280,11 +308,12 @@ func TestPrepareUsageLogInsert_PersistsImageSizeMetadata(t *testing.T) {
 		CreatedAt:          time.Date(2025, 1, 6, 12, 0, 0, 0, time.UTC),
 	})
 
-	require.Equal(t, sql.NullString{String: imageSize, Valid: true}, prepared.args[40])
-	require.Equal(t, sql.NullString{String: inputSize, Valid: true}, prepared.args[41])
-	require.Equal(t, sql.NullString{String: outputSize, Valid: true}, prepared.args[42])
-	require.Equal(t, sql.NullString{String: source, Valid: true}, prepared.args[43])
-	breakdownJSON, ok := prepared.args[44].(string)
+	require.Equal(t, 2, prepared.args[40]) // image_count
+	require.Equal(t, sql.NullString{String: imageSize, Valid: true}, prepared.args[41])
+	require.Equal(t, sql.NullString{String: inputSize, Valid: true}, prepared.args[42])
+	require.Equal(t, sql.NullString{String: outputSize, Valid: true}, prepared.args[43])
+	require.Equal(t, sql.NullString{String: source, Valid: true}, prepared.args[44])
+	breakdownJSON, ok := prepared.args[45].(string)
 	require.True(t, ok)
 	require.JSONEq(t, `{"1K":1,"4K":1}`, breakdownJSON)
 }

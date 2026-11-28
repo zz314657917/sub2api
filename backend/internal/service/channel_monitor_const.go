@@ -6,6 +6,8 @@ import (
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
+var ErrInvalidMonitorTrafficChannel = infraerrors.BadRequest("INVALID_TRAFFIC_CHANNEL_ID", "traffic_channel_id must be a positive channel ID or null")
+
 // ChannelMonitor 全局常量。
 // 这些是 MVP 阶段的硬编码值，按需可以提到 config 中。
 const (

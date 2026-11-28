@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -49,6 +50,7 @@ func (r *channelMonitorRepository) Create(ctx context.Context, m *service.Channe
 		SetIntervalSeconds(m.IntervalSeconds).
 		SetJitterSeconds(m.JitterSeconds).
 		SetCreatedBy(m.CreatedBy).
+		SetNillableTrafficChannelID(m.TrafficChannelID).
 		SetExtraHeaders(emptyHeadersIfNilRepo(m.ExtraHeaders)).
 		SetBodyOverrideMode(defaultBodyModeRepo(m.BodyOverrideMode)).
 		SetCheckMode(defaultCheckModeRepo(m.CheckMode))
@@ -64,12 +66,21 @@ func (r *channelMonitorRepository) Create(ctx context.Context, m *service.Channe
 
 	created, err := builder.Save(ctx)
 	if err != nil {
-		return translatePersistenceError(err, service.ErrChannelMonitorNotFound, nil)
+		return translateMonitorWriteError(err)
 	}
 	m.ID = created.ID
 	m.CreatedAt = created.CreatedAt
 	m.UpdatedAt = created.UpdatedAt
 	return nil
+}
+
+// Let the FK validate existence atomically, including a concurrent channel deletion.
+func translateMonitorWriteError(err error) error {
+	var pgErr *pq.Error
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.Constraint == "channel_monitors_traffic_channel_fk" {
+		return service.ErrChannelNotFound.WithCause(err)
+	}
+	return translatePersistenceError(err, service.ErrChannelMonitorNotFound, nil)
 }
 
 func (r *channelMonitorRepository) GetByID(ctx context.Context, id int64) (*service.ChannelMonitor, error) {
@@ -82,7 +93,7 @@ func (r *channelMonitorRepository) GetByID(ctx context.Context, id int64) (*serv
 	return entToServiceMonitor(row), nil
 }
 
-func (r *channelMonitorRepository) Update(ctx context.Context, m *service.ChannelMonitor) error {
+func (r *channelMonitorRepository) Update(ctx context.Context, m *service.ChannelMonitor, updateTrafficChannel bool) error {
 	client := clientFromContext(ctx, r.client)
 	updater := client.ChannelMonitor.UpdateOneID(m.ID).
 		SetName(m.Name).
@@ -109,6 +120,13 @@ func (r *channelMonitorRepository) Update(ctx context.Context, m *service.Channe
 	} else {
 		updater = updater.ClearAccountID()
 	}
+	if updateTrafficChannel {
+		if m.TrafficChannelID == nil {
+			updater.ClearTrafficChannelID()
+		} else {
+			updater.SetTrafficChannelID(*m.TrafficChannelID)
+		}
+	}
 	if m.BodyOverride != nil {
 		updater = updater.SetBodyOverride(m.BodyOverride)
 	} else {
@@ -117,8 +135,9 @@ func (r *channelMonitorRepository) Update(ctx context.Context, m *service.Channe
 
 	updated, err := updater.Save(ctx)
 	if err != nil {
-		return translatePersistenceError(err, service.ErrChannelMonitorNotFound, nil)
+		return translateMonitorWriteError(err)
 	}
+	m.TrafficChannelID = updated.TrafficChannelID
 	m.UpdatedAt = updated.UpdatedAt
 	return nil
 }
@@ -763,6 +782,7 @@ func entToServiceMonitor(row *dbent.ChannelMonitor) *service.ChannelMonitor {
 		BodyOverrideMode: row.BodyOverrideMode,
 		BodyOverride:     row.BodyOverride,
 		CheckMode:        defaultCheckModeRepo(row.CheckMode),
+		TrafficChannelID: row.TrafficChannelID,
 	}
 	if row.TemplateID != nil {
 		id := *row.TemplateID

@@ -1,8 +1,36 @@
 <template>
-  <AppLayout>
-    <div class="space-y-4">
+  <section class="rounded-xl border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-800">
+    <header class="flex items-center gap-2 px-3 py-2 text-sm">
+      <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+        <h2 class="font-semibold">{{ t('channelStatus.title') }}</h2>
+        <span
+          role="status"
+          class="min-w-0 text-xs"
+          :class="{
+            'text-amber-700 dark:text-amber-300': listFailed || overallStatus === 'degraded',
+            'text-emerald-700 dark:text-emerald-300': overallStatus === 'operational',
+            'text-gray-600 dark:text-gray-300': !overallStatus && !listFailed,
+          }"
+        >{{ summary }}</span>
+      </div>
+      <MonitorHero
+        v-if="overallStatus"
+        class="ml-auto"
+        v-model:window="currentWindow"
+        :loading="loading"
+        @refresh="refresh()"
+      />
+      <button
+        v-else type="button" class="ml-auto h-8 w-8 shrink-0" :disabled="loading"
+        :aria-label="t(listFailed ? 'channelStatus.retry' : 'common.refresh')"
+        :title="t(listFailed ? 'channelStatus.retry' : 'common.refresh')" @click="refresh()"
+      >
+        <Icon name="refresh" size="md" class="mx-auto" />
+      </button>
+    </header>
+    <div class="channel-status-body">
       <div
-        class="grid grid-cols-1 items-start gap-4"
+        class="channel-status-columns grid grid-cols-1 items-start gap-4 border-t border-gray-200 p-3 dark:border-dark-700"
         :class="{ 'xl:grid-cols-2': showCapacityColumn }"
         data-testid="channel-status-layout"
       >
@@ -27,67 +55,54 @@
         </div>
 
         <section class="space-y-3" data-testid="channel-monitor-panel">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="min-w-0">
-              <h2 class="text-base font-bold text-gray-900 dark:text-white">
-                {{ t('channelStatus.monitorTitle') }}
-              </h2>
-              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                {{ t('channelStatus.monitorDescription') }}
-              </p>
-            </div>
-
-            <MonitorHero
-              :overall-status="overallStatus"
-              :window="currentWindow"
-              :loading="loading"
-              :auto-refresh="autoRefresh"
-              @update:window="handleWindowChange"
-              @refresh="refresh()"
-            />
-          </div>
-
-          <MonitorCardGrid
-            :items="items"
+          <GroupMonitorList
+            v-if="!listFailed || loading"
+            :items="loading ? [] : items"
             :window="currentWindow"
-            :countdown-seconds="autoRefresh.countdown.value"
             :loading="loading"
-            :detail-cache="detailCache"
-            @card-click="openDetail"
+            @group-click="openGroup"
           />
         </section>
       </div>
     </div>
 
+    <BaseDialog :show="!!selectedGroup && !showDetail" :title="selectedGroup?.name ?? ''" @close="selectedGroup = null">
+      <p v-if="!selectedGroup?.monitors.length" class="py-4 text-sm text-gray-500">{{ t('channelStatus.groups.noMonitors') }}</p>
+      <ul v-else class="divide-y divide-gray-100 dark:divide-dark-700">
+        <li v-for="monitor in selectedGroup.monitors" :key="monitor.monitor_id">
+          <button type="button" class="w-full rounded px-3 py-3 text-left hover:bg-gray-50 dark:hover:bg-dark-700" @click="openDetail(monitor)">{{ monitor.name }}</button>
+        </li>
+      </ul>
+    </BaseDialog>
     <MonitorDetailDialog
       :show="showDetail"
-      :monitor-id="detailTarget?.id ?? null"
+      :group-id="selectedGroup?.group_id"
+      :monitor-id="detailTarget?.monitor_id ?? null"
       :title="detailTitle"
       @close="closeDetail"
     />
-  </AppLayout>
+  </section>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import Icon from '@/components/icons/Icon.vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import {
-  list as listChannelMonitorViews,
-  status as fetchChannelMonitorDetail,
-  type UserMonitorView,
-  type UserMonitorDetail,
+  listGroups as listChannelMonitorViews,
+  type UserGroupMonitorView,
 } from '@/api/channelMonitor'
 import { getAccountCapacityPools } from '@/api/user'
 import type { UserAccountCapacityPool, UserAccountCapacityPools } from '@/types'
-import AppLayout from '@/components/layout/AppLayout.vue'
 import MonitorHero, {
   type MonitorWindow,
   type OverallStatus,
 } from '@/components/user/monitor/MonitorHero.vue'
 import AccountCapacityPools from '@/components/user/monitor/AccountCapacityPools.vue'
-import MonitorCardGrid from '@/components/user/monitor/MonitorCardGrid.vue'
+import GroupMonitorList from '@/components/user/monitor/GroupMonitorList.vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import MonitorDetailDialog from '@/components/user/MonitorDetailDialog.vue'
 import { DEFAULT_INTERVAL_SECONDS, STATUS_OPERATIONAL } from '@/constants/channelMonitor'
 import { useAutoRefresh } from '@/composables/useAutoRefresh'
@@ -96,24 +111,19 @@ const { t } = useI18n()
 const appStore = useAppStore()
 
 // ── State ──
-const items = ref<UserMonitorView[]>([])
-const loading = ref(false)
+const items = ref<UserGroupMonitorView[]>([])
+const loading = ref(true)
+const listFailed = ref(false)
 const capacityLoading = ref(false)
 const capacityPools = ref<UserAccountCapacityPools | null>(null)
 const currentWindow = ref<MonitorWindow>('7d')
-const detailCache = reactive<Record<number, UserMonitorDetail>>({})
 const showDetail = ref(false)
-const detailTarget = ref<UserMonitorView | null>(null)
+const selectedGroup = ref<UserGroupMonitorView | null>(null)
+const detailTarget = ref<UserGroupMonitorView['monitors'][number] | null>(null)
 
 let abortController: AbortController | null = null
 let capacityAbortController: AbortController | null = null
-let refreshVersion = 0
 let unmounted = false
-const pendingDetails = new Map<number, { version?: number; promise: Promise<void> }>()
-
-function isCurrentRefresh(version: number) {
-  return !unmounted && version === refreshVersion
-}
 
 const autoRefresh = useAutoRefresh({
   storageKey: 'channel-status-auto-refresh',
@@ -124,13 +134,16 @@ const autoRefresh = useAutoRefresh({
 })
 
 // ── Computed ──
-const overallStatus = computed<OverallStatus>(() => {
-  if (items.value.length === 0) return 'operational'
-  for (const it of items.value) {
-    if (it.primary_status === 'failed' || it.primary_status === 'error') return 'degraded'
-    if (it.primary_status !== STATUS_OPERATIONAL) return 'degraded'
-  }
-  return 'operational'
+const abnormalCount = computed(() => items.value.filter(it => it.status !== STATUS_OPERATIONAL).length)
+const overallStatus = computed<OverallStatus | null>(() => {
+  if (loading.value || listFailed.value || !items.value.length) return null
+  return abnormalCount.value ? 'degraded' : 'operational'
+})
+const summary = computed(() => {
+  if (loading.value) return t('common.loading')
+  if (listFailed.value) return t('channelStatus.loadError')
+  if (!items.value.length) return t('channelStatus.groups.empty')
+  return t('channelStatus.summary', { total: items.value.length, abnormal: abnormalCount.value })
 })
 
 const detailTitle = computed(() => {
@@ -168,15 +181,22 @@ async function reload(silent = false) {
     const res = await listChannelMonitorViews({ signal: ctrl.signal })
     if (ctrl.signal.aborted || abortController !== ctrl) return
     items.value = res.items || []
+    if (selectedGroup.value) {
+      selectedGroup.value = items.value.find(item => item.group_id === selectedGroup.value?.group_id) ?? null
+      if (!selectedGroup.value || (detailTarget.value && !selectedGroup.value.monitors.some(monitor => monitor.monitor_id === detailTarget.value?.monitor_id))) {
+        closeDetail()
+      }
+    }
+    listFailed.value = false
     return true
   } catch (err: unknown) {
-    const e = err as { name?: string; code?: string }
-    if (e?.name === 'AbortError' || e?.code === 'ERR_CANCELED') return
-    appStore.showError(extractApiErrorMessage(err, t('channelStatus.loadError')))
+    if (ctrl.signal.aborted || abortController !== ctrl) return
+    listFailed.value = true
+    if (!silent) appStore.showError(extractApiErrorMessage(err, t('channelStatus.loadError')))
   } finally {
-    if (abortController === ctrl) {
-      if (!silent) loading.value = false
-      autoRefresh.countdown.value = DEFAULT_INTERVAL_SECONDS
+    if (abortController === ctrl && !unmounted) {
+      loading.value = false
+      autoRefresh.resetCountdown()
       abortController = null
     }
   }
@@ -198,8 +218,7 @@ async function loadCapacityPools(silent = false) {
     if (ctrl.signal.aborted || capacityAbortController !== ctrl) return
     capacityPools.value = res
   } catch (err: unknown) {
-    const e = err as { name?: string; code?: string }
-    if (e?.name === 'AbortError' || e?.code === 'ERR_CANCELED') return
+    if (ctrl.signal.aborted || capacityAbortController !== ctrl) return
     appStore.showError(extractApiErrorMessage(err, t('channelStatus.capacityPools.loadError')))
   } finally {
     if (capacityAbortController === ctrl) {
@@ -211,58 +230,18 @@ async function loadCapacityPools(silent = false) {
 
 async function refresh(silent = false) {
   if (unmounted) return
-  const version = ++refreshVersion
-  const [reloaded] = await Promise.all([reload(silent), loadCapacityPools(silent)])
-  if (!reloaded || !isCurrentRefresh(version)) return
-  // After base reload, refresh any cached detail records so non-7d availability
-  // values stay in sync without forcing the user to switch tabs again.
-  if (currentWindow.value !== '7d') {
-    await Promise.all(items.value.map(it => loadDetail(it.id, true, version)))
-  }
-}
-
-async function loadDetail(id: number, force = false, version?: number) {
-  const isActive = () => !unmounted && (version === undefined || isCurrentRefresh(version))
-  if (!isActive()) return
-  if (!force && detailCache[id]) return
-  // Ordinary window details survive refreshes (including 7d extra models).
-  // Only details owned by a refresh expire when that refresh is superseded.
-  const pending = pendingDetails.get(id)
-  if (!force && pending && (pending.version === undefined || isCurrentRefresh(pending.version))) {
-    return pending.promise
-  }
-  const request = { version, promise: Promise.resolve() }
-  pendingDetails.set(id, request)
-  const isCurrentDetail = () => isActive() && pendingDetails.get(id) === request
-  request.promise = (async () => {
-    try {
-      const detail = await fetchChannelMonitorDetail(id)
-      if (!isCurrentDetail()) return
-      detailCache[id] = detail
-    } catch (err: unknown) {
-      if (!isCurrentDetail()) return
-      appStore.showError(extractApiErrorMessage(err, t('channelStatus.detailLoadError')))
-    } finally {
-      if (pendingDetails.get(id) === request) pendingDetails.delete(id)
-    }
-  })()
-  return request.promise
-}
-
-async function ensureDetailsForWindow() {
-  const shouldLoadDetails = currentWindow.value !== '7d'
-    || items.value.some(it => (it.extra_models?.length ?? 0) > 0)
-  if (!shouldLoadDetails) return
-  await Promise.all(items.value.map(it => loadDetail(it.id)))
+  await Promise.all([reload(silent), loadCapacityPools(silent)])
 }
 
 // ── Handlers ──
-async function handleWindowChange(value: MonitorWindow) {
-  currentWindow.value = value
-  await ensureDetailsForWindow()
+
+function openGroup(row: UserGroupMonitorView) {
+  selectedGroup.value = row
+  showDetail.value = false
+  detailTarget.value = null
 }
 
-function openDetail(row: UserMonitorView) {
+function openDetail(row: UserGroupMonitorView['monitors'][number]) {
   detailTarget.value = row
   showDetail.value = true
 }
@@ -284,10 +263,6 @@ function positiveCount(value?: number | null): number {
   return Math.max(0, Math.round(value ?? 0))
 }
 
-watch(items, () => {
-  void ensureDetailsForWindow()
-})
-
 watch(
   () => appStore.cachedPublicSettings?.channel_monitor_enabled,
   (enabled) => {
@@ -296,19 +271,13 @@ watch(
   },
 )
 
-watch(accountShareChannelStatusVisible, (enabled) => {
-  if (enabled) {
-    void loadCapacityPools(false)
-  } else {
-    if (capacityAbortController) capacityAbortController.abort()
-    capacityPools.value = null
-    capacityLoading.value = false
-  }
+watch(accountShareChannelStatusVisible, () => {
+  void loadCapacityPools()
 })
 
 onMounted(() => {
-  void reload(false)
-  void loadCapacityPools(false)
+  void reload()
+  void loadCapacityPools()
   if (appStore.cachedPublicSettings?.channel_monitor_enabled !== false) {
     autoRefresh.setEnabled(true)
   }
@@ -316,7 +285,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   unmounted = true
-  refreshVersion++
   if (abortController) abortController.abort()
   if (capacityAbortController) capacityAbortController.abort()
 })

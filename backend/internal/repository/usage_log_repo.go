@@ -96,6 +96,8 @@ var usageLogInsertArgTypes = [...]string{
 	"numeric",     // account_stats_cost
 	"text",        // media_type
 	"timestamptz", // created_at
+	"integer",     // observed_cache_read_tokens
+	"integer",     // observed_cache_input_tokens
 }
 
 const rawUsageLogModelColumn = "model"
@@ -874,14 +876,16 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 			billing_mode,
 			account_stats_cost,
 			media_type,
-			created_at
+			created_at,
+			observed_cache_read_tokens,
+			observed_cache_input_tokens
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9,
 			$10, $11,
 			$12, $13, $14, $15,
 			$16, $17, $18, $19,
 			$20, $21, $22, $23, $24, $25,
-			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58
+			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60
 		)
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
 		RETURNING id, created_at, user_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, actual_cost
@@ -902,7 +906,7 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 			)
 			SELECT
 				user_id,
-				(created_at AT TIME ZONE $59)::date AS usage_date,
+				(created_at AT TIME ZONE $61)::date AS usage_date,
 				1 AS requests,
 				COALESCE(input_tokens, 0) AS input_tokens,
 				COALESCE(output_tokens, 0) AS output_tokens,
@@ -911,8 +915,8 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 				COALESCE(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens, 0) AS tokens,
 				actual_cost,
 				CASE
-					WHEN EXTRACT(HOUR FROM created_at AT TIME ZONE $59) >= 0
-						AND EXTRACT(HOUR FROM created_at AT TIME ZONE $59) < 6 THEN 1
+					WHEN EXTRACT(HOUR FROM created_at AT TIME ZONE $61) >= 0
+						AND EXTRACT(HOUR FROM created_at AT TIME ZONE $61) < 6 THEN 1
 					ELSE 0
 				END AS night_requests,
 				NOW() AS updated_at
@@ -1421,7 +1425,9 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 			billing_mode,
 			account_stats_cost,
 			media_type,
-			created_at
+			created_at,
+			observed_cache_read_tokens,
+			observed_cache_input_tokens
 		) AS (VALUES `)
 
 	args := make([]any, 0, len(keys)*(len(usageLogInsertArgTypes)+1))
@@ -1510,7 +1516,9 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 				billing_mode,
 				account_stats_cost,
 				media_type,
-				created_at
+				created_at,
+				observed_cache_read_tokens,
+				observed_cache_input_tokens
 			)
 			SELECT
 				user_id,
@@ -1570,7 +1578,9 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 				billing_mode,
 				account_stats_cost,
 				media_type,
-				created_at
+				created_at,
+				observed_cache_read_tokens,
+				observed_cache_input_tokens
 			FROM input
 			ON CONFLICT (request_id, api_key_id) DO NOTHING
 			RETURNING request_id, api_key_id, id, created_at, user_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, actual_cost
@@ -1735,7 +1745,9 @@ func buildUsageLogBestEffortInsertQueryInternal(preparedList []usageLogInsertPre
 			billing_mode,
 			account_stats_cost,
 			media_type,
-			created_at
+			created_at,
+			observed_cache_read_tokens,
+			observed_cache_input_tokens
 		) AS (VALUES `)
 
 	argSize := len(preparedList) * len(usageLogInsertArgTypes)
@@ -1833,7 +1845,9 @@ func buildUsageLogBestEffortInsertQueryInternal(preparedList []usageLogInsertPre
 			billing_mode,
 			account_stats_cost,
 			media_type,
-			created_at
+			created_at,
+			observed_cache_read_tokens,
+			observed_cache_input_tokens
 		)
 		SELECT
 			user_id,
@@ -1893,7 +1907,9 @@ func buildUsageLogBestEffortInsertQueryInternal(preparedList []usageLogInsertPre
 			billing_mode,
 			account_stats_cost,
 			media_type,
-			created_at
+			created_at,
+			observed_cache_read_tokens,
+			observed_cache_input_tokens
 		FROM input
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
 		RETURNING request_id, api_key_id, id, created_at, user_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, actual_cost
@@ -2050,14 +2066,16 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 			billing_mode,
 			account_stats_cost,
 			media_type,
-			created_at
+			created_at,
+			observed_cache_read_tokens,
+			observed_cache_input_tokens
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9,
 			$10, $11,
 			$12, $13, $14, $15,
 			$16, $17, $18, $19,
 			$20, $21, $22, $23, $24, $25,
-			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58
+			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60
 		)
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
 		RETURNING id, created_at, user_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, actual_cost
@@ -2078,7 +2096,7 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 			)
 			SELECT
 				user_id,
-				(created_at AT TIME ZONE $59)::date AS usage_date,
+				(created_at AT TIME ZONE $61)::date AS usage_date,
 				1 AS requests,
 				COALESCE(input_tokens, 0) AS input_tokens,
 				COALESCE(output_tokens, 0) AS output_tokens,
@@ -2087,8 +2105,8 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 				COALESCE(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens, 0) AS tokens,
 				actual_cost,
 				CASE
-					WHEN EXTRACT(HOUR FROM created_at AT TIME ZONE $59) >= 0
-						AND EXTRACT(HOUR FROM created_at AT TIME ZONE $59) < 6 THEN 1
+					WHEN EXTRACT(HOUR FROM created_at AT TIME ZONE $61) >= 0
+						AND EXTRACT(HOUR FROM created_at AT TIME ZONE $61) < 6 THEN 1
 					ELSE 0
 				END AS night_requests,
 				NOW() AS updated_at
@@ -2221,6 +2239,8 @@ func prepareUsageLogInsert(log *service.UsageLog) usageLogInsertPrepared {
 			log.AccountStatsCost, // account_stats_cost
 			mediaType,
 			createdAt,
+			log.ObservedCacheReadTokens,
+			log.ObservedCacheInputTokens,
 		},
 	}
 }

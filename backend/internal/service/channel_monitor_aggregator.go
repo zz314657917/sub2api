@@ -49,12 +49,7 @@ func (s *ChannelMonitorService) BatchMonitorStatusSummary(
 }
 
 // ListUserView 用户只读视图：列出所有 enabled 监控的概览。
-// 使用批量聚合接口避免 N+1：
-//
-//	1 次查 monitors；
-//	1 次批量 latest（含 ping_latency_ms）；
-//	1 次批量 7d availability；
-//	1 次批量 timeline（主模型最近 N 条）。
+// 探测摘要和时间线按监控批量读取；真实流量另按显式绑定的业务渠道批量读取，跨观看者缓存。
 func (s *ChannelMonitorService) ListUserView(ctx context.Context) ([]*UserMonitorView, error) {
 	monitors, err := s.repo.ListEnabled(ctx)
 	if err != nil {
@@ -68,11 +63,16 @@ func (s *ChannelMonitorService) ListUserView(ctx context.Context) ([]*UserMonito
 	summaries := s.BatchMonitorStatusSummary(ctx, ids, primaryByID, extrasByID)
 	latestMap := s.batchLatest(ctx, ids)
 	timelineMap := s.batchTimeline(ctx, ids, primaryByID)
+	traffic := s.batchTrafficMetrics(ctx, monitors)
 
 	views := make([]*UserMonitorView, 0, len(monitors))
 	for _, m := range monitors {
 		primaryLatest := pickLatest(latestMap[m.ID], m.PrimaryModel)
-		views = append(views, buildUserViewFromSummary(m, summaries[m.ID], primaryLatest, timelineMap[m.ID]))
+		view := buildUserViewFromSummary(m, summaries[m.ID], primaryLatest, timelineMap[m.ID])
+		if m.TrafficChannelID != nil {
+			view.TrafficMetrics = traffic[*m.TrafficChannelID]
+		}
+		views = append(views, view)
 	}
 	return views, nil
 }

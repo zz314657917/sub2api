@@ -29,9 +29,10 @@ describe('monitor provider icons and public quota projection', () => {
       account_id: 98765,
     } as UserMonitorView
     const wrapper = mount(MonitorCard, {
-      props: { item, window: '7d', availabilityValue: 99, countdownSeconds: 10 },
+      props: { item, window: '7d', countdownSeconds: 10 },
       global: { stubs: { MonitorTimeline: true } },
     })
+    expect(wrapper.getComponent(ProviderIcon).props('provider')).toBe('antigravity')
     expect(wrapper.text()).toContain('monitorCommon.checkMode.quota')
     expect(wrapper.text()).not.toContain('private-plan')
     expect(wrapper.text()).not.toContain('123.45')

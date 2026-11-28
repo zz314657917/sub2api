@@ -1,14 +1,7 @@
 <template>
   <AppLayout>
-    <div class="user-dashboard-page">
-      <div class="dashboard-page-heading">
-        <div>
-          <p class="dashboard-eyebrow">{{ t('dashboard.console.workspace') }}</p>
-          <h1>{{ t('dashboard.title') }}</h1>
-          <p>{{ t('dashboard.welcomeMessage') }}</p>
-        </div>
-        <UserDashboardSetupGuide @setup="quickSetupOpen = true" />
-      </div>
+    <div class="user-dashboard-page" :class="{ 'dashboard-monitor-entry': openChannelStatus }">
+      <div class="dashboard-main-column">
       <div v-if="loading" class="dashboard-loading-state">
         <LoadingSpinner />
       </div>
@@ -18,9 +11,8 @@
           {{ t('dashboard.console.retry') }}
         </button>
       </div>
-      <template v-else-if="stats">
-        <UserDashboardStats :stats="stats" :balance="user?.balance" />
-
+      <UserDashboardStats v-else-if="stats" :stats="stats" :balance="user?.balance" />
+      <div v-if="!loading && !statsError && stats" class="dashboard-report-body">
         <UserDashboardCharts
           v-model:startDate="startDate"
           v-model:endDate="endDate"
@@ -32,57 +24,44 @@
           @dateRangeChange="loadRangeData"
           @retry="loadCharts"
         />
-        <div class="dashboard-analytics-grid">
+        <div v-if="stats.total_requests || loadingModels || modelsError || modelData.length" class="dashboard-panel min-w-0">
+          <UserDashboardActivity v-if="stats.total_requests > 0" />
           <UserDashboardModels
             :models="modelData"
+            :start-date="startDate"
+            :end-date="endDate"
             :loading="loadingModels"
             :error="modelsError"
             @retry="loadModels"
           />
-          <UserDashboardTokenTrend
-            :trend="trendData"
-            :loading="loadingCharts"
-            :error="chartsError"
-            @retry="loadCharts"
-          />
         </div>
-        <div class="dashboard-section-heading">
-          <h2 id="dashboard-detailed-stats">{{ t('dashboard.console.detailedStats') }}</h2>
-          <p>{{ t('dashboard.console.performanceDescription') }}</p>
-        </div>
-        <UserDashboardPerformanceStats :stats="stats" />
-        <UserDashboardPlatformBreakdown :stats="stats" />
-
-        <div class="dashboard-secondary-grid">
-          <UserDashboardRecentUsage
-            :data="recentUsage"
-            :loading="loadingUsage"
-            :error="usageError"
-            :start-date="startDate"
-            :end-date="endDate"
-            @retry="loadRecent"
-          />
-          <UserDashboardQuickActions />
-        </div>
-
-        <div
-          v-if="accountShareEnabled && accountUsageError"
-          class="dashboard-panel dashboard-chart-state"
-          role="alert"
-        >
-          <p>{{ t('dashboard.console.accountLoadError') }}</p>
-          <button type="button" class="btn btn-secondary" @click="loadAccountUsage">
-            {{ t('dashboard.console.retry') }}
-          </button>
-        </div>
-        <UserDashboardAccountUsage
-          v-if="accountShareEnabled && !accountUsageError"
-          :summary="accountUsageSummary"
-          :loading="loadingAccountUsage"
-          :start-date="startDate"
-          :end-date="endDate"
+        <section aria-labelledby="dashboard-detailed-stats">
+          <h2 id="dashboard-detailed-stats" class="dashboard-panel-title">{{ t('dashboard.console.detailedStats') }}</h2>
+          <div class="dashboard-details-body">
+            <UserDashboardPerformanceStats :stats="stats" />
+            <UserDashboardPlatformBreakdown :stats="stats" />
+            <div v-if="accountShareEnabled && accountUsageError" class="dashboard-panel dashboard-chart-state" role="alert">
+              <p>{{ t('dashboard.console.accountLoadError') }}</p>
+              <button type="button" class="btn btn-secondary" @click="loadAccountUsage">{{ t('dashboard.console.retry') }}</button>
+            </div>
+            <UserDashboardAccountUsage
+              v-else-if="accountShareEnabled"
+              :summary="accountUsageSummary"
+              :loading="loadingAccountUsage"
+              :start-date="startDate"
+              :end-date="endDate"
+            />
+          </div>
+        </section>
+      </div>
+      </div>
+      <aside class="dashboard-side-column">
+        <UserDashboardSetupGuide @setup="quickSetupOpen = true" />
+        <UserDashboardChannelStatus
+          v-if="appStore.cachedPublicSettings && appStore.cachedPublicSettings.channel_monitor_enabled !== false"
+          class="dashboard-channel-rail"
         />
-      </template>
+      </aside>
     </div>
     <UserApiKeyOnboardingDialog
       :key="user?.id"
@@ -111,20 +90,18 @@ import { welfareAPI } from '@/api/welfare'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import UserDashboardSetupGuide from '@/components/user/dashboard/UserDashboardSetupGuide.vue'
+import UserDashboardChannelStatus from '@/components/user/dashboard/UserDashboardChannelStatus.vue'
 import UserDashboardStats from '@/components/user/dashboard/UserDashboardStats.vue'
 import UserDashboardPerformanceStats from '@/components/user/dashboard/UserDashboardPerformanceStats.vue'
 import UserDashboardCharts from '@/components/user/dashboard/UserDashboardCharts.vue'
+import UserDashboardActivity from '@/components/user/dashboard/UserDashboardActivity.vue'
 import UserDashboardModels from '@/components/user/dashboard/UserDashboardModels.vue'
-import UserDashboardTokenTrend from '@/components/user/dashboard/UserDashboardTokenTrend.vue'
 import { calendarRange } from '@/components/user/dashboard/dashboardRange'
 import UserDashboardPlatformBreakdown from '@/components/user/dashboard/UserDashboardPlatformBreakdown.vue'
 import UserDashboardAccountUsage from '@/components/user/dashboard/UserDashboardAccountUsage.vue'
-import UserDashboardRecentUsage from '@/components/user/dashboard/UserDashboardRecentUsage.vue'
-import UserDashboardQuickActions from '@/components/user/dashboard/UserDashboardQuickActions.vue'
 import UserApiKeyOnboardingDialog from '@/components/user/dashboard/UserApiKeyOnboardingDialog.vue'
 import type {
   TrendDataPoint,
-  UsageLog,
   UserAccountUsageSummary,
   WelfareNewUserTrial,
   ModelStat
@@ -132,6 +109,8 @@ import type {
 
 const API_KEY_ONBOARDING_SKIP_DAYS = 7
 const API_KEY_ONBOARDING_SKIP_MS = API_KEY_ONBOARDING_SKIP_DAYS * 24 * 60 * 60 * 1000
+
+const props = defineProps<{ openChannelStatus?: boolean }>()
 
 const router = useRouter()
 const { t } = useI18n()
@@ -144,18 +123,15 @@ const accountShareEnabled = computed(
 
 const stats = ref<UserStatsType | null>(null)
 const loading = ref(false)
-const loadingUsage = ref(false)
 const loadingCharts = ref(false)
 const loadingAccountUsage = ref(false)
 const loadingModels = ref(false)
 const statsError = ref(false)
 const chartsError = ref(false)
 const modelsError = ref(false)
-const usageError = ref(false)
 const accountUsageError = ref(false)
 const modelData = ref<ModelStat[]>([])
 const trendData = ref<TrendDataPoint[]>([])
-const recentUsage = ref<UsageLog[]>([])
 const accountUsageSummary = ref<UserAccountUsageSummary | null>(null)
 const apiKeyOnboardingDismissed = ref(false)
 const quickSetupOpen = ref(false)
@@ -169,12 +145,10 @@ const userTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || u
 // Separate generations prevent old responses (including errors/finalizers) replacing a new range.
 let chartGeneration = 0
 let modelGeneration = 0
-let recentGeneration = 0
 let accountGeneration = 0
 onBeforeUnmount(() => {
   chartGeneration++
   modelGeneration++
-  recentGeneration++
   accountGeneration++
 })
 
@@ -237,28 +211,6 @@ const loadModels = async () => {
   }
 }
 
-const loadRecent = async () => {
-  const generation = ++recentGeneration
-  loadingUsage.value = true
-  usageError.value = false
-  recentUsage.value = []
-  try {
-    const res = await usageAPI.query({
-      start_date: startDate.value,
-      end_date: endDate.value,
-      timezone: userTimezone(),
-      page: 1,
-      page_size: 5
-    })
-    if (generation === recentGeneration) recentUsage.value = res.items.slice(0, 5)
-  } catch (error) {
-    if (generation === recentGeneration) usageError.value = true
-    console.error('Failed to load recent usage:', error)
-  } finally {
-    if (generation === recentGeneration) loadingUsage.value = false
-  }
-}
-
 const loadAccountUsage = async () => {
   const generation = ++accountGeneration
   accountUsageSummary.value = null
@@ -274,19 +226,18 @@ const loadAccountUsage = async () => {
       end_date: endDate.value,
       timezone: userTimezone()
     })
-    if (generation === accountGeneration)
-      accountUsageSummary.value = accountShareEnabled.value ? summary : null
+    if (generation === accountGeneration) accountUsageSummary.value = summary
   } catch (error) {
-    console.error('Failed to load account usage summary:', error)
-    if (generation === accountGeneration) accountUsageError.value = true
+    if (generation === accountGeneration) {
+      console.error('Failed to load account usage summary:', error)
+      accountUsageError.value = true
+    }
   } finally {
     if (generation === accountGeneration) loadingAccountUsage.value = false
   }
 }
 
-watch(accountShareEnabled, () => {
-  void loadAccountUsage()
-})
+watch(accountShareEnabled, loadAccountUsage, { flush: 'sync' })
 
 const loadWelfareTrial = async () => {
   if (user.value?.role === 'admin') {
@@ -306,8 +257,7 @@ const loadWelfareTrial = async () => {
 const loadRangeData = () => {
   loadCharts()
   loadModels()
-  loadRecent()
-  loadAccountUsage()
+  if (accountShareEnabled.value) loadAccountUsage()
 }
 
 const refreshAll = () => {
@@ -324,7 +274,7 @@ const showApiKeyOnboarding = computed(() => {
   return Boolean(
     user.value?.role !== 'admin' &&
       (quickSetupOpen.value ||
-        (stats.value && stats.value.total_requests === 0 && !apiKeyOnboardingDismissed.value))
+        (!props.openChannelStatus && stats.value && stats.value.total_requests === 0 && !apiKeyOnboardingDismissed.value))
   )
 })
 

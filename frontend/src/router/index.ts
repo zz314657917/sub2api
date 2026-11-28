@@ -201,6 +201,7 @@ const routes: RouteRecordRaw[] = [
     path: '/dashboard',
     name: 'Dashboard',
     component: () => import('@/views/user/DashboardView.vue'),
+    props: route => ({ openChannelStatus: route.query.section === 'monitor' }),
     meta: {
       requiresAuth: true,
       requiresAdmin: false,
@@ -610,13 +611,7 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/monitor',
     name: 'ChannelStatus',
-    component: () => import('@/views/user/ChannelStatusView.vue'),
-    meta: {
-      requiresAuth: true,
-      requiresAdmin: false,
-      title: 'Channel Status',
-      titleKey: 'nav.channelStatus'
-    }
+    redirect: to => ({ name: 'Dashboard', query: { ...to.query, section: 'monitor' } })
   },
   {
     path: '/admin/subscriptions',

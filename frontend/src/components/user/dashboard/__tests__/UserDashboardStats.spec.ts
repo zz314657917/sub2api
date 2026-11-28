@@ -26,7 +26,7 @@ describe('UserDashboardStats', () => {
     settings.payment_enabled = true
     settings.isSimpleMode = false
   })
-  it('shows balance, actual server-day spend, today tokens and active keys without fabricated rates', () => {
+  it('shows balance, actual server-day spend and today tokens without key counts or fabricated rates', () => {
     const wrapper = mount(UserDashboardStats, {
       props: {
         balance: 8.25,
@@ -39,9 +39,9 @@ describe('UserDashboardStats', () => {
           total_api_keys: 3
         } as Stats
       },
-      global: { stubs: { Icon: true, RouterLink: true } }
+      global: { stubs: { Icon: true, RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } }
     })
-    expect(wrapper.findAll('.dashboard-stat-card')).toHaveLength(4)
+    expect(wrapper.findAll('.dashboard-stat-card')).toHaveLength(3)
     const cards = wrapper.findAll('.dashboard-stat-card')
     expect(cards[0].text()).toContain('✪ 8.25')
     expect(cards[1].text()).toContain('✪ 0.00')
@@ -51,9 +51,9 @@ describe('UserDashboardStats', () => {
     expect(cards[2].text()).toContain(new Intl.NumberFormat(undefined, {
       notation: 'compact', maximumFractionDigits: 1
     }).format(17600))
-    expect(cards[2].text()).toContain('dashboard.console.serverDayTokens')
-    expect(cards[2].text()).not.toContain('dashboard.todayRequests')
-    expect(cards[3].text()).toContain('2')
+    expect(cards[2].text()).toContain('dashboard.todayRequests · 12')
+    expect(wrapper.find('a[href="/keys"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('2 / 3')
     expect(wrapper.text()).not.toContain('%')
     expect(wrapper.text()).not.toContain('trendStable')
   })

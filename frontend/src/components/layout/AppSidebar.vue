@@ -554,8 +554,10 @@ function buildSelfNavItems(withDashboard: boolean): NavItem[] {
   const usageStatusItems: NavItem[] = [
     { path: '/leaderboard', label: t('nav.leaderboard'), icon: TrophyIcon, hideInSimpleMode: true, featureFlag: flagLeaderboard },
     { path: '/available-channels', label: t('nav.availableChannels'), icon: ChannelIcon, hideInSimpleMode: true, featureFlag: flagAvailableChannels },
-    { path: '/monitor', label: t('nav.channelStatus'), icon: SignalIcon, featureFlag: flagChannelMonitor },
   ]
+  if (!withDashboard) {
+    usageStatusItems.push({ path: '/dashboard?section=monitor', label: t('nav.channelStatus'), icon: SignalIcon, featureFlag: flagChannelMonitor })
+  }
   const primarySelfItems: NavItem[] = [
     { path: '/chat-images', label: t('nav.chatImageCreator'), icon: ChatIcon, hideInSimpleMode: true, openInNewTab: true, action: 'studioBridgeLaunch' },
     { path: '/keys', label: t('nav.apiKeys'), icon: KeyIcon },
@@ -597,7 +599,7 @@ const userNavSections = computed(() => {
   const groups = [
     { key: 'workspace', label: t('nav.consoleWorkspace'), paths: ['/dashboard', '/keys', '/usage', '/chat-images', '/pelican-tests'] },
     { key: 'billing', label: t('nav.consoleBilling'), paths: ['/purchase', '/group-buy', '/welfare', '/affiliate'] },
-    { key: 'account', label: t('nav.consoleAccount'), paths: ['/tickets', '/leaderboard', '/available-channels', '/monitor', '/my-accounts', '/profile'] },
+    { key: 'account', label: t('nav.consoleAccount'), paths: ['/tickets', '/leaderboard', '/available-channels', '/my-accounts', '/profile'] },
     { key: 'custom', label: t('nav.consoleMore'), paths: [] as string[] },
   ]
   const known = new Set(groups.flatMap(group => group.paths))
@@ -1024,6 +1026,10 @@ function stopCafeAvailableBadgeRefreshTimer(): void {
 }
 
 function isActive(path: string, exact = false): boolean {
+  if (path.includes('?')) {
+    const target = router.resolve(path)
+    return route.path === target.path && Object.entries(target.query).every(([key, value]) => route.query[key] === value)
+  }
   if (exact) return route.path === path
   return route.path === path || route.path.startsWith(path + '/')
 }

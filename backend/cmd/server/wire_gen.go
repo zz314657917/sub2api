@@ -188,7 +188,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	cnProviderQuotaService := service.NewCNProviderQuotaService(accountRepository, proxyRepository, httpUpstream, configConfig)
 	cnProviderBalanceService := service.NewCNProviderBalanceService(accountRepository, proxyRepository, httpUpstream, configConfig)
 	channelMonitorService := service.ProvideChannelMonitorService(channelMonitorRepository, secretEncryptor, accountUsageService, cnProviderQuotaService, cnProviderBalanceService, accountRepository, configConfig)
-	channelMonitorUserHandler := handler.NewChannelMonitorUserHandler(channelMonitorService, settingService)
+	channelMonitorUserHandler := handler.NewChannelMonitorUserHandler(channelMonitorService, settingService, apiKeyService)
 	imageCreatorRepository := repository.NewImageCreatorRepository(db)
 	imageCreatorService := service.ProvideImageCreatorService(imageCreatorRepository, apiKeyService, membershipService, configConfig, backupObjectStoreFactory)
 	imageCreatorHandler := handler.NewImageCreatorHandler(imageCreatorService)

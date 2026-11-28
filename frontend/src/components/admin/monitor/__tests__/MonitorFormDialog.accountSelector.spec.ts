@@ -31,6 +31,7 @@ vi.mock('@/api/admin', () => ({
     channelMonitorTemplate: {
       list: listTemplates,
     },
+    channels: { list: () => Promise.resolve({ items: [{ id: 42, name: 'primary' }, { id: 55, name: 'Business' }], total: 2 }) },
     accounts: {
       list: (...args: unknown[]) => accountsList(...args),
       getById: (...args: unknown[]) => accountsGetById(...args),
@@ -95,6 +96,7 @@ function makeMonitor(overrides: Partial<ChannelMonitor> = {}): ChannelMonitor {
     body_override: null,
     check_mode: 'probe',
     account_id: null,
+    traffic_channel_id: null,
     ...overrides,
   }
 }
@@ -157,6 +159,33 @@ describe('MonitorFormDialog linked account selector', () => {
     accountsGetById.mockReset()
     monitorCreate.mockReset().mockResolvedValue({})
     monitorUpdate.mockReset().mockResolvedValue({})
+  })
+
+  it('never infers a traffic channel from a matching monitor ID or name; links only the selected channel', async () => {
+    const wrapper = mountDialog(makeMonitor())
+    await flushPromises()
+    const button = wrapper.get('[data-testid="monitor-traffic-channel"] button')
+    expect(button.text()).toContain('trafficChannelNone')
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    await flushPromises()
+    expect(monitorUpdate.mock.calls[0][1]).not.toHaveProperty('traffic_channel_id')
+    await button.trigger('click')
+    clickOption(document.body.querySelector<HTMLElement>('.select-dropdown-portal')!, 'Business (#55)')
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    await flushPromises()
+    expect(monitorUpdate).toHaveBeenLastCalledWith(42, expect.objectContaining({ traffic_channel_id: 55 }))
+  })
+
+  it('prefills a bound channel and sends null to unlink it', async () => {
+    const wrapper = mountDialog(makeMonitor({ traffic_channel_id: 55 }))
+    await flushPromises()
+    const button = wrapper.get('[data-testid="monitor-traffic-channel"] button')
+    expect(button.text()).toContain('Business (#55)')
+    await button.trigger('click')
+    clickOption(document.body.querySelector<HTMLElement>('.select-dropdown-portal')!, 'trafficChannelNone')
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    await flushPromises()
+    expect(monitorUpdate).toHaveBeenCalledWith(42, expect.objectContaining({ traffic_channel_id: null }))
   })
 
   it('loads the first page of provider accounts when quota mode is enabled', async () => {
@@ -637,7 +666,7 @@ describe('MonitorFormDialog linked account selector', () => {
     ] })
     const wrapper = mountDialog(makeMonitor({ api_mode: 'responses' }))
     await flushPromises()
-    const picker = wrapper.findComponent({ name: 'Select' })
+    const picker = wrapper.get('details').getComponent({ name: 'Select' })
     expect(picker.props('options')).toEqual([
       expect.objectContaining({ value: '' }),
       expect.objectContaining({ value: '2', label: expect.stringContaining('responses-template') }),

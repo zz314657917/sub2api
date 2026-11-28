@@ -15,6 +15,7 @@ import (
 type ChannelMonitorUserHandler struct {
 	monitorService *service.ChannelMonitorService
 	settingService *service.SettingService
+	groupAccess    groupMonitorAccess
 }
 
 // NewChannelMonitorUserHandler 创建 handler。
@@ -22,10 +23,12 @@ type ChannelMonitorUserHandler struct {
 func NewChannelMonitorUserHandler(
 	monitorService *service.ChannelMonitorService,
 	settingService *service.SettingService,
+	apiKeyService *service.APIKeyService,
 ) *ChannelMonitorUserHandler {
 	return &ChannelMonitorUserHandler{
 		monitorService: monitorService,
 		settingService: settingService,
+		groupAccess:    apiKeyService,
 	}
 }
 
@@ -51,6 +54,7 @@ type channelMonitorUserListItem struct {
 	PrimaryPingLatencyMs *int                                 `json:"primary_ping_latency_ms"`
 	Availability7d       float64                              `json:"availability_7d"`
 	ExtraModels          []dto.ChannelMonitorExtraModelStatus `json:"extra_models"`
+	TrafficMetrics       *service.ChannelTrafficMetrics       `json:"traffic_metrics"`
 	Timeline             []channelMonitorUserTimelinePoint    `json:"timeline"`
 }
 
@@ -110,6 +114,7 @@ func userMonitorViewToItem(v *service.UserMonitorView) channelMonitorUserListIte
 		PrimaryLatencyMs:     v.PrimaryLatencyMs,
 		PrimaryPingLatencyMs: v.PrimaryPingLatencyMs,
 		Availability7d:       v.Availability7d,
+		TrafficMetrics:       v.TrafficMetrics,
 		ExtraModels:          extras,
 		Timeline:             timeline,
 	}

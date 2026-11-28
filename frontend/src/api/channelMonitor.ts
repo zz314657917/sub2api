@@ -32,6 +32,10 @@ export interface UserMonitorView {
   primary_latency_ms: number | null
   primary_ping_latency_ms: number | null
   availability_7d: number
+  traffic_metrics?: Partial<Record<'7d' | '15d' | '30d', {
+    avg_first_token_ms: number | null
+    cache_read_pct: number | null
+  }>> | null
   extra_models: UserMonitorExtraModel[]
   timeline: MonitorTimelinePoint[]
 }
@@ -76,9 +80,48 @@ export async function status(id: number): Promise<UserMonitorDetail> {
   return data
 }
 
+export type GroupMonitorStatus = 'operational' | 'partial' | 'failed' | 'unknown' | 'unmonitored'
+
+export interface UserGroupMonitorView {
+  group_id: number
+  name: string
+  platform: import('@/types').GroupPlatform
+  subscription_type: import('@/types').SubscriptionType
+  rate_multiplier: number
+  user_rate_multiplier: number | null
+  peak_rate_enabled: boolean
+  peak_start: string
+  peak_end: string
+  peak_rate_multiplier: number
+  status: GroupMonitorStatus
+  timeline: { start_at: string; end_at: string; status: GroupMonitorStatus }[]
+  monitors: { monitor_id: number; name: string; traffic_channel_id: number }[]
+  traffic_metrics: UserMonitorView['traffic_metrics']
+}
+
+export interface UserGroupMonitorListResponse {
+  as_of: string
+  bucket_seconds: number
+  items: UserGroupMonitorView[]
+}
+
+export async function listGroups(options?: { signal?: AbortSignal }): Promise<UserGroupMonitorListResponse> {
+  const { data } = await apiClient.get<UserGroupMonitorListResponse>('/channel-monitors/groups', {
+    signal: options?.signal,
+  })
+  return data
+}
+
+export async function groupMonitorStatus(groupId: number, monitorId: number): Promise<UserMonitorDetail> {
+  const { data } = await apiClient.get<UserMonitorDetail>(`/channel-monitors/groups/${groupId}/monitors/${monitorId}/status`)
+  return data
+}
+
 export const channelMonitorUserAPI = {
   list,
   status,
+  listGroups,
+  groupMonitorStatus,
 }
 
 export default channelMonitorUserAPI

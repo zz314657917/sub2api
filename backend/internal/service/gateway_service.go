@@ -484,6 +484,7 @@ type AccountSelectionResult struct {
 
 // ClaudeUsage 表示Claude API返回的usage信息
 type ClaudeUsage struct {
+	observedCache            observedCacheUsage
 	InputTokens              int `json:"input_tokens"`
 	OutputTokens             int `json:"output_tokens"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
@@ -5979,6 +5980,7 @@ func (s *GatewayService) parseSSEUsagePassthrough(data string, usage *ClaudeUsag
 	if parsed.Get("type").String() == "message_start" {
 		usageNode = parsed.Get("message.usage")
 	}
+	usage.observedCache.observeClaude(usageNode)
 	normalizeAnthropicCompatiblePromptUsage(usageNode, usage)
 }
 
@@ -6068,6 +6070,7 @@ func parseClaudeUsageFromResponseBody(body []byte) *ClaudeUsage {
 			usage.CacheReadInputTokens = int(cached)
 		}
 	}
+	usage.observedCache.observeClaude(usageNode)
 	normalizeAnthropicCompatiblePromptUsage(usageNode, usage)
 	return usage
 }
@@ -8092,6 +8095,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			}
 		}
 
+		if eventType == "message_start" || eventType == "message_delta" {
+			usage.observedCache.observeClaudeEvent(dataLine)
+		}
 		// 兼容 Kimi cached_tokens → cache_read_input_tokens
 		if eventType == "message_start" {
 			if msg, ok := event["message"].(map[string]any); ok {
@@ -8646,6 +8652,7 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 		return nil, fmt.Errorf("parse response: %w", err)
 	}
 
+	response.Usage.observedCache.observeClaude(gjson.GetBytes(body, "usage"))
 	// 解析嵌套的 cache_creation 对象中的 5m/1h 明细
 	cc5m := gjson.GetBytes(body, "usage.cache_creation.ephemeral_5m_input_tokens")
 	cc1h := gjson.GetBytes(body, "usage.cache_creation.ephemeral_1h_input_tokens")
@@ -10295,6 +10302,7 @@ func (s *GatewayService) buildRecordUsageLog(
 		CreatedAt:             time.Now(),
 	}
 	billingMode := resolveUsageLogBillingMode(result.ImageCount, cost)
+	result.Usage.observedCache.attach(usageLog)
 	usageLog.RateMultiplier = usageRateMultiplier(billingMode, result.ImageCount, tokenMultiplier, perRequestMultiplier, imageMultiplier)
 	if billingMode == string(BillingModeImage) || (billingMode == string(BillingModePerRequest) && result.ImageCount > 0) {
 		usageLog.BillingTier = optionalTrimmedStringPtr(ImageBillingTierWithQuality(result.ImageSize, result.ImageQuality))

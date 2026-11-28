@@ -43,6 +43,7 @@ function makeRow(overrides: Partial<ChannelMonitor> = {}): ChannelMonitor {
     body_override: null,
     check_mode: 'quota',
     account_id: 5,
+    traffic_channel_id: null,
     ...overrides,
   }
 }

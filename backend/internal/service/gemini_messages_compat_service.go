@@ -3278,6 +3278,7 @@ func extractGeminiUsage(data []byte) *ClaudeUsage {
 	// 但 Claude 的 input_tokens 不包含 cache_read_input_tokens，需要减去
 	cacheReadTokens := int(cached.Int())
 	return &ClaudeUsage{
+		observedCache:        observedInclusiveUsage(usage, []string{"promptTokenCount"}, []string{"cachedContentTokenCount"}),
 		InputTokens:          max(int(prompt.Int())-cacheReadTokens, 0),
 		OutputTokens:         int(cand.Int()) + int(thoughts.Int()),
 		CacheReadInputTokens: cacheReadTokens,

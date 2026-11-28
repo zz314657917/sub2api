@@ -267,6 +267,8 @@ func RegisterUserRoutes(
 		monitors := authenticated.Group("/channel-monitors")
 		{
 			monitors.GET("", h.ChannelMonitor.List)
+			monitors.GET("/groups", h.ChannelMonitor.ListGroups)
+			monitors.GET("/groups/:group_id/monitors/:monitor_id/status", h.ChannelMonitor.GetGroupMonitorStatus)
 			monitors.GET("/:id/status", h.ChannelMonitor.GetStatus)
 		}
 	}

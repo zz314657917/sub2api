@@ -11,6 +11,12 @@
         <input v-model="form.name" type="text" required class="input" :placeholder="t('admin.channelMonitor.form.namePlaceholder')" />
       </div>
 
+      <div data-testid="monitor-traffic-channel">
+        <label class="input-label">{{ t('admin.channelMonitor.form.trafficChannel') }}</label>
+        <Select v-model="form.traffic_channel_id" :options="trafficChannelOptions" :disabled="trafficChannelsLoading || trafficChannelsFailed" :placeholder="t('admin.channelMonitor.form.trafficChannelNone')" />
+        <p class="mt-1 text-xs text-gray-400">{{ t(trafficChannelsFailed ? 'admin.channelMonitor.form.trafficChannelLoadError' : 'admin.channelMonitor.form.trafficChannelHint') }}</p>
+      </div>
+
       <!-- 检测模式：probe（探活）/ quota（仅配额）/ quota_probe（探活+配额） -->
       <div>
         <label class="input-label">{{ t('admin.channelMonitor.form.checkMode') }}</label>
@@ -331,6 +337,7 @@ interface MonitorForm {
   api_mode: APIMode
   check_mode: CheckMode
   account_id: number | null
+  traffic_channel_id: number | null
   endpoint: string
   api_key: string
   primary_model: string
@@ -352,6 +359,7 @@ const form = reactive<MonitorForm>({
   api_mode: API_MODE_CHAT_COMPLETIONS,
   check_mode: CHECK_MODE_PROBE,
   account_id: null,
+  traffic_channel_id: null,
   endpoint: '',
   api_key: '',
   primary_model: '',
@@ -374,6 +382,39 @@ const usesProbePart = computed(() => form.check_mode !== CHECK_MODE_QUOTA)
 const maxJitterSeconds = computed<number>(() => Math.max(0, (form.interval_seconds || 0) - 15))
 
 let suppressFormWatchers = false
+
+// Use the admin channel catalog; never infer a link from the monitor name or ID.
+const trafficChannels = ref<{ id: number; name: string }[]>([])
+const trafficChannelsLoading = ref(false)
+const trafficChannelsFailed = ref(false)
+const trafficChannelOptions = computed(() => {
+  const items = trafficChannels.value.map(({ id, name }) => ({ value: id, label: `${name} (#${id})` }))
+  const selected = form.traffic_channel_id
+  if (selected != null && !items.some(item => item.value === selected)) items.unshift({ value: selected, label: `#${selected}` })
+  return [{ value: null, label: t('admin.channelMonitor.form.trafficChannelNone') }, ...items]
+})
+watch(() => props.show, async (show, _, onCleanup) => {
+  if (!show) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  trafficChannelsLoading.value = true
+  trafficChannelsFailed.value = false
+  trafficChannels.value = []
+  try {
+    const channels: { id: number; name: string }[] = []
+    for (let page = 1; ; page++) {
+      const { items, total } = await adminAPI.channels.list(page, 100, { sort_by: 'id', sort_order: 'asc' }, { signal: controller.signal })
+      if (controller.signal.aborted) return
+      channels.push(...items.map(({ id, name }) => ({ id, name })))
+      if (!items.length || channels.length >= total) break
+    }
+    trafficChannels.value = channels
+  } catch {
+    if (!controller.signal.aborted) trafficChannelsFailed.value = true
+  } finally {
+    if (!controller.signal.aborted) trafficChannelsLoading.value = false
+  }
+}, { immediate: true })
 
 // 可用模板列表（进入 dialog 时一次性拉取 cache；按 provider / api mode 过滤）。
 const templatesCache = ref<ChannelMonitorTemplate[]>([])
@@ -798,6 +839,7 @@ watch(() => form.api_mode, () => {
 function resetForm() {
   suppressFormWatchers = true
   form.name = ''
+  form.traffic_channel_id = null
   form.provider = PROVIDER_ANTHROPIC
   form.api_mode = API_MODE_CHAT_COMPLETIONS
   form.check_mode = CHECK_MODE_PROBE
@@ -826,6 +868,7 @@ function loadFromMonitor(m: ChannelMonitor) {
   form.api_mode = normalizeAPIMode(m.api_mode)
   form.check_mode = m.check_mode || CHECK_MODE_PROBE
   form.account_id = m.account_id ?? null
+  form.traffic_channel_id = m.traffic_channel_id ?? null
   form.endpoint = m.endpoint
   form.api_key = ''
   form.primary_model = m.primary_model
@@ -897,6 +940,7 @@ function buildPayload(): CreateParams {
     api_mode: form.provider === PROVIDER_OPENAI ? form.api_mode : API_MODE_CHAT_COMPLETIONS,
     check_mode: form.check_mode,
     account_id: usesQuotaMode.value ? form.account_id : null,
+    traffic_channel_id: form.traffic_channel_id,
     endpoint: usesProbePart.value ? form.endpoint.trim() : '',
     api_key: usesProbePart.value ? form.api_key.trim() : '',
     primary_model: usesProbePart.value ? form.primary_model.trim() : 'quota',
@@ -936,6 +980,7 @@ async function handleSubmit() {
     if (target) {
       const { api_key, ...rest } = buildPayload()
       const req: UpdateParams = { ...rest }
+      if ((target.traffic_channel_id ?? null) === form.traffic_channel_id) delete req.traffic_channel_id
       // Only send api_key if user typed a new value
       if (api_key) req.api_key = api_key
       // template_id=null 用 clear_template=true 明确告诉后端清空（pointer 语义）

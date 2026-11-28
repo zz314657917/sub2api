@@ -956,7 +956,7 @@ func TestExtractGeminiUsage(t *testing.T) {
 func TestGeminiStreamsPreserveUsageAfterEmptyMetadata(t *testing.T) {
 	const model = "gemini-2.5-flash"
 	const measured = `data: {"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":13,"cachedContentTokenCount":3,"candidatesTokenCount":4,"thoughtsTokenCount":1}}` + "\n\n"
-	wantMeasured := ClaudeUsage{InputTokens: 10, OutputTokens: 5, CacheReadInputTokens: 3}
+	wantMeasured := ClaudeUsage{InputTokens: 10, OutputTokens: 5, CacheReadInputTokens: 3, observedCache: observedCacheUsage{read: 3, input: 13}}
 	for _, tc := range []struct {
 		name, tail string
 		want       ClaudeUsage

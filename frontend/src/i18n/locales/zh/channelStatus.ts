@@ -1,5 +1,18 @@
 export default {
-    title: '渠道状态',
+    title: '分组状态',
+    summary: '共 {total} 个分组，{abnormal} 个非正常',
+    groups: {
+      name: '分组', history: '历史 · 20 格',
+      firstTokenHint: '最近 {window}，此分组真实请求平均首字耗时：{value}',
+      cacheHint: '最近 {window}，此分组真实请求缓存读取占比：{value}',
+      empty: '暂无可用分组', emptyHint: '此处仅显示当前账号可用于创建密钥的分组。',
+      viewChannels: '查看 {name} 的渠道', createKey: '为 {name} 创建密钥',
+      noMonitors: '该分组暂无启用的关联渠道监控，无法判断可用性。',
+      status: { operational: '正常', partial: '部分异常', failed: '不可用', unknown: '无监控样本', unmonitored: '未绑定监控' }
+    },
+    expand: '展开',
+    collapse: '收起',
+    retry: '重试',
     description: '查看渠道可用性、延迟和近期状态',
     monitorTitle: '渠道监控',
     monitorDescription: '按时间窗口查看可用率、延迟与最近探测记录。',
@@ -23,6 +36,14 @@ export default {
         highLatency: '高延迟',
         maintenance: '维护中'
       }
+    },
+    traffic: {
+      firstToken: '首字',
+      cache: '缓存',
+      firstTokenHint: '最近 {window}，系统经此渠道的真实请求平均首字耗时：{value}',
+      cacheHint: '最近 {window}，系统经此渠道的真实请求缓存读取占比：{value}',
+      noSamples: '无样本',
+      seconds: '{value}秒'
     },
     windowTab: {
       '7d': '7 天',

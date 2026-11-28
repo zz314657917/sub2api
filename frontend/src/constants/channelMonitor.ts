@@ -3,7 +3,7 @@
  *
  * Single source of truth for provider/status string values used by both the
  * admin (`views/admin/ChannelMonitorView.vue`) and user-facing
- * (`views/user/ChannelStatusView.vue`) screens, plus the shared composable
+ * dashboard channel status component, plus the shared composable
  * `useChannelMonitorFormat`.
  */
 
@@ -60,6 +60,8 @@ export const API_MODES: readonly APIMode[] = [
   API_MODE_CHAT_COMPLETIONS,
   API_MODE_RESPONSES,
 ]
+
+export const LIST_HISTORY_POINTS = 20
 
 export const STATUS_OPERATIONAL: MonitorStatus = 'operational'
 export const STATUS_DEGRADED: MonitorStatus = 'degraded'

@@ -80,6 +80,11 @@ func AccountID(v int64) predicate.ChannelMonitor {
 	return predicate.ChannelMonitor(sql.FieldEQ(FieldAccountID, v))
 }
 
+// TrafficChannelID applies equality check predicate on the "traffic_channel_id" field. It's identical to TrafficChannelIDEQ.
+func TrafficChannelID(v int64) predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldEQ(FieldTrafficChannelID, v))
+}
+
 // APIMode applies equality check predicate on the "api_mode" field. It's identical to APIModeEQ.
 func APIMode(v string) predicate.ChannelMonitor {
 	return predicate.ChannelMonitor(sql.FieldEQ(FieldAPIMode, v))
@@ -418,6 +423,56 @@ func AccountIDIsNil() predicate.ChannelMonitor {
 // AccountIDNotNil applies the NotNil predicate on the "account_id" field.
 func AccountIDNotNil() predicate.ChannelMonitor {
 	return predicate.ChannelMonitor(sql.FieldNotNull(FieldAccountID))
+}
+
+// TrafficChannelIDEQ applies the EQ predicate on the "traffic_channel_id" field.
+func TrafficChannelIDEQ(v int64) predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldEQ(FieldTrafficChannelID, v))
+}
+
+// TrafficChannelIDNEQ applies the NEQ predicate on the "traffic_channel_id" field.
+func TrafficChannelIDNEQ(v int64) predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldNEQ(FieldTrafficChannelID, v))
+}
+
+// TrafficChannelIDIn applies the In predicate on the "traffic_channel_id" field.
+func TrafficChannelIDIn(vs ...int64) predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldIn(FieldTrafficChannelID, vs...))
+}
+
+// TrafficChannelIDNotIn applies the NotIn predicate on the "traffic_channel_id" field.
+func TrafficChannelIDNotIn(vs ...int64) predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldNotIn(FieldTrafficChannelID, vs...))
+}
+
+// TrafficChannelIDGT applies the GT predicate on the "traffic_channel_id" field.
+func TrafficChannelIDGT(v int64) predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldGT(FieldTrafficChannelID, v))
+}
+
+// TrafficChannelIDGTE applies the GTE predicate on the "traffic_channel_id" field.
+func TrafficChannelIDGTE(v int64) predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldGTE(FieldTrafficChannelID, v))
+}
+
+// TrafficChannelIDLT applies the LT predicate on the "traffic_channel_id" field.
+func TrafficChannelIDLT(v int64) predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldLT(FieldTrafficChannelID, v))
+}
+
+// TrafficChannelIDLTE applies the LTE predicate on the "traffic_channel_id" field.
+func TrafficChannelIDLTE(v int64) predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldLTE(FieldTrafficChannelID, v))
+}
+
+// TrafficChannelIDIsNil applies the IsNil predicate on the "traffic_channel_id" field.
+func TrafficChannelIDIsNil() predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldIsNull(FieldTrafficChannelID))
+}
+
+// TrafficChannelIDNotNil applies the NotNil predicate on the "traffic_channel_id" field.
+func TrafficChannelIDNotNil() predicate.ChannelMonitor {
+	return predicate.ChannelMonitor(sql.FieldNotNull(FieldTrafficChannelID))
 }
 
 // APIModeEQ applies the EQ predicate on the "api_mode" field.

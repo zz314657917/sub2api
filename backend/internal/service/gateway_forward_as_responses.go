@@ -317,6 +317,9 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 			continue
 		}
 
+		if event.Type == "message_start" || event.Type == "message_delta" {
+			usage.observedCache.observeClaudeEvent(payload)
+		}
 		// message_start carries the initial response structure
 		if event.Type == "message_start" && event.Message != nil {
 			finalResp = event.Message

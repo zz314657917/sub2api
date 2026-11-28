@@ -19,7 +19,7 @@ type ChannelMonitorRepository interface {
 	// CRUD
 	Create(ctx context.Context, m *ChannelMonitor) error
 	GetByID(ctx context.Context, id int64) (*ChannelMonitor, error)
-	Update(ctx context.Context, m *ChannelMonitor) error
+	Update(ctx context.Context, m *ChannelMonitor, updateTrafficChannel bool) error
 	Delete(ctx context.Context, id int64) error
 	List(ctx context.Context, params ChannelMonitorListParams) ([]*ChannelMonitor, int64, error)
 
@@ -42,6 +42,9 @@ type ChannelMonitorRepository interface {
 	// ListRecentHistoryForMonitors 批量取多个 monitor 各自主模型（primaryModels[monitorID]）最近 perMonitorLimit 条历史。
 	// 返回的 entry 已按 checked_at DESC 排序（最新在前），不含 message 字段。
 	ListRecentHistoryForMonitors(ctx context.Context, ids []int64, primaryModels map[int64]string, perMonitorLimit int) (map[int64][]*ChannelMonitorHistoryEntry, error)
+
+	// ComputeTrafficMetrics takes business channel IDs, never monitor IDs.
+	ComputeTrafficMetrics(ctx context.Context, channelIDs []int64, asOf time.Time) (map[int64]*ChannelTrafficMetrics, error)
 
 	// ---------- 聚合维护（OpsCleanupService 调用） ----------
 
@@ -66,6 +69,7 @@ type ChannelMonitorService struct {
 	// 测试或未注入场景下保持 nil，所有钩子调用变为 no-op。
 	scheduler    MonitorScheduler
 	quotaFetcher *ChannelMonitorQuotaFetcher
+	trafficCache channelTrafficCache
 }
 
 // NewChannelMonitorService 创建渠道监控服务实例。
@@ -141,6 +145,7 @@ func (s *ChannelMonitorService) Create(ctx context.Context, p ChannelMonitorCrea
 		BodyOverrideMode: defaultBodyMode(p.BodyOverrideMode),
 		BodyOverride:     p.BodyOverride,
 		CheckMode:        checkMode,
+		TrafficChannelID: cloneInt64Pointer(p.TrafficChannelID),
 		AccountID:        cloneInt64Pointer(p.AccountID),
 	}
 	if err := s.repo.Create(ctx, m); err != nil {
@@ -157,6 +162,9 @@ func (s *ChannelMonitorService) Create(ctx context.Context, p ChannelMonitorCrea
 
 // validateCreateParams 把 Create 入参的所有校验聚拢为一个函数，避免 Create 主体超过 30 行。
 func validateCreateParams(p ChannelMonitorCreateParams) error {
+	if p.TrafficChannelID != nil && *p.TrafficChannelID <= 0 {
+		return ErrInvalidMonitorTrafficChannel
+	}
 	if err := validateProvider(p.Provider); err != nil {
 		return err
 	}
@@ -216,7 +224,7 @@ func (s *ChannelMonitorService) Update(ctx context.Context, id int64, p ChannelM
 		}
 	}
 
-	if err := s.repo.Update(ctx, existing); err != nil {
+	if err := s.repo.Update(ctx, existing, p.TrafficChannelID != nil || p.ClearTrafficChannel); err != nil {
 		return nil, fmt.Errorf("update channel monitor: %w", err)
 	}
 
@@ -518,6 +526,12 @@ func (s *ChannelMonitorService) decryptInPlace(m *ChannelMonitor) {
 // 行数稍超过 30：这是逐字段平铺的 dispatcher，每个 if 都是 1-3 行的"非 nil 则覆盖"模式，
 // 拆分反而会增加跳转噪音、影响可读性，故保留为单函数。
 func applyMonitorUpdate(existing *ChannelMonitor, p ChannelMonitorUpdateParams) error {
+	if p.TrafficChannelID != nil && *p.TrafficChannelID <= 0 {
+		return ErrInvalidMonitorTrafficChannel
+	}
+	if p.ClearTrafficChannel || p.TrafficChannelID != nil {
+		existing.TrafficChannelID = cloneInt64Pointer(p.TrafficChannelID)
+	}
 	providerChanged := false
 	if p.Name != nil {
 		existing.Name = strings.TrimSpace(*p.Name)

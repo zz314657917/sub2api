@@ -52,6 +52,8 @@ func (ChannelMonitor) Fields() []ent.Field {
 		field.Int64("account_id").
 			Optional().
 			Nillable(),
+		// Explicit business channel for usage metrics; FK is managed by migration 262.
+		field.Int64("traffic_channel_id").Optional().Nillable(),
 		field.String("api_mode").
 			Default("chat_completions").
 			MaxLen(32).

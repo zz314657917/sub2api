@@ -8,20 +8,18 @@
     >
       <div class="dashboard-stat-header">
         <p class="dashboard-stat-label">{{ card.label }}</p>
-        <Icon :name="card.icon" size="sm" />
+        <router-link
+          v-if="card.key === 'balance'"
+          :to="canPurchase ? '/purchase' : '/profile'"
+          class="dashboard-inline-link"
+        >
+          {{ t(canPurchase ? 'nav.buySubscription' : 'nav.profile') }}
+          <Icon name="arrowRight" size="xs" />
+        </router-link>
+        <Icon v-else :name="card.icon" size="sm" />
       </div>
       <p class="dashboard-stat-value">{{ card.value }}</p>
       <p class="dashboard-stat-note">{{ card.note }}</p>
-      <router-link
-        v-if="card.key === 'balance'"
-        :to="canPurchase ? '/purchase' : '/profile'"
-        class="dashboard-inline-link"
-        >{{ t(canPurchase ? 'nav.buySubscription' : 'nav.profile') }}
-        <Icon name="arrowRight" size="xs"
-      /></router-link>
-      <router-link v-if="card.key === 'keys'" to="/keys" class="dashboard-inline-link"
-        >{{ t('dashboard.apiKeys') }} <Icon name="arrowRight" size="xs"
-      /></router-link>
     </article>
   </section>
 </template>
@@ -64,17 +62,7 @@ const cards = computed(() => [
     label: t('dashboard.todayTokens'),
     icon: 'chart' as const,
     value: tokens(props.stats.today_tokens),
-    note: t('dashboard.console.serverDayTokens')
-  },
-  {
-    key: 'keys',
-    label: t('dashboard.console.activeKeys'),
-    icon: 'key' as const,
-    value: number(props.stats.active_api_keys),
-    note: t('dashboard.overview.activeApiKeys', {
-      count: props.stats.active_api_keys,
-      total: props.stats.total_api_keys
-    })
+    note: `${t('dashboard.todayRequests')} · ${number(props.stats.today_requests)}`
   }
 ])
 </script>

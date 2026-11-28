@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -36,7 +37,19 @@ func NewChannelMonitorHandler(monitorService *service.ChannelMonitorService) *Ch
 
 // --- Request / Response ---
 
+// nullableChannelID distinguishes an omitted update from an explicit null (unlink).
+type nullableChannelID struct {
+	value *int64
+	set   bool
+}
+
+func (id *nullableChannelID) UnmarshalJSON(data []byte) error {
+	id.set = true
+	return json.Unmarshal(data, &id.value)
+}
+
 type channelMonitorCreateRequest struct {
+	TrafficChannelID *int64            `json:"traffic_channel_id"`
 	Name             string            `json:"name" binding:"required,max=100"`
 	Provider         string            `json:"provider" binding:"required,oneof=openai anthropic gemini grok antigravity kimi zhipu deepseek minimax"`
 	APIMode          string            `json:"api_mode" binding:"omitempty,oneof=chat_completions responses"`
@@ -61,6 +74,7 @@ type channelMonitorCreateRequest struct {
 }
 
 type channelMonitorUpdateRequest struct {
+	TrafficChannelID nullableChannelID  `json:"traffic_channel_id"`
 	Name             *string            `json:"name" binding:"omitempty,max=100"`
 	Provider         *string            `json:"provider" binding:"omitempty,oneof=openai anthropic gemini grok antigravity kimi zhipu deepseek minimax"`
 	APIMode          *string            `json:"api_mode" binding:"omitempty,oneof=chat_completions responses"`
@@ -84,6 +98,7 @@ type channelMonitorUpdateRequest struct {
 }
 
 type channelMonitorResponse struct {
+	TrafficChannelID    *int64                               `json:"traffic_channel_id"`
 	ID                  int64                                `json:"id"`
 	Name                string                               `json:"name"`
 	Provider            string                               `json:"provider"`
@@ -182,6 +197,7 @@ func channelMonitorToResponse(m *service.ChannelMonitor) *channelMonitorResponse
 		BodyOverride:        m.BodyOverride,
 		CheckMode:           m.CheckMode,
 		AccountID:           m.AccountID,
+		TrafficChannelID:    m.TrafficChannelID,
 		// PrimaryStatus / PrimaryLatencyMs / Availability7d / LatestQuota
 		// 由 List handler 在批量聚合后填充。
 	}
@@ -348,6 +364,7 @@ func (h *ChannelMonitorHandler) Create(c *gin.Context) {
 		IntervalSeconds:  req.IntervalSeconds,
 		JitterSeconds:    req.JitterSeconds,
 		CreatedBy:        subject.UserID,
+		TrafficChannelID: req.TrafficChannelID,
 		TemplateID:       req.TemplateID,
 		ExtraHeaders:     req.ExtraHeaders,
 		BodyOverrideMode: req.BodyOverrideMode,
@@ -375,24 +392,26 @@ func (h *ChannelMonitorHandler) Update(c *gin.Context) {
 	}
 
 	m, err := h.monitorService.Update(c.Request.Context(), id, service.ChannelMonitorUpdateParams{
-		Name:             req.Name,
-		Provider:         req.Provider,
-		APIMode:          req.APIMode,
-		Endpoint:         req.Endpoint,
-		APIKey:           req.APIKey,
-		PrimaryModel:     req.PrimaryModel,
-		ExtraModels:      req.ExtraModels,
-		GroupName:        req.GroupName,
-		Enabled:          req.Enabled,
-		IntervalSeconds:  req.IntervalSeconds,
-		JitterSeconds:    req.JitterSeconds,
-		TemplateID:       req.TemplateID,
-		ClearTemplate:    req.ClearTemplate,
-		ExtraHeaders:     req.ExtraHeaders,
-		BodyOverrideMode: req.BodyOverrideMode,
-		BodyOverride:     req.BodyOverride,
-		CheckMode:        req.CheckMode,
-		AccountID:        req.AccountID,
+		Name:                req.Name,
+		Provider:            req.Provider,
+		APIMode:             req.APIMode,
+		Endpoint:            req.Endpoint,
+		APIKey:              req.APIKey,
+		PrimaryModel:        req.PrimaryModel,
+		ExtraModels:         req.ExtraModels,
+		GroupName:           req.GroupName,
+		Enabled:             req.Enabled,
+		IntervalSeconds:     req.IntervalSeconds,
+		JitterSeconds:       req.JitterSeconds,
+		TemplateID:          req.TemplateID,
+		ClearTemplate:       req.ClearTemplate,
+		TrafficChannelID:    req.TrafficChannelID.value,
+		ClearTrafficChannel: req.TrafficChannelID.set && req.TrafficChannelID.value == nil,
+		ExtraHeaders:        req.ExtraHeaders,
+		BodyOverrideMode:    req.BodyOverrideMode,
+		BodyOverride:        req.BodyOverride,
+		CheckMode:           req.CheckMode,
+		AccountID:           req.AccountID,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)

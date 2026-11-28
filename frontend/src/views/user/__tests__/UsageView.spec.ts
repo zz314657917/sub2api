@@ -585,6 +585,20 @@ describe('user UsageView', () => {
     )
   })
 
+  it('opens usage records for the range selected on the dashboard', async () => {
+    const previous = window.location.href
+    try {
+      window.history.replaceState(null, '', '/usage?start_date=2026-10-01&end_date=2026-10-30')
+      await mountUsageView()
+      expect(query).toHaveBeenCalledWith(
+        expect.objectContaining({ start_date: '2026-10-01', end_date: '2026-10-30' }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      )
+    } finally {
+      window.history.replaceState(null, '', previous)
+    }
+  })
+
   it('loads every API key page for the usage filter', async () => {
     list
       .mockResolvedValueOnce({ items: [{ id: 3, name: 'first-key' }], pages: 2 })

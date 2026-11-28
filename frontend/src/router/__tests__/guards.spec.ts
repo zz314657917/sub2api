@@ -49,6 +49,20 @@ vi.mock('@/api/auth', () => ({
 }))
 
 
+it('redirects the old monitor bookmark to the authenticated dashboard with the section open', async () => {
+  const { default: router } = await import('@/router')
+  const oldPage = router.resolve('/monitor')
+  const redirect = oldPage.matched[0].redirect
+  if (typeof redirect !== 'function') throw new Error('Missing channel status redirect')
+  const destination = router.resolve(redirect(oldPage))
+  expect(destination.fullPath).toBe('/dashboard?section=monitor')
+  expect(destination.meta.requiresAuth).toBe(true)
+  const props = destination.matched[0].props.default
+  if (typeof props !== 'function') throw new Error('Missing dashboard route props')
+  expect(props(destination)).toEqual({ openChannelStatus: true })
+  expect(props(router.resolve('/dashboard'))).toEqual({ openChannelStatus: false })
+})
+
 // 用于测试的 auth 状态
 interface MockAuthState {
   isAuthenticated: boolean

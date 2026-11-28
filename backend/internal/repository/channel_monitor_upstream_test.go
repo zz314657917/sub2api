@@ -17,6 +17,7 @@ import (
 	_ "github.com/Wei-Shaw/sub2api/ent/runtime"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,9 +59,9 @@ func TestChannelMonitorHistoryQuotaPersistsThroughEntBuilder(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-func monitorEntitySQLRow(accountID any, apiMode, checkMode string, jitter int) []driver.Value {
+func monitorEntitySQLRow(accountID, trafficChannelID any, apiMode, checkMode string, jitter int) []driver.Value {
 	now := time.Now().UTC()
-	return []driver.Value{int64(88), now, now, "test", "openai", checkMode, accountID, apiMode, "",
+	return []driver.Value{int64(88), now, now, "test", "openai", checkMode, accountID, trafficChannelID, apiMode, "",
 		"NEW:", "quota", `[]`, "", true, 60, jitter, nil, int64(1), nil, `{}`, "off", nil}
 }
 
@@ -75,11 +76,12 @@ func TestChannelMonitorRepositoryCRUDPersistsProtocolBindingJitter(t *testing.T)
 	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
 	repo := NewChannelMonitorRepository(client, db)
 	accountID := int64(12)
+	trafficChannelID := int64(37)
 	monitor := &service.ChannelMonitor{Name: "test", Provider: "openai", APIMode: "responses", CheckMode: "quota",
-		AccountID: &accountID, APIKey: "NEW:", PrimaryModel: "quota", Enabled: true,
+		AccountID: &accountID, TrafficChannelID: &trafficChannelID, APIKey: "NEW:", PrimaryModel: "quota", Enabled: true,
 		IntervalSeconds: 60, JitterSeconds: 4, CreatedBy: 1}
 	mock.ExpectQuery("create").
-		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "test", "openai", "quota", int64(12), "responses",
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "test", "openai", "quota", int64(12), int64(37), "responses",
 			"", "NEW:", "quota", sqlmock.AnyArg(), "", true, 60, 4, int64(1), sqlmock.AnyArg(), "off").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(88)))
 	require.NoError(t, repo.Create(context.Background(), monitor))
@@ -88,13 +90,15 @@ func TestChannelMonitorRepositoryCRUDPersistsProtocolBindingJitter(t *testing.T)
 		require.Contains(t, queries[0], field)
 	}
 	mock.ExpectQuery("get").WithArgs(int64(88)).
-		WillReturnRows(sqlmock.NewRows(channelmonitor.Columns).AddRow(monitorEntitySQLRow(int64(12), "responses", "quota", 4)...))
+		WillReturnRows(sqlmock.NewRows(channelmonitor.Columns).AddRow(monitorEntitySQLRow(int64(12), int64(37), "responses", "quota", 4)...))
 	loaded, err := repo.GetByID(context.Background(), 88)
 	require.NoError(t, err)
 	require.Equal(t, "responses", loaded.APIMode)
 	require.Equal(t, "quota", loaded.CheckMode)
 	require.Equal(t, int64(12), *loaded.AccountID)
 	require.Equal(t, 4, loaded.JitterSeconds)
+	require.Equal(t, int64(37), *loaded.TrafficChannelID)
+	loaded.TrafficChannelID = nil
 	loaded.AccountID = nil
 	loaded.CheckMode = "probe"
 	loaded.APIMode = "chat_completions"
@@ -102,11 +106,19 @@ func TestChannelMonitorRepositoryCRUDPersistsProtocolBindingJitter(t *testing.T)
 	mock.ExpectBegin()
 	mock.ExpectExec("update").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery("updated").WillReturnRows(sqlmock.NewRows(channelmonitor.Columns).
-		AddRow(monitorEntitySQLRow(nil, "chat_completions", "probe", 0)...))
+		AddRow(monitorEntitySQLRow(nil, nil, "chat_completions", "probe", 0)...))
 	mock.ExpectCommit()
-	require.NoError(t, repo.Update(context.Background(), loaded))
+	require.NoError(t, repo.Update(context.Background(), loaded, true))
+	require.Contains(t, strings.Join(queries, "\n"), `"traffic_channel_id" = NULL`)
 	require.Contains(t, strings.Join(queries, "\n"), `"account_id" = NULL`)
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestMonitorMissingTrafficChannelValidation(t *testing.T) {
+	err := &pq.Error{Code: "23503", Constraint: "channel_monitors_traffic_channel_fk"}
+	require.ErrorIs(t, translateMonitorWriteError(err), service.ErrChannelNotFound)
+	other := &pq.Error{Code: "23503", Constraint: "channel_monitors_account_fk"}
+	require.Same(t, other, translateMonitorWriteError(other))
 }
 
 func TestChannelMonitorTemplateRepositoryProtocolRoundTripAndApplyGuard(t *testing.T) {

@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
-import ChannelStatusView from '../ChannelStatusView.vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import UserDashboardChannelStatus from '@/components/user/dashboard/UserDashboardChannelStatus.vue'
 
 const { listChannelMonitors, fetchCapacityPools, showError, appStoreState } = vi.hoisted(() => ({
   listChannelMonitors: vi.fn(),
@@ -45,7 +45,7 @@ vi.mock('@/stores/app', () => ({
 }))
 
 vi.mock('@/api/channelMonitor', () => ({
-  list: listChannelMonitors,
+  listGroups: listChannelMonitors,
   status: vi.fn(),
 }))
 
@@ -54,19 +54,21 @@ vi.mock('@/api/user', () => ({
 }))
 
 function mountView() {
-  return mount(ChannelStatusView, {
+  return mount(UserDashboardChannelStatus, {
     global: {
       stubs: {
-        AppLayout: { template: '<div><slot /></div>' },
         MonitorHero: { template: '<div />' },
-        MonitorCardGrid: { template: '<div data-testid="monitor-card-grid" />' },
+        GroupMonitorList: { template: '<div data-testid="monitor-card-grid" />' },
+        BaseDialog: true,
         MonitorDetailDialog: { template: '<div />' },
       },
     },
   })
 }
 
-describe('ChannelStatusView capacity pools', () => {
+enableAutoUnmount(afterEach)
+
+describe('UserDashboardChannelStatus capacity pools', () => {
   beforeEach(() => {
     listChannelMonitors.mockReset().mockResolvedValue({ items: [] })
     fetchCapacityPools.mockReset().mockResolvedValue({

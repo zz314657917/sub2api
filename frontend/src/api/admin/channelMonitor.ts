@@ -100,6 +100,7 @@ export interface ChannelMonitor {
   check_mode: CheckMode
   /** 配额模式关联的账号 ID；探活模式为 null */
   account_id: number | null
+  traffic_channel_id: number | null
   /** 主模型最近一次配额快照（配额模式；无历史时为 null） */
   latest_quota?: MonitorQuotaSnapshot | null
 }
@@ -140,6 +141,8 @@ export interface CreateParams {
    * update 语义：>0=换绑，0=解绑（切回 probe 模式时前端发 0 清空存量关联）；
    * create 绝不发 0——后端会把 0 存成 &0 触发外键违约。 */
   account_id?: number | null
+  /** For updates: omit to preserve, null to unlink. */
+  traffic_channel_id?: number | null
   primary_model: string
   extra_models?: string[]
   group_name?: string

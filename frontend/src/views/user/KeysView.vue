@@ -1684,7 +1684,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, type ComponentPublicInstance } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, type ComponentPublicInstance } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { VueDraggable } from 'vue-draggable-plus'
@@ -2259,7 +2259,10 @@ const selectCreateProvider = (provider: KeyGroupProvider) => {
 watch([showCreateModal, createProviderOptions], ([isOpen, providers], [wasOpen]) => {
   if (!isOpen) return
   ensureGroupHealth()
-  if (!wasOpen || !providers.some((provider) => provider.value === createProvider.value && provider.count > 0)) {
+  const selected = groups.value.find(group => group.id === formData.value.group_id)
+  if (selected) {
+    createProvider.value = getKeyGroupProvider(selected.platform)
+  } else if (!wasOpen || !providers.some((provider) => provider.value === createProvider.value && provider.count > 0)) {
     selectCreateProvider(providers.find((provider) => provider.count > 0)?.value ?? 'anthropic')
   }
   if (!formGroupOptions.value.some((group) => group.value === formData.value.group_id)) {
@@ -3007,12 +3010,27 @@ function formatResetTime(resetAt: string | null): string {
 
 onMounted(() => {
   loadApiKeys()
-  loadGroups()
+  const groupsReady = loadGroups()
   loadUserGroupRates()
   loadPublicSettings()
   if (route.query.create === '1') {
+    // A preselection is only a suggestion: never create a key or invent an unavailable group.
+    const rawGroupId = route.query.group_id
+    const targetId = typeof rawGroupId === 'string' && /^[1-9]\d*$/.test(rawGroupId)
+      && Number.isSafeInteger(Number(rawGroupId)) ? Number(rawGroupId) : null
     openCreateModal()
-    router.replace({ path: route.path, query: { ...route.query, create: undefined } })
+    void groupsReady.then(async () => {
+      await nextTick() // Let the provider/options watcher finish its normal initialization.
+      if (!showCreateModal.value || formData.value.group_id !== null || targetId === null) return
+      const target = groups.value.find(group => group.id === targetId && group.status === 'active')
+      if (!target) return
+      selectCreateProvider(getKeyGroupProvider(target.platform))
+      await nextTick()
+      if (showCreateModal.value && groups.value.some(group => group.id === targetId && group.status === 'active')) {
+        formData.value.group_id = targetId
+      }
+    })
+    router.replace({ path: route.path, query: { ...route.query, create: undefined, ...(rawGroupId !== undefined ? { group_id: undefined } : {}) } })
   }
   document.addEventListener('click', closeGroupSelector)
   resetTimer = setInterval(() => { now.value = new Date() }, 60000)

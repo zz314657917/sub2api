@@ -93,6 +93,20 @@ func (_c *ChannelMonitorCreate) SetNillableAccountID(v *int64) *ChannelMonitorCr
 	return _c
 }
 
+// SetTrafficChannelID sets the "traffic_channel_id" field.
+func (_c *ChannelMonitorCreate) SetTrafficChannelID(v int64) *ChannelMonitorCreate {
+	_c.mutation.SetTrafficChannelID(v)
+	return _c
+}
+
+// SetNillableTrafficChannelID sets the "traffic_channel_id" field if the given value is not nil.
+func (_c *ChannelMonitorCreate) SetNillableTrafficChannelID(v *int64) *ChannelMonitorCreate {
+	if v != nil {
+		_c.SetTrafficChannelID(*v)
+	}
+	return _c
+}
+
 // SetAPIMode sets the "api_mode" field.
 func (_c *ChannelMonitorCreate) SetAPIMode(v string) *ChannelMonitorCreate {
 	_c.mutation.SetAPIMode(v)
@@ -521,6 +535,10 @@ func (_c *ChannelMonitorCreate) createSpec() (*ChannelMonitor, *sqlgraph.CreateS
 		_spec.SetField(channelmonitor.FieldAccountID, field.TypeInt64, value)
 		_node.AccountID = &value
 	}
+	if value, ok := _c.mutation.TrafficChannelID(); ok {
+		_spec.SetField(channelmonitor.FieldTrafficChannelID, field.TypeInt64, value)
+		_node.TrafficChannelID = &value
+	}
 	if value, ok := _c.mutation.APIMode(); ok {
 		_spec.SetField(channelmonitor.FieldAPIMode, field.TypeString, value)
 		_node.APIMode = value
@@ -747,6 +765,30 @@ func (u *ChannelMonitorUpsert) AddAccountID(v int64) *ChannelMonitorUpsert {
 // ClearAccountID clears the value of the "account_id" field.
 func (u *ChannelMonitorUpsert) ClearAccountID() *ChannelMonitorUpsert {
 	u.SetNull(channelmonitor.FieldAccountID)
+	return u
+}
+
+// SetTrafficChannelID sets the "traffic_channel_id" field.
+func (u *ChannelMonitorUpsert) SetTrafficChannelID(v int64) *ChannelMonitorUpsert {
+	u.Set(channelmonitor.FieldTrafficChannelID, v)
+	return u
+}
+
+// UpdateTrafficChannelID sets the "traffic_channel_id" field to the value that was provided on create.
+func (u *ChannelMonitorUpsert) UpdateTrafficChannelID() *ChannelMonitorUpsert {
+	u.SetExcluded(channelmonitor.FieldTrafficChannelID)
+	return u
+}
+
+// AddTrafficChannelID adds v to the "traffic_channel_id" field.
+func (u *ChannelMonitorUpsert) AddTrafficChannelID(v int64) *ChannelMonitorUpsert {
+	u.Add(channelmonitor.FieldTrafficChannelID, v)
+	return u
+}
+
+// ClearTrafficChannelID clears the value of the "traffic_channel_id" field.
+func (u *ChannelMonitorUpsert) ClearTrafficChannelID() *ChannelMonitorUpsert {
+	u.SetNull(channelmonitor.FieldTrafficChannelID)
 	return u
 }
 
@@ -1098,6 +1140,34 @@ func (u *ChannelMonitorUpsertOne) UpdateAccountID() *ChannelMonitorUpsertOne {
 func (u *ChannelMonitorUpsertOne) ClearAccountID() *ChannelMonitorUpsertOne {
 	return u.Update(func(s *ChannelMonitorUpsert) {
 		s.ClearAccountID()
+	})
+}
+
+// SetTrafficChannelID sets the "traffic_channel_id" field.
+func (u *ChannelMonitorUpsertOne) SetTrafficChannelID(v int64) *ChannelMonitorUpsertOne {
+	return u.Update(func(s *ChannelMonitorUpsert) {
+		s.SetTrafficChannelID(v)
+	})
+}
+
+// AddTrafficChannelID adds v to the "traffic_channel_id" field.
+func (u *ChannelMonitorUpsertOne) AddTrafficChannelID(v int64) *ChannelMonitorUpsertOne {
+	return u.Update(func(s *ChannelMonitorUpsert) {
+		s.AddTrafficChannelID(v)
+	})
+}
+
+// UpdateTrafficChannelID sets the "traffic_channel_id" field to the value that was provided on create.
+func (u *ChannelMonitorUpsertOne) UpdateTrafficChannelID() *ChannelMonitorUpsertOne {
+	return u.Update(func(s *ChannelMonitorUpsert) {
+		s.UpdateTrafficChannelID()
+	})
+}
+
+// ClearTrafficChannelID clears the value of the "traffic_channel_id" field.
+func (u *ChannelMonitorUpsertOne) ClearTrafficChannelID() *ChannelMonitorUpsertOne {
+	return u.Update(func(s *ChannelMonitorUpsert) {
+		s.ClearTrafficChannelID()
 	})
 }
 
@@ -1652,6 +1722,34 @@ func (u *ChannelMonitorUpsertBulk) UpdateAccountID() *ChannelMonitorUpsertBulk {
 func (u *ChannelMonitorUpsertBulk) ClearAccountID() *ChannelMonitorUpsertBulk {
 	return u.Update(func(s *ChannelMonitorUpsert) {
 		s.ClearAccountID()
+	})
+}
+
+// SetTrafficChannelID sets the "traffic_channel_id" field.
+func (u *ChannelMonitorUpsertBulk) SetTrafficChannelID(v int64) *ChannelMonitorUpsertBulk {
+	return u.Update(func(s *ChannelMonitorUpsert) {
+		s.SetTrafficChannelID(v)
+	})
+}
+
+// AddTrafficChannelID adds v to the "traffic_channel_id" field.
+func (u *ChannelMonitorUpsertBulk) AddTrafficChannelID(v int64) *ChannelMonitorUpsertBulk {
+	return u.Update(func(s *ChannelMonitorUpsert) {
+		s.AddTrafficChannelID(v)
+	})
+}
+
+// UpdateTrafficChannelID sets the "traffic_channel_id" field to the value that was provided on create.
+func (u *ChannelMonitorUpsertBulk) UpdateTrafficChannelID() *ChannelMonitorUpsertBulk {
+	return u.Update(func(s *ChannelMonitorUpsert) {
+		s.UpdateTrafficChannelID()
+	})
+}
+
+// ClearTrafficChannelID clears the value of the "traffic_channel_id" field.
+func (u *ChannelMonitorUpsertBulk) ClearTrafficChannelID() *ChannelMonitorUpsertBulk {
+	return u.Update(func(s *ChannelMonitorUpsert) {
+		s.ClearTrafficChannelID()
 	})
 }
 

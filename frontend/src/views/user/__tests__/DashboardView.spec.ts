@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   getDashboardStats: vi.fn(),
   getDashboardTrend: vi.fn(),
   getDashboardModels: vi.fn(),
-  getByDateRange: vi.fn(),
+  queryUsageLogs: vi.fn(),
   getAccountUsageSummary: vi.fn(),
   getWelfareOverview: vi.fn()
 }))
@@ -56,7 +56,7 @@ vi.mock('@/api/usage', () => ({
     getDashboardStats: mocks.getDashboardStats,
     getDashboardTrend: mocks.getDashboardTrend,
     getDashboardModels: mocks.getDashboardModels,
-    query: mocks.getByDateRange
+    query: mocks.queryUsageLogs
   }
 }))
 
@@ -72,33 +72,24 @@ vi.mock('@/api/welfare', () => ({
   }
 }))
 
-const stubComponent = (name: string) =>
-  defineComponent({
-    name,
-    template: `<div data-test-stub="${name}" />`
-  })
-
 const dataStubs = {
   AppLayout: defineComponent({ template: '<main><slot /></main>' }),
   Icon: true,
+  UserDashboardChannelStatus: true,
+  UserDashboardActivity: true,
   LoadingSpinner: true,
-  UserDashboardStats: true,
+  UserDashboardStats: false,
+  RouterLink: true,
   UserDashboardPerformanceStats: true,
   UserDashboardCharts: defineComponent({
     name: 'UserDashboardCharts',
     props: ['trend', 'loading', 'error', 'startDate', 'endDate'],
     emits: ['dateRangeChange', 'update:startDate', 'update:endDate'],
-    template: '<div />'
+    template: '<div><slot /></div>'
   }),
   UserDashboardModels: defineComponent({
     name: 'UserDashboardModels',
     props: ['models', 'loading', 'error'],
-    template: '<div />'
-  }),
-  UserDashboardTokenTrend: true,
-  UserDashboardRecentUsage: defineComponent({
-    name: 'UserDashboardRecentUsage',
-    props: ['data', 'loading', 'error'],
     template: '<div />'
   }),
   UserDashboardAccountUsage: defineComponent({
@@ -107,9 +98,9 @@ const dataStubs = {
     template: '<div />'
   }),
   UserDashboardPlatformBreakdown: true,
-  UserDashboardQuickActions: true,
   UserApiKeyOnboardingDialog: true
 }
+
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -157,67 +148,95 @@ describe('User DashboardView data loading', () => {
     mocks.getDashboardStats.mockResolvedValue(makeStats())
     mocks.getDashboardTrend.mockResolvedValue({ trend: [] })
     mocks.getDashboardModels.mockResolvedValue({ models: [] })
-    mocks.getByDateRange.mockResolvedValue({ items: [] })
+    mocks.queryUsageLogs.mockResolvedValue({ items: [] })
     mocks.getAccountUsageSummary.mockResolvedValue(null)
     mocks.getWelfareOverview.mockResolvedValue({ enabled: false })
   })
 
+  it('keeps channel status independent of failed usage stats and respects the monitor switch', async () => {
+    const appStore = useAppStore()
+    appStore.cachedPublicSettings = { channel_monitor_enabled: false } as PublicSettings
+    mocks.getDashboardStats.mockRejectedValue(new Error('usage unavailable'))
+    const wrapper = mount(DashboardView, { props: { openChannelStatus: true }, global: { stubs: dataStubs } })
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('dashboard.console.loadError')
+    expect(wrapper.findComponent({ name: 'UserDashboardChannelStatus' }).exists()).toBe(false)
+    appStore.cachedPublicSettings = { channel_monitor_enabled: true } as PublicSettings
+    await flushPromises()
+    expect(wrapper.get('.dashboard-monitor-entry').findComponent({ name: 'UserDashboardChannelStatus' }).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it.each([true, false, undefined])(
-    'loads account usage only when sharing is enabled (%s)',
+    'shows detailed statistics immediately and loads account usage only if sharing is enabled (%s)',
     async (enabled) => {
       const appStore = useAppStore()
       appStore.cachedPublicSettings =
         enabled === undefined ? null : ({ account_share_enabled: enabled } as PublicSettings)
-      const wrapper = mount(DashboardView, {
-        global: {
-          stubs: {
-            AppLayout: defineComponent({
-              name: 'AppLayout',
-              template: '<main><slot /></main>'
-            }),
-            LoadingSpinner: true,
-            UserDashboardStats: stubComponent('UserDashboardStats'),
-            UserDashboardPerformanceStats: stubComponent('UserDashboardPerformanceStats'),
-            UserDashboardCharts: stubComponent('UserDashboardCharts'),
-            UserDashboardModels: stubComponent('UserDashboardModels'),
-            UserDashboardTokenTrend: stubComponent('UserDashboardTokenTrend'),
-            UserDashboardPlatformBreakdown: stubComponent('UserDashboardPlatformBreakdown'),
-            UserDashboardAccountUsage: stubComponent('UserDashboardAccountUsage'),
-            UserDashboardRecentUsage: stubComponent('UserDashboardRecentUsage'),
-            UserDashboardQuickActions: stubComponent('UserDashboardQuickActions'),
-            UserApiKeyOnboardingDialog: stubComponent('UserApiKeyOnboardingDialog')
-          }
-        }
-      })
-
+      const wrapper = mount(DashboardView, { global: { stubs: dataStubs } })
       await flushPromises()
-
+      const chart = wrapper.getComponent({ name: 'UserDashboardCharts' })
+      const account = () => wrapper.findComponent({ name: 'UserDashboardAccountUsage' })
+      expect(chart.findComponent({ name: 'UserDashboardModels' }).exists()).toBe(false)
+      expect(wrapper.get('.dashboard-report-body').findComponent({ name: 'UserDashboardModels' }).exists()).toBe(true)
+      expect(wrapper.find('details').exists()).toBe(false)
+      expect(wrapper.get('#dashboard-detailed-stats').exists()).toBe(true)
+      expect(account().exists()).toBe(enabled === true)
+      expect(mocks.getAccountUsageSummary).toHaveBeenCalledTimes(enabled === true ? 1 : 0)
       expect(mocks.refreshUser).toHaveBeenCalledTimes(1)
       expect(mocks.getDashboardStats).toHaveBeenCalledTimes(1)
       expect(mocks.getDashboardTrend).toHaveBeenCalledTimes(1)
-      expect(mocks.getByDateRange).toHaveBeenCalledTimes(1)
-      expect(mocks.getAccountUsageSummary).toHaveBeenCalledTimes(enabled === true ? 1 : 0)
-      expect(wrapper.find('[data-test-stub="UserDashboardAccountUsage"]').exists()).toBe(
-        enabled === true
-      )
       expect(mocks.getWelfareOverview).toHaveBeenCalledTimes(1)
       expect(mocks.getDashboardModels).toHaveBeenCalledTimes(1)
 
-      // Public settings may arrive after the dashboard mounts or be refreshed later.
+      chart.vm.$emit('update:startDate', '2026-10-01')
+      chart.vm.$emit('update:endDate', '2026-10-30')
+      chart.vm.$emit('dateRangeChange')
+      await flushPromises()
+      expect(account().exists()).toBe(enabled === true)
+      expect(mocks.getAccountUsageSummary).toHaveBeenCalledTimes(enabled === true ? 2 : 0)
+
+      // Enabling sharing after opening should use the current range, without a duplicate request.
       appStore.cachedPublicSettings = { account_share_enabled: true } as PublicSettings
       await flushPromises()
-      expect(wrapper.find('[data-test-stub="UserDashboardAccountUsage"]').exists()).toBe(true)
-      expect(mocks.getAccountUsageSummary).toHaveBeenCalledTimes(1)
-
+      expect(account().exists()).toBe(true)
+      expect(mocks.getAccountUsageSummary).toHaveBeenCalledTimes(enabled === true ? 2 : 1)
+      expect(mocks.getAccountUsageSummary).toHaveBeenCalledWith({
+        start_date: '2026-10-01', end_date: '2026-10-30', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+      })
       appStore.cachedPublicSettings = { account_share_enabled: false } as PublicSettings
+      chart.vm.$emit('dateRangeChange')
       await flushPromises()
-      expect(wrapper.find('[data-test-stub="UserDashboardAccountUsage"]').exists()).toBe(false)
-      wrapper.findComponent({ name: 'UserDashboardCharts' }).vm.$emit('dateRangeChange')
-      await flushPromises()
-      expect(mocks.getAccountUsageSummary).toHaveBeenCalledTimes(1)
+      expect(account().exists()).toBe(false)
+      expect(mocks.getAccountUsageSummary).toHaveBeenCalledTimes(enabled === true ? 2 : 1)
+      expect(mocks.queryUsageLogs).not.toHaveBeenCalled()
       wrapper.unmount()
     }
   )
+
+  it('ignores in-flight account results after sharing is disabled and reenabled', async () => {
+    const obsolete = deferred<unknown>()
+    const current = deferred<unknown>()
+    mocks.getAccountUsageSummary.mockReturnValueOnce(obsolete.promise).mockReturnValueOnce(current.promise)
+    const wrapper = mount(DashboardView, { global: { stubs: dataStubs } })
+    await flushPromises()
+    const appStore = useAppStore()
+    appStore.cachedPublicSettings = { account_share_enabled: false } as PublicSettings
+    await flushPromises()
+    appStore.cachedPublicSettings = { account_share_enabled: true } as PublicSettings
+    await flushPromises()
+    obsolete.reject(new Error('obsolete failure'))
+    await flushPromises()
+    expect(mocks.getAccountUsageSummary).toHaveBeenCalledTimes(2)
+    const account = wrapper.getComponent({ name: 'UserDashboardAccountUsage' })
+    expect(account.props('summary')).toBeNull()
+    expect(account.props('loading')).toBe(true)
+    current.resolve({ total_accounts: 2 })
+    await flushPromises()
+    expect(account.props('summary')).toEqual({ total_accounts: 2 })
+    expect(account.props('loading')).toBe(false)
+    wrapper.unmount()
+  })
 
   it('shows onboarding for unused default key and opens the key page', async () => {
     mocks.getDashboardStats.mockResolvedValue(
@@ -250,20 +269,8 @@ describe('User DashboardView data loading', () => {
     const wrapper = mount(DashboardView, {
       global: {
         stubs: {
-          AppLayout: defineComponent({
-            name: 'AppLayout',
-            template: '<main><slot /></main>'
-          }),
-          LoadingSpinner: true,
-          UserDashboardStats: stubComponent('UserDashboardStats'),
-          UserDashboardPerformanceStats: stubComponent('UserDashboardPerformanceStats'),
-          UserDashboardCharts: stubComponent('UserDashboardCharts'),
-          UserDashboardModels: stubComponent('UserDashboardModels'),
-          UserDashboardTokenTrend: stubComponent('UserDashboardTokenTrend'),
-          UserDashboardPlatformBreakdown: stubComponent('UserDashboardPlatformBreakdown'),
-          UserDashboardAccountUsage: stubComponent('UserDashboardAccountUsage'),
-          UserDashboardRecentUsage: stubComponent('UserDashboardRecentUsage'),
-          UserDashboardQuickActions: stubComponent('UserDashboardQuickActions'),
+          ...dataStubs,
+          UserDashboardStats: true,
           UserApiKeyOnboardingDialog: onboardingStub
         }
       }
@@ -280,6 +287,27 @@ describe('User DashboardView data loading', () => {
     expect(window.localStorage.getItem('sub2api:user-api-key-onboarding:skip:1')).toBeNull()
   })
 
+  it('does not cover a monitor deep link with automatic onboarding', async () => {
+    mocks.getDashboardStats.mockResolvedValue(makeStats({ total_requests: 0 }))
+    const wrapper = mount(DashboardView, { props: { openChannelStatus: true }, global: { stubs: dataStubs } })
+    await flushPromises()
+    const dialog = wrapper.getComponent({ name: 'UserApiKeyOnboardingDialog' })
+    const download = wrapper.get('a[href="/downloads/luoyeai-windows-x64.exe"]')
+    expect(download.attributes('download')).toBe('LuoyeAI-0.8.1-Windows-x64-Setup.exe')
+    const androidDownload = wrapper.get('a[href="/downloads/luoyeai-android-arm64.apk"]')
+    expect(androidDownload.attributes('download')).toBe('LuoyeAI-0.1.6-Android-arm64.apk')
+    expect(androidDownload.text()).toBe('dashboard.guide.androidDownload')
+    androidDownload.element.addEventListener('click', e => e.preventDefault(), { once: true })
+    await androidDownload.trigger('click')
+    expect(dialog.props('show')).toBe(false)
+    download.element.addEventListener('click', e => e.preventDefault(), { once: true })
+    await download.trigger('click')
+    expect(dialog.props('show')).toBe(false)
+    await wrapper.get('[data-testid="quick-setup"]').trigger('click')
+    expect(dialog.props('show')).toBe(true)
+    wrapper.unmount()
+  })
+
   it('can reopen quick setup after a skip and after requests have started', async () => {
     window.localStorage.setItem('sub2api:user-api-key-onboarding:skip:1', String(Date.now()))
     const onboardingStub = defineComponent({
@@ -291,18 +319,7 @@ describe('User DashboardView data loading', () => {
     const wrapper = mount(DashboardView, {
       global: {
         stubs: {
-          AppLayout: defineComponent({ template: '<main><slot /></main>' }),
-          LoadingSpinner: true,
-          Icon: true,
-          UserDashboardStats: true,
-          UserDashboardPerformanceStats: true,
-          UserDashboardCharts: true,
-          UserDashboardModels: true,
-          UserDashboardTokenTrend: true,
-          UserDashboardPlatformBreakdown: true,
-          UserDashboardAccountUsage: true,
-          UserDashboardRecentUsage: true,
-          UserDashboardQuickActions: true,
+          ...dataStubs,
           UserApiKeyOnboardingDialog: onboardingStub
         }
       }
@@ -322,8 +339,6 @@ describe('User DashboardView data loading', () => {
     await flushPromises()
     const trendParams = mocks.getDashboardTrend.mock.calls[0][0]
     expect(trendParams.include_model_spend).toBe(1)
-    expect(wrapper.find('details').exists()).toBe(false)
-    expect(wrapper.get('#dashboard-detailed-stats').exists()).toBe(true)
     const start = Date.parse(`${trendParams.start_date}T00:00:00Z`)
     const end = Date.parse(`${trendParams.end_date}T00:00:00Z`)
     expect((end - start) / 86400000 + 1).toBe(7)
@@ -334,17 +349,15 @@ describe('User DashboardView data loading', () => {
       timezone: trendParams.timezone
     }
     expect(mocks.getDashboardModels).toHaveBeenCalledWith(expected)
-    expect(mocks.getByDateRange).toHaveBeenCalledWith({ ...expected, page: 1, page_size: 5 })
     expect(mocks.getAccountUsageSummary).toHaveBeenCalledWith(expected)
     wrapper.unmount()
   })
 
   it.each(['success', 'failure'])(
-    'ignores late old-range %s for trend, models, logs and shared summaries',
+    'ignores late old-range %s for trend, models and shared summaries',
     async (outcome) => {
       const oldTrend = deferred<{ trend: unknown[] }>()
       const oldModels = deferred<{ models: unknown[] }>()
-      const oldRecent = deferred<{ items: unknown[] }>()
       const oldAccount = deferred<unknown>()
       mocks.getDashboardTrend
         .mockReturnValueOnce(oldTrend.promise)
@@ -352,15 +365,12 @@ describe('User DashboardView data loading', () => {
       mocks.getDashboardModels
         .mockReturnValueOnce(oldModels.promise)
         .mockResolvedValue({ models: [{ model: 'latest' }] })
-      mocks.getByDateRange
-        .mockReturnValueOnce(oldRecent.promise)
-        .mockResolvedValue({ items: [{ id: 22 }] })
       mocks.getAccountUsageSummary
         .mockReturnValueOnce(oldAccount.promise)
         .mockResolvedValue({ total_accounts: 22 })
       const wrapper = mount(DashboardView, { global: { stubs: dataStubs } })
       await flushPromises()
-      const chart = wrapper.findComponent({ name: 'UserDashboardCharts' })
+      const chart = wrapper.getComponent({ name: 'UserDashboardCharts' })
       chart.vm.$emit('update:startDate', '2026-10-01')
       chart.vm.$emit('update:endDate', '2026-10-30')
       chart.vm.$emit('dateRangeChange')
@@ -368,13 +378,11 @@ describe('User DashboardView data loading', () => {
       if (outcome === 'success') {
         oldTrend.resolve({ trend: [{ date: 'obsolete' }] })
         oldModels.resolve({ models: [{ model: 'obsolete' }] })
-        oldRecent.resolve({ items: [{ id: 1 }] })
         oldAccount.resolve({ total_accounts: 1 })
       } else {
         const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
         oldTrend.reject(new Error('old range failed'))
         oldModels.reject(new Error('old range failed'))
-        oldRecent.reject(new Error('old range failed'))
         oldAccount.reject(new Error('old range failed'))
         await flushPromises()
         consoleSpy.mockRestore()
@@ -387,10 +395,7 @@ describe('User DashboardView data loading', () => {
         { model: 'latest' }
       ])
       expect(wrapper.findComponent({ name: 'UserDashboardModels' }).props('error')).toBe(false)
-      expect(wrapper.findComponent({ name: 'UserDashboardRecentUsage' }).props('data')).toEqual([
-        { id: 22 }
-      ])
-      expect(wrapper.findComponent({ name: 'UserDashboardRecentUsage' }).props('error')).toBe(false)
+      expect(mocks.queryUsageLogs).not.toHaveBeenCalled()
       expect(wrapper.findComponent({ name: 'UserDashboardAccountUsage' }).props('summary')).toEqual(
         { total_accounts: 22 }
       )
