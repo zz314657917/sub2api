@@ -1,36 +1,12 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en'
+import zh from '@/i18n/locales/zh'
 import AccountCapacityPools from '../AccountCapacityPools.vue'
 import type { UserAccountCapacityPools } from '@/types'
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({
-    t: (key: string, params?: Record<string, unknown>) => {
-      const messages: Record<string, string> = {
-        'channelStatus.capacityPools.mineTitle': '我的账号容量池',
-        'channelStatus.capacityPools.mineDescription': '展示我的账号容量。',
-        'channelStatus.capacityPools.sharedTitle': '平台共享容量池',
-        'channelStatus.capacityPools.sharedDescription': '展示平台共享容量。',
-        'channelStatus.capacityPools.total': '总数',
-        'channelStatus.capacityPools.active': '活跃',
-        'channelStatus.capacityPools.schedulable': '可调度',
-        'channelStatus.capacityPools.rateLimited': '限流',
-        'channelStatus.capacityPools.abnormal': '异常',
-        'channelStatus.capacityPools.groupCapacity': '分组容量',
-        'channelStatus.capacityPools.groupCapacityHint': '按共享分组展示。',
-        'channelStatus.capacityPools.healthy': '正常',
-        'channelStatus.capacityPools.degraded': '部分可用',
-        'channelStatus.capacityPools.unavailable': '不可用',
-        'channelStatus.capacityPools.accountStatus': '账号状态',
-        'channelStatus.capacityPools.schedulableSnapshot': '可用账号',
-        'channelStatus.capacityPools.schedulableRemaining': '剩余',
-        'channelStatus.capacityPools.window': `${params?.window} 窗口`,
-        'myAccounts.platforms.openai': 'OpenAI',
-      }
-      return messages[key] ?? key
-    },
-  }),
-}))
+const i18n = createI18n({ legacy: false, locale: 'zh', fallbackLocale: false, messages: { zh, en } })
 
 const pools: UserAccountCapacityPools = {
   mine: {
@@ -110,8 +86,17 @@ const pools: UserAccountCapacityPools = {
 }
 
 describe('AccountCapacityPools', () => {
+  it.each(['zh', 'en'] as const)('resolves supported group platforms in %s', locale => {
+    for (const platform of ['anthropic', 'openai', 'gemini', 'antigravity', 'grok', 'kimi', 'zhipu', 'deepseek', 'composite']) {
+      expect(i18n.global.te(`admin.groups.platforms.${platform}`, locale)).toBe(true)
+    }
+    expect(i18n.global.t('admin.groups.platforms.grok', {}, { locale })).toBe('Grok')
+    expect(i18n.global.t('admin.groups.platforms.composite', {}, { locale })).toBe('Composite')
+  })
+
   it('can render only the shared capacity pool', () => {
     const wrapper = mount(AccountCapacityPools, {
+      global: { plugins: [i18n] },
       props: {
         pools,
         poolKeys: ['shared'],
@@ -125,6 +110,7 @@ describe('AccountCapacityPools', () => {
 
   it('can render only my account capacity pool', () => {
     const wrapper = mount(AccountCapacityPools, {
+      global: { plugins: [i18n] },
       props: {
         pools,
         poolKeys: ['mine'],
@@ -132,7 +118,7 @@ describe('AccountCapacityPools', () => {
     })
 
     expect(wrapper.text()).toContain('我的账号容量池')
-    expect(wrapper.text()).toContain('OpenAI / apikey')
+    expect(wrapper.text()).toContain('OpenAI / API Key')
     expect(wrapper.text()).not.toContain('平台共享容量池')
     expect(wrapper.text()).not.toContain('OpenAI Pro')
   })

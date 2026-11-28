@@ -292,9 +292,7 @@ function positiveCount(value?: number | null): number {
 
 function platformLabel(platform?: string): string {
   if (!platform) return ''
-  const key = `myAccounts.platforms.${platform}`
-  const label = t(key)
-  return label === key ? platform : label
+  return t(`admin.groups.platforms.${platform}`, platform)
 }
 
 function typeLabel(type: string): string {
