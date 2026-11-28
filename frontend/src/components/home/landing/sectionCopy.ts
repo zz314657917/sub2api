@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 const zh = {
   desktop: {
     kicker: '桌面客户端', title: '落叶AI桌面端', description: '在对话里写提示词、生成图片，再把图片做成短片。',
-    stepsLabel: '客户端使用步骤', steps: ['注册', '下载客户端', '填入密钥', '开始使用'], download: '下载 Windows x64 版',
+    stepsLabel: '客户端使用步骤', steps: ['注册', '下载客户端', '填入密钥', '开始使用'], download: '下载 Windows x64 版', androidDownload: '下载 Android ARM64 版',
     demo: '桌面与手机界面演示', welcome: '落叶AI桌面端欢迎页', conversation: '桌面端对话窗口与项目列表', thread: '街角书店创作对话', thinking: '思考中…',
     frame: '书店首帧：墨绿色橱窗下摆着木长凳，门前的水洼映着壁灯', ending: '成片末帧：橙叶浮在水洼中', clip: '六秒样片：橙叶落进水洼，涟漪荡开灯影',
     leaf: '一叶落水', shop: '街角书店', history: '一叶落水对话记录，可上下滚动', clipLength: '成片 · 00:06', draft: '接着说…', model: '电脑默认模型',
@@ -57,7 +57,7 @@ const zh = {
 const en: typeof zh = {
   desktop: {
     kicker: 'Desktop client', title: 'Luoye AI Desktop', description: 'Write a prompt, create an image, then turn it into a short film — all in one conversation.',
-    stepsLabel: 'Client setup steps', steps: ['Sign up', 'Download', 'Add your key', 'Start a chat'], download: 'Download for Windows x64',
+    stepsLabel: 'Client setup steps', steps: ['Sign up', 'Download', 'Add your key', 'Start a chat'], download: 'Download for Windows x64', androidDownload: 'Download for Android ARM64',
     demo: 'Desktop and mobile interface demo', welcome: 'Luoye AI desktop welcome screen', conversation: 'Desktop chat window and project list', thread: 'Creating a bookshop scene', thinking: 'Thinking…',
     frame: 'Opening frame: a bench under a dark green shop window, with a wall lamp reflected in a puddle', ending: 'Final frame: an orange leaf floating in the puddle', clip: 'Six-second clip of an orange leaf falling into a puddle and rippling the lamplight',
     leaf: 'A falling leaf', shop: 'Corner bookshop', history: 'Scrollable chat history for A falling leaf', clipLength: 'Film · 00:06', draft: 'Continue the conversation…', model: 'Desktop model',

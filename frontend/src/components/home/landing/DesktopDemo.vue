@@ -2,7 +2,10 @@
   <div class="desk-layout">
     <div class="desk-copy"><small>{{ copy.kicker }}</small><h2>{{ copy.title }}</h2><p>{{ copy.description }}</p>
       <ol :aria-label="copy.stepsLabel"><li v-for="step in copy.steps" :key="step">{{ step }}</li></ol>
-      <a class="desktop-download" href="/downloads/luoyeai-windows-x64.exe" download="LuoyeAI-0.8.1-Windows-x64-Setup.exe">{{ copy.download }} <span>v0.8.1</span></a>
+      <div class="flex flex-wrap gap-3">
+        <a class="desktop-download" href="/downloads/luoyeai-windows-x64.exe" download="LuoyeAI-0.8.1-Windows-x64-Setup.exe">{{ copy.download }} <span>v0.8.1</span></a>
+        <a class="desktop-download" href="/downloads/luoyeai-android-arm64.apk" download="LuoyeAI-0.1.6-Android-arm64.apk">{{ copy.androidDownload }} <span>v0.1.6</span></a>
+      </div>
     </div>
     <figure v-reveal.self ref="win" class="window" :aria-label="copy.demo">
       <div class="devices" :class="{ handoff: stage >= phoneStage }" :style="{ '--lift': lift }">

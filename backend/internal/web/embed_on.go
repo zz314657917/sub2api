@@ -130,7 +130,13 @@ func (s *FrontendServer) fileExists(path string) bool {
 
 // The installer lives on the data volume, never in the embedded frontend binary.
 func tryServeLuoyeAiDownload(c *gin.Context, overrideDir string) bool {
-	if c.Request.URL.Path != "/downloads/luoyeai-windows-x64.exe" {
+	var fileName, downloadName, contentType string
+	switch c.Request.URL.Path {
+	case "/downloads/luoyeai-windows-x64.exe":
+		fileName, downloadName, contentType = "luoyeai-windows-x64.exe", "LuoyeAI-0.8.1-Windows-x64-Setup.exe", "application/octet-stream"
+	case "/downloads/luoyeai-android-arm64.apk":
+		fileName, downloadName, contentType = "luoyeai-android-arm64.apk", "LuoyeAI-0.1.6-Android-arm64.apk", "application/vnd.android.package-archive"
+	default:
 		return false
 	}
 	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
@@ -142,7 +148,7 @@ func tryServeLuoyeAiDownload(c *gin.Context, overrideDir string) bool {
 		c.AbortWithStatus(http.StatusNotFound)
 		return true
 	}
-	file, err := os.Open(filepath.Join(overrideDir, "downloads", "luoyeai-windows-x64.exe"))
+	file, err := os.Open(filepath.Join(overrideDir, "downloads", fileName))
 	if err != nil {
 		status := http.StatusInternalServerError
 		if os.IsNotExist(err) {
@@ -161,8 +167,8 @@ func tryServeLuoyeAiDownload(c *gin.Context, overrideDir string) bool {
 		c.AbortWithStatus(http.StatusNotFound)
 		return true
 	}
-	c.Header("Content-Type", "application/octet-stream")
-	c.Header("Content-Disposition", `attachment; filename="LuoyeAI-0.8.1-Windows-x64-Setup.exe"`)
+	c.Header("Content-Type", contentType)
+	c.Header("Content-Disposition", `attachment; filename="`+downloadName+`"`)
 	c.Header("Cache-Control", "no-cache")
 	http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), file)
 	c.Abort()

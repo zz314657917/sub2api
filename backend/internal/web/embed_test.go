@@ -587,6 +587,20 @@ func TestLuoyeAiDownload(t *testing.T) {
 				return w
 			}
 
+			const apkPath = "/downloads/luoyeai-android-arm64.apk"
+			require.Equal(t, http.StatusNotFound, request(http.MethodGet, apkPath, "", "").Code)
+			require.NoError(t, os.WriteFile(filepath.Join(downloadDir, "luoyeai-android-arm64.apk"), []byte("PK-fixture-apk"), 0600))
+			apk := request(http.MethodGet, apkPath, "", "")
+			require.Equal(t, http.StatusOK, apk.Code)
+			assert.Equal(t, "PK-fixture-apk", apk.Body.String())
+			assert.Equal(t, "application/vnd.android.package-archive", apk.Header().Get("Content-Type"))
+			assert.Equal(t, `attachment; filename="LuoyeAI-0.1.6-Android-arm64.apk"`, apk.Header().Get("Content-Disposition"))
+			partial := request(http.MethodGet, apkPath, "Range", "bytes=0-1")
+			assert.Equal(t, http.StatusPartialContent, partial.Code)
+			assert.Equal(t, "PK", partial.Body.String())
+			assert.Equal(t, http.StatusOK, request(http.MethodHead, apkPath, "", "").Code)
+			assert.Equal(t, http.StatusMethodNotAllowed, request(http.MethodPost, apkPath, "", "").Code)
+
 			get := request(http.MethodGet, downloadPath, "", "")
 			require.Equal(t, http.StatusOK, get.Code)
 			assert.Equal(t, payload, get.Body.String())
