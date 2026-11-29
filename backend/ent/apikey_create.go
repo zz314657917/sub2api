@@ -77,6 +77,34 @@ func (_c *APIKeyCreate) SetUserID(v int64) *APIKeyCreate {
 	return _c
 }
 
+// SetRiskAlertsMuted sets the "risk_alerts_muted" field.
+func (_c *APIKeyCreate) SetRiskAlertsMuted(v bool) *APIKeyCreate {
+	_c.mutation.SetRiskAlertsMuted(v)
+	return _c
+}
+
+// SetNillableRiskAlertsMuted sets the "risk_alerts_muted" field if the given value is not nil.
+func (_c *APIKeyCreate) SetNillableRiskAlertsMuted(v *bool) *APIKeyCreate {
+	if v != nil {
+		_c.SetRiskAlertsMuted(*v)
+	}
+	return _c
+}
+
+// SetRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field.
+func (_c *APIKeyCreate) SetRiskAlertsResumedAt(v time.Time) *APIKeyCreate {
+	_c.mutation.SetRiskAlertsResumedAt(v)
+	return _c
+}
+
+// SetNillableRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field if the given value is not nil.
+func (_c *APIKeyCreate) SetNillableRiskAlertsResumedAt(v *time.Time) *APIKeyCreate {
+	if v != nil {
+		_c.SetRiskAlertsResumedAt(*v)
+	}
+	return _c
+}
+
 // SetKey sets the "key" field.
 func (_c *APIKeyCreate) SetKey(v string) *APIKeyCreate {
 	_c.mutation.SetKey(v)
@@ -508,6 +536,10 @@ func (_c *APIKeyCreate) defaults() error {
 		v := apikey.DefaultUpdatedAt()
 		_c.mutation.SetUpdatedAt(v)
 	}
+	if _, ok := _c.mutation.RiskAlertsMuted(); !ok {
+		v := apikey.DefaultRiskAlertsMuted
+		_c.mutation.SetRiskAlertsMuted(v)
+	}
 	if _, ok := _c.mutation.AccountPoolStrategy(); !ok {
 		v := apikey.DefaultAccountPoolStrategy
 		_c.mutation.SetAccountPoolStrategy(v)
@@ -573,6 +605,9 @@ func (_c *APIKeyCreate) check() error {
 	}
 	if _, ok := _c.mutation.UserID(); !ok {
 		return &ValidationError{Name: "user_id", err: errors.New(`ent: missing required field "APIKey.user_id"`)}
+	}
+	if _, ok := _c.mutation.RiskAlertsMuted(); !ok {
+		return &ValidationError{Name: "risk_alerts_muted", err: errors.New(`ent: missing required field "APIKey.risk_alerts_muted"`)}
 	}
 	if _, ok := _c.mutation.Key(); !ok {
 		return &ValidationError{Name: "key", err: errors.New(`ent: missing required field "APIKey.key"`)}
@@ -690,6 +725,14 @@ func (_c *APIKeyCreate) createSpec() (*APIKey, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.DeletedAt(); ok {
 		_spec.SetField(apikey.FieldDeletedAt, field.TypeTime, value)
 		_node.DeletedAt = &value
+	}
+	if value, ok := _c.mutation.RiskAlertsMuted(); ok {
+		_spec.SetField(apikey.FieldRiskAlertsMuted, field.TypeBool, value)
+		_node.RiskAlertsMuted = value
+	}
+	if value, ok := _c.mutation.RiskAlertsResumedAt(); ok {
+		_spec.SetField(apikey.FieldRiskAlertsResumedAt, field.TypeTime, value)
+		_node.RiskAlertsResumedAt = &value
 	}
 	if value, ok := _c.mutation.Key(); ok {
 		_spec.SetField(apikey.FieldKey, field.TypeString, value)
@@ -976,6 +1019,36 @@ func (u *APIKeyUpsert) SetUserID(v int64) *APIKeyUpsert {
 // UpdateUserID sets the "user_id" field to the value that was provided on create.
 func (u *APIKeyUpsert) UpdateUserID() *APIKeyUpsert {
 	u.SetExcluded(apikey.FieldUserID)
+	return u
+}
+
+// SetRiskAlertsMuted sets the "risk_alerts_muted" field.
+func (u *APIKeyUpsert) SetRiskAlertsMuted(v bool) *APIKeyUpsert {
+	u.Set(apikey.FieldRiskAlertsMuted, v)
+	return u
+}
+
+// UpdateRiskAlertsMuted sets the "risk_alerts_muted" field to the value that was provided on create.
+func (u *APIKeyUpsert) UpdateRiskAlertsMuted() *APIKeyUpsert {
+	u.SetExcluded(apikey.FieldRiskAlertsMuted)
+	return u
+}
+
+// SetRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field.
+func (u *APIKeyUpsert) SetRiskAlertsResumedAt(v time.Time) *APIKeyUpsert {
+	u.Set(apikey.FieldRiskAlertsResumedAt, v)
+	return u
+}
+
+// UpdateRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field to the value that was provided on create.
+func (u *APIKeyUpsert) UpdateRiskAlertsResumedAt() *APIKeyUpsert {
+	u.SetExcluded(apikey.FieldRiskAlertsResumedAt)
+	return u
+}
+
+// ClearRiskAlertsResumedAt clears the value of the "risk_alerts_resumed_at" field.
+func (u *APIKeyUpsert) ClearRiskAlertsResumedAt() *APIKeyUpsert {
+	u.SetNull(apikey.FieldRiskAlertsResumedAt)
 	return u
 }
 
@@ -1490,6 +1563,41 @@ func (u *APIKeyUpsertOne) SetUserID(v int64) *APIKeyUpsertOne {
 func (u *APIKeyUpsertOne) UpdateUserID() *APIKeyUpsertOne {
 	return u.Update(func(s *APIKeyUpsert) {
 		s.UpdateUserID()
+	})
+}
+
+// SetRiskAlertsMuted sets the "risk_alerts_muted" field.
+func (u *APIKeyUpsertOne) SetRiskAlertsMuted(v bool) *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.SetRiskAlertsMuted(v)
+	})
+}
+
+// UpdateRiskAlertsMuted sets the "risk_alerts_muted" field to the value that was provided on create.
+func (u *APIKeyUpsertOne) UpdateRiskAlertsMuted() *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.UpdateRiskAlertsMuted()
+	})
+}
+
+// SetRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field.
+func (u *APIKeyUpsertOne) SetRiskAlertsResumedAt(v time.Time) *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.SetRiskAlertsResumedAt(v)
+	})
+}
+
+// UpdateRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field to the value that was provided on create.
+func (u *APIKeyUpsertOne) UpdateRiskAlertsResumedAt() *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.UpdateRiskAlertsResumedAt()
+	})
+}
+
+// ClearRiskAlertsResumedAt clears the value of the "risk_alerts_resumed_at" field.
+func (u *APIKeyUpsertOne) ClearRiskAlertsResumedAt() *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.ClearRiskAlertsResumedAt()
 	})
 }
 
@@ -2240,6 +2348,41 @@ func (u *APIKeyUpsertBulk) SetUserID(v int64) *APIKeyUpsertBulk {
 func (u *APIKeyUpsertBulk) UpdateUserID() *APIKeyUpsertBulk {
 	return u.Update(func(s *APIKeyUpsert) {
 		s.UpdateUserID()
+	})
+}
+
+// SetRiskAlertsMuted sets the "risk_alerts_muted" field.
+func (u *APIKeyUpsertBulk) SetRiskAlertsMuted(v bool) *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.SetRiskAlertsMuted(v)
+	})
+}
+
+// UpdateRiskAlertsMuted sets the "risk_alerts_muted" field to the value that was provided on create.
+func (u *APIKeyUpsertBulk) UpdateRiskAlertsMuted() *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.UpdateRiskAlertsMuted()
+	})
+}
+
+// SetRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field.
+func (u *APIKeyUpsertBulk) SetRiskAlertsResumedAt(v time.Time) *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.SetRiskAlertsResumedAt(v)
+	})
+}
+
+// UpdateRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field to the value that was provided on create.
+func (u *APIKeyUpsertBulk) UpdateRiskAlertsResumedAt() *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.UpdateRiskAlertsResumedAt()
+	})
+}
+
+// ClearRiskAlertsResumedAt clears the value of the "risk_alerts_resumed_at" field.
+func (u *APIKeyUpsertBulk) ClearRiskAlertsResumedAt() *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.ClearRiskAlertsResumedAt()
 	})
 }
 

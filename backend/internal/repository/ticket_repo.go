@@ -222,6 +222,10 @@ func (r *ticketRepository) AddTicketMessage(ctx context.Context, ticketID int64,
 }
 
 func (r *ticketRepository) EnsureSystemTicket(ctx context.Context, userID int64) (*service.SupportTicket, error) {
+	return ensureSystemTicket(ctx, r.sql, userID)
+}
+
+func ensureSystemTicket(ctx context.Context, exec sqlExecutor, userID int64) (*service.SupportTicket, error) {
 	query := `
 		INSERT INTO support_tickets (
 			user_id, title, status, ticket_type, system_key, last_message_preview, last_message_at,
@@ -234,23 +238,65 @@ func (r *ticketRepository) EnsureSystemTicket(ctx context.Context, userID int64)
 			user_unread_count, admin_unread_count, created_at, updated_at, closed_at
 	`
 	var ticket service.SupportTicket
-	if err := scanSingleRow(ctx, r.sql, query, []any{userID, service.SystemTicketTitle, service.TicketStatusOpen, service.TicketTypeSystem, service.SystemTicketKeyDefault}, ticketScanDest(&ticket)...); err != nil {
+	if err := scanSingleRow(ctx, exec, query, []any{userID, service.SystemTicketTitle, service.TicketStatusOpen, service.TicketTypeSystem, service.SystemTicketKeyDefault}, ticketScanDest(&ticket)...); err != nil {
 		return nil, err
 	}
 	return &ticket, nil
 }
 
+func riskEventID(key string) int64 {
+	prefix := service.KeyRiskEventType + ":"
+	id, err := strconv.ParseInt(strings.TrimPrefix(key, prefix), 10, 64)
+	if err != nil || id <= 0 || key != prefix+strconv.FormatInt(id, 10) {
+		return 0
+	}
+	return id
+}
+
+func (r *ticketRepository) AddKeyRiskSystemMessage(ctx context.Context, userID int64, eventKey, content string, metadata json.RawMessage) (*service.SupportTicket, bool, error) {
+	_, ticket, created, err := r.addSystemTicketMessage(ctx, 0, userID, service.KeyRiskEventType, eventKey, content, metadata)
+	return ticket, created, err
+}
+
 func (r *ticketRepository) AddSystemTicketMessage(ctx context.Context, ticketID int64, eventType string, eventKey string, content string, metadata json.RawMessage) (*service.SupportTicketMessage, *service.SupportTicket, bool, error) {
+	return r.addSystemTicketMessage(ctx, ticketID, 0, eventType, eventKey, content, metadata)
+}
+
+func (r *ticketRepository) addSystemTicketMessage(ctx context.Context, ticketID, userID int64, eventType, eventKey, content string, metadata json.RawMessage) (*service.SupportTicketMessage, *service.SupportTicket, bool, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, false, err
 	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
+	defer tx.Rollback()
 
+	if eventType == service.KeyRiskEventType {
+		// PendingNotifications is only a candidate list. Serialize the final
+		// eligibility check with cancellation and keep the lock through commit.
+		if err = lockKeyRiskPreferences(ctx, tx); err != nil {
+			return nil, nil, false, err
+		}
+		if ticketID != 0 {
+			if err := scanSingleRow(ctx, tx, `SELECT user_id FROM support_tickets WHERE id=$1 AND ticket_type='system'`, []any{ticketID}, &userID); err != nil {
+				return nil, nil, false, err
+			}
+		}
+		var eligible bool
+		err = scanSingleRow(ctx, tx, `SELECT EXISTS(SELECT 1`+eligibleKeyRiskEvents+`
+		 AND a.notified_at IS NULL AND a.user_id=$1 AND a.id=$2)`, []any{userID, riskEventID(eventKey)}, &eligible)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if !eligible {
+			return nil, nil, false, nil
+		}
+		if ticketID == 0 {
+			ticket, err := ensureSystemTicket(ctx, tx, userID)
+			if err != nil {
+				return nil, nil, false, err
+			}
+			ticketID = ticket.ID
+		}
+	}
 	msg, created, err := insertSystemTicketMessage(ctx, tx, ticketID, eventType, eventKey, content, metadata)
 	if err != nil {
 		return nil, nil, false, err

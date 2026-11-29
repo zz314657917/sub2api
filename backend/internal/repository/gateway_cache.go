@@ -120,6 +120,7 @@ func (c *gatewayCache) SaveLiveCall(ctx context.Context, record *service.LiveCal
 		"expires_at": record.ExpiresAt.UnixMilli(), "controller": record.Controller,
 		"controller_owner": record.ControllerOwner, "user_agent": record.UserAgent,
 		"ip_address": record.IPAddress, "inbound_endpoint": record.InboundEndpoint,
+		"risk_source_key":        record.RiskSourceKey,
 		"attestation_ciphertext": record.AttestationCiphertext,
 	}
 	pipe := c.rdb.TxPipeline()
@@ -144,7 +145,7 @@ func (c *gatewayCache) GetLiveCall(ctx context.Context, callHash string) (*servi
 		LeaseID: values["lease_id"], Model: values["model"], CreatedAt: time.UnixMilli(parseInt("created_at")),
 		ExpiresAt: time.UnixMilli(parseInt("expires_at")), Controller: values["controller"], ControllerOwner: values["controller_owner"],
 		UserAgent: values["user_agent"], IPAddress: values["ip_address"], InboundEndpoint: values["inbound_endpoint"],
-		AttestationCiphertext: values["attestation_ciphertext"],
+		RiskSourceKey: values["risk_source_key"], AttestationCiphertext: values["attestation_ciphertext"],
 	}, nil
 }
 

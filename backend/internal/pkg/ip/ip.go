@@ -2,6 +2,7 @@
 package ip
 
 import (
+	"context"
 	"net"
 	"strings"
 
@@ -205,6 +206,46 @@ func GetSecurityClientIPWithHeaders(c *gin.Context, trustForwarded bool, headers
 	// resolves directly through the raw path rather than changing GetClientIP's
 	// fail-closed default when no request snapshot was captured.
 	return resolveRawForwardedClientIP(c, headers)
+}
+
+// usageRiskSource is private: external request metadata cannot construct proof.
+type usageRiskSource struct{}
+
+// CaptureUsageRiskSource requires an explicit trusted-proxy-mode ingress snapshot.
+func CaptureUsageRiskSource(ctx context.Context, c *gin.Context) context.Context {
+	settings, ok := requestForwardedIPSettings(c)
+	if !ok || settings.trustForwarded || c.Request == nil {
+		return ctx
+	}
+	raw := GetTrustedClientIP(c)
+	if net.ParseIP(raw) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, usageRiskSource{}, raw)
+}
+
+// Copy only the ingress evidence into the detached billing worker context.
+func CopyUsageRiskSource(parent, worker context.Context) context.Context {
+	if raw, ok := parent.Value(usageRiskSource{}).(string); ok {
+		return context.WithValue(worker, usageRiskSource{}, raw)
+	}
+	return worker
+}
+
+// UsageRiskSourceKey returns nil for legacy jobs and for metadata not tied to this ingress.
+func UsageRiskSourceKey(ctx context.Context, loggedIP string) *string {
+	if ctx == nil {
+		return nil
+	}
+	raw, ok := ctx.Value(usageRiskSource{}).(string)
+	if !ok || raw != loggedIP {
+		return nil
+	}
+	key := NormalizeIPForRiskKey(raw)
+	if key == "" {
+		return nil
+	}
+	return &key
 }
 
 // normalizeIP 规范化 IP 地址，去除端口号和空格。

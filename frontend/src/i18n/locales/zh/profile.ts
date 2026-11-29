@@ -1,6 +1,9 @@
 export default {
     title: '个人设置',
     description: '管理您的账户信息和设置',
+    keyRiskAlerts: '密钥风险提醒',
+    keyRiskAlertsHint: '接收密钥风险提醒和系统工单通知，也可为单把密钥设置免提醒。',
+    keyRiskAlertsSaveFailed: '无法更新密钥风险提醒，请重试。',
     accountBalance: '账户积分',
     concurrencyLimit: '并发限制',
     rpmLimit: 'RPM 限制',

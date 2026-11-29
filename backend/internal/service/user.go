@@ -45,6 +45,8 @@ type User struct {
 	TotpEnabled         bool       // 是否启用 TOTP
 	TotpEnabledAt       *time.Time // TOTP 启用时间
 
+	KeyRiskAlertsEnabled bool
+
 	// 余额不足通知
 	BalanceNotifyEnabled       bool
 	BalanceNotifyThresholdType string // "fixed" (default) | "percentage"

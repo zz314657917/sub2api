@@ -22,6 +22,8 @@ type User struct {
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 
+	KeyRiskAlertsEnabled bool `json:"key_risk_alerts_enabled"`
+
 	// 余额不足通知
 	BalanceNotifyEnabled       bool               `json:"balance_notify_enabled"`
 	BalanceNotifyThresholdType string             `json:"balance_notify_threshold_type"`
@@ -57,6 +59,7 @@ type APIKey struct {
 	Key                 string                         `json:"key"`
 	Name                string                         `json:"name"`
 	IsDefault           bool                           `json:"is_default"`
+	IsCafeManaged       bool                           `json:"is_cafe_managed"`
 	GroupID             *int64                         `json:"group_id"`
 	MultiGroupRoutes    []domain.APIKeyMultiGroupRoute `json:"multi_group_routes"`
 	AccountPoolStrategy string                         `json:"account_pool_strategy"`
@@ -76,6 +79,7 @@ type APIKey struct {
 	RateLimit1d        float64    `json:"rate_limit_1d"`
 	RateLimit7d        float64    `json:"rate_limit_7d"`
 	TokenMultiplierCap float64    `json:"token_multiplier_cap"`
+	RiskAlertsMuted    bool       `json:"risk_alerts_muted"`
 	OpenAIFastPolicy   string     `json:"openai_fast_policy"`
 	Usage5h            float64    `json:"usage_5h"`
 	Usage1d            float64    `json:"usage_1d"`

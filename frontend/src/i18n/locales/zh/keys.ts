@@ -2,6 +2,18 @@ export default {
     title: 'API 密钥',
     description: '管理您的 API 密钥和访问令牌',
     searchPlaceholder: '搜索名称或Key...',
+    riskAlerts: {
+      muted: '关闭这把密钥的风险提醒',
+      mutedHint: '多个网络反复使用此密钥时不再提醒，密钥仍可正常使用。',
+      summary: '密钥风险提醒 · {count} 条待确认',
+      detectedAt: '首次发现：{time}',
+      sources: '网络来源：{count} 个',
+      advice: '请核对自己的应用或设备是否通过不同网络使用了这把密钥。多个来源不代表密钥已泄露，本提醒也不会禁用密钥。',
+      acknowledge: '我已知晓，暂停本次提醒',
+      ackFailed: '未能确认这条提醒，请重试。',
+      viewTicket: '查看系统工单',
+      ticketUnavailable: '系统工单暂不可用，请稍后刷新。',
+    },
     endpoints: {
       title: 'API 端点',
       default: '默认',

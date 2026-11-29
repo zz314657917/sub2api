@@ -1016,6 +1016,7 @@ var ProviderSet = wire.NewSet(
 	NewPromptFavoriteService,
 	NewTicketService,
 	NewSystemTicketService,
+	ProvideKeyRiskAlertService,
 	NewCanvasServiceWithDeps,
 	wire.Bind(new(CanvasImageTaskCreator), new(*ImageCreatorService)),
 	ProvideImageCreatorService,

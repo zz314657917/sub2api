@@ -265,7 +265,7 @@ func usageRecordContext(parent context.Context, base context.Context) context.Co
 	if studioBridgeGateway, _ := parent.Value(ctxkey.StudioBridgeGateway).(bool); studioBridgeGateway {
 		base = context.WithValue(base, ctxkey.StudioBridgeGateway, true)
 	}
-	return base
+	return ip.CopyUsageRiskSource(parent, base)
 }
 
 func wrapUsageRecordTaskContext(parent context.Context, task service.UsageRecordTask) service.UsageRecordTask {
@@ -3423,8 +3423,12 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	opsService := h.opsService
 	apiKeyService := h.apiKeyService
 	nativeCompactionV2 := service.IsOpenAINativeCompactionV2(c)
+	usageBase := context.Background()
+	if c.Request != nil {
+		usageBase = ip.CopyUsageRiskSource(c.Request.Context(), usageBase)
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(usageBase, 30*time.Second)
 		defer cancel()
 		if contentModerationService != nil {
 			contentModerationService.RecordCyberPolicyEvent(ctx, service.CyberPolicyRecordInput{

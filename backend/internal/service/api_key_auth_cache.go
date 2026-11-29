@@ -19,6 +19,7 @@ type APIKeyAuthSnapshot struct {
 	GroupID                 *int64                         `json:"group_id,omitempty"`
 	MultiGroupRoutes        []domain.APIKeyMultiGroupRoute `json:"multi_group_routes,omitempty"`
 	AccountPoolStrategy     string                         `json:"account_pool_strategy,omitempty"`
+	RiskAlertsMuted         bool                           `json:"risk_alerts_muted"`
 	OpenAIFastPolicy        string                         `json:"openai_fast_policy"`
 	Name                    string                         `json:"name"`
 	Status                  string                         `json:"status"`
@@ -54,6 +55,7 @@ type APIKeyAuthUserSnapshot struct {
 	// Balance notification fields (required for CheckBalanceAfterDeduction)
 	Email                      string             `json:"email"`
 	Username                   string             `json:"username"`
+	KeyRiskAlertsEnabled       bool               `json:"key_risk_alerts_enabled"`
 	BalanceNotifyEnabled       bool               `json:"balance_notify_enabled"`
 	BalanceNotifyThresholdType string             `json:"balance_notify_threshold_type"`
 	BalanceNotifyThreshold     *float64           `json:"balance_notify_threshold,omitempty"`

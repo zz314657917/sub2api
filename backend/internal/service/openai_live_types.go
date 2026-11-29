@@ -64,6 +64,7 @@ type LiveCallRecord struct {
 	ControllerOwner       string
 	UserAgent             string
 	IPAddress             string
+	RiskSourceKey         string `json:"-"`
 	InboundEndpoint       string
 	AttestationCiphertext string
 }

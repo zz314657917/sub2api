@@ -90,6 +90,7 @@ export interface User {
   rpm_limit?: number // User-level RPM cap (0 = unlimited); effective as fallback when group has no rpm_limit
   status: 'active' | 'disabled' // Account status
   allowed_groups: number[] | null // Allowed group IDs (null = all non-exclusive groups)
+  key_risk_alerts_enabled?: boolean
   balance_notify_enabled: boolean
   balance_notify_threshold: number | null
   balance_notify_extra_emails: NotifyEmailEntry[]
@@ -786,10 +787,12 @@ export interface ApiKey {
   key: string
   name: string
   is_default: boolean
+  is_cafe_managed?: boolean
   group_id: number | null
   multi_group_routes: ApiKeyMultiGroupRoute[]
   account_pool_strategy: AccountPoolStrategy
   openai_fast_policy?: OpenAIFastPolicy
+  risk_alerts_muted?: boolean
   status: 'active' | 'inactive' | 'quota_exhausted' | 'expired'
   ip_whitelist: string[]
   ip_blacklist: string[]
@@ -841,6 +844,7 @@ export interface CreateApiKeyRequest {
   multi_group_routes?: ApiKeyMultiGroupRoute[]
   account_pool_strategy?: AccountPoolStrategy
   openai_fast_policy?: OpenAIFastPolicy
+  risk_alerts_muted?: boolean
   custom_key?: string // Optional custom API Key
   ip_whitelist?: string[]
   ip_blacklist?: string[]
@@ -853,6 +857,7 @@ export interface CreateApiKeyRequest {
 }
 
 export interface UpdateApiKeyRequest {
+  risk_alerts_muted?: boolean
   name?: string
   group_id?: number | null
   multi_group_routes?: ApiKeyMultiGroupRoute[]

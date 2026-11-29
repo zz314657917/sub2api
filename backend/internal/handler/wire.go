@@ -271,7 +271,7 @@ var ProviderSet = wire.NewSet(
 	NewUserHandler,
 	NewUserAccountHandler,
 	NewUserProxyHandler,
-	NewAPIKeyHandler,
+	ProvideAPIKeyHandler,
 	NewUsageHandler,
 	NewRedeemHandler,
 	NewSubscriptionHandler,

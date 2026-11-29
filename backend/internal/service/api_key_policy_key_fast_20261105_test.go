@@ -247,11 +247,11 @@ func TestKeyFast20261105CacheVersionRoundTripAndInvalidation(t *testing.T) {
 	t.Cleanup(svc.authCacheL1.Close)
 	ctx := context.Background()
 	snapshot := svc.snapshotFromAPIKey(ctx, repo.key)
-	require.Equal(t, 23, snapshot.Version)
+	require.Equal(t, apiKeyAuthSnapshotVersion, snapshot.Version)
 	snapshot.Version = 20
 	snapshot.OpenAIFastPolicy = ""
 	cache.entry = &APIKeyAuthCacheEntry{Snapshot: snapshot}
-	for _, version := range []int{0, 19, 20} {
+	for _, version := range []int{0, 19, 20, 23} {
 		snapshot.Version = version
 		key, hit, err := svc.applyAuthCacheEntry(repo.key.Key, cache.entry)
 		require.NoError(t, err)

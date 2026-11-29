@@ -284,6 +284,21 @@ func (m *mockUserRepo) WithUserProfileIdentityTx(ctx context.Context, fn func(tx
 	return nil
 }
 
+func TestKeyRiskProfileExplicitFalseAndOmission(t *testing.T) {
+	repo := &mockUserRepo{getByIDUser: &User{ID: 7, KeyRiskAlertsEnabled: true}}
+	cache := &mockAuthCacheInvalidator{}
+	svc := &UserService{userRepo: repo, authCacheInvalidator: cache}
+	enabled := false
+	updated, err := svc.UpdateProfile(context.Background(), 7, UpdateProfileRequest{KeyRiskAlertsEnabled: &enabled})
+	require.NoError(t, err)
+	require.False(t, updated.KeyRiskAlertsEnabled)
+	require.Equal(t, UserUpdateFields{KeyRiskAlertsEnabled: true}, repo.updateFields[0])
+	_, err = svc.UpdateProfile(context.Background(), 7, UpdateProfileRequest{})
+	require.NoError(t, err)
+	require.True(t, repo.updateFields[1].IsEmpty())
+	require.Equal(t, []int64{7}, cache.invalidatedUserIDs)
+}
+
 // --- mock: APIKeyAuthCacheInvalidator ---
 
 type mockAuthCacheInvalidator struct {

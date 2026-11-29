@@ -27,7 +27,11 @@ func SessionBindingContext(cfg *config.Config) gin.HandlerFunc {
 			IP:        ip.GetSecurityClientIP(c, forwardedIPSettings.TrustForwardedIP),
 			UserAgent: userAgent,
 		}
-		c.Request = c.Request.WithContext(service.WithSessionBinding(c.Request.Context(), binding))
+		ctx := service.WithSessionBinding(c.Request.Context(), binding)
+		if cfg != nil {
+			ctx = ip.CaptureUsageRiskSource(ctx, c)
+		}
+		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
 }

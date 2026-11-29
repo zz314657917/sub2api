@@ -70,6 +70,7 @@ func (r *apiKeyRepository) Create(ctx context.Context, key *service.APIKey) erro
 	client := clientFromContext(ctx, r.client)
 	builder := client.APIKey.Create().
 		SetUserID(key.UserID).
+		SetRiskAlertsMuted(key.RiskAlertsMuted).
 		SetKey(key.Key).
 		SetName(key.Name).
 		SetStatus(key.Status).
@@ -201,6 +202,7 @@ func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*se
 			apikey.FieldRateLimit7d,
 			apikey.FieldTokenMultiplierCap,
 			apikey.FieldOpenaiFastPolicy,
+			apikey.FieldRiskAlertsMuted,
 			apikey.FieldManagedSourceType,
 			apikey.FieldManagedSourceID,
 		).
@@ -213,6 +215,7 @@ func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*se
 				user.FieldRole,
 				user.FieldBalance,
 				user.FieldConcurrency,
+				user.FieldKeyRiskAlertsEnabled,
 				user.FieldBalanceNotifyEnabled,
 				user.FieldBalanceNotifyThresholdType,
 				user.FieldBalanceNotifyThreshold,
@@ -333,6 +336,28 @@ func (r *apiKeyRepository) Update(ctx context.Context, key *service.APIKey, fiel
 	if key == nil || fields.IsEmpty() {
 		return nil
 	}
+	// A partial edit may combine risk preferences with routing/status fields.
+	// Make that whole request atomic, including cancellation and epoch changes.
+	if fields.RiskAlertsMuted {
+		if dbent.TxFromContext(ctx) == nil {
+			tx, err := r.client.Tx(ctx)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			if err := r.Update(dbent.NewTxContext(ctx, tx), key, fields); err != nil {
+				return err
+			}
+			return tx.Commit()
+		}
+		exec := r.executor(ctx)
+		if err := lockKeyRiskPreferences(ctx, exec); err != nil {
+			return err
+		}
+		if err := setKeyRiskPreference(ctx, exec, key.UserID, key.ID, key.RiskAlertsMuted); err != nil {
+			return err
+		}
+	}
 	var routeJSON string
 	var err error
 	if fields.MultiGroupRoutes {
@@ -439,7 +464,7 @@ func (r *apiKeyRepository) Update(ctx context.Context, key *service.APIKey, fiel
 	return nil
 }
 
-func (r *apiKeyRepository) UpdateCafeManagedAPIKey(ctx context.Context, key *service.APIKey, desiredStatus string, now time.Time) error {
+func (r *apiKeyRepository) UpdateCafeManagedAPIKey(ctx context.Context, key *service.APIKey, desiredStatus string, now time.Time, muted *bool) error {
 	if key == nil || key.ID <= 0 || key.UserID <= 0 || key.ManagedSourceID == nil || *key.ManagedSourceID <= 0 ||
 		(key.ManagedSourceType != service.APIKeyManagedSourceCafeRoomSeat && key.ManagedSourceType != service.APIKeyManagedSourceCafeRoomMembership) {
 		return service.ErrCafeManagedKeyStateUnavailable
@@ -448,7 +473,7 @@ func (r *apiKeyRepository) UpdateCafeManagedAPIKey(ctx context.Context, key *ser
 		return service.ErrCafeManagedKeyStatusInvalid
 	}
 	if key.ManagedSourceType == service.APIKeyManagedSourceCafeRoomMembership {
-		return r.updateCafeMembershipManagedAPIKey(ctx, key, desiredStatus, now)
+		return r.updateCafeMembershipManagedAPIKey(ctx, key, desiredStatus, now, muted)
 	}
 
 	tx, err := r.client.Tx(ctx)
@@ -458,6 +483,11 @@ func (r *apiKeyRepository) UpdateCafeManagedAPIKey(ctx context.Context, key *ser
 	defer func() { _ = tx.Rollback() }()
 	txCtx := dbent.NewTxContext(ctx, tx)
 
+	if muted != nil {
+		if err := lockKeyRiskPreferences(txCtx, tx.Client()); err != nil {
+			return err
+		}
+	}
 	// Read only the immutable round reference first, then acquire locks in the
 	// same order as Cafe expiry: Round -> Seat -> Binding -> Key.
 	seatRef, err := tx.GroupBuySeat.Query().
@@ -553,6 +583,13 @@ func (r *apiKeyRepository) UpdateCafeManagedAPIKey(ctx context.Context, key *ser
 	} else {
 		update.ClearIPBlacklist()
 	}
+	if muted != nil {
+		if err := setKeyRiskPreference(txCtx, tx.Client(), key.UserID, key.ID, *muted); err != nil {
+			return err
+		}
+	} else {
+		key.RiskAlertsMuted = persisted.RiskAlertsMuted
+	}
 	if _, err := update.Save(txCtx); err != nil {
 		return fmt.Errorf("update cafe managed key %d: %w", persisted.ID, err)
 	}
@@ -562,7 +599,7 @@ func (r *apiKeyRepository) UpdateCafeManagedAPIKey(ctx context.Context, key *ser
 	return nil
 }
 
-func (r *apiKeyRepository) updateCafeMembershipManagedAPIKey(ctx context.Context, key *service.APIKey, desiredStatus string, now time.Time) error {
+func (r *apiKeyRepository) updateCafeMembershipManagedAPIKey(ctx context.Context, key *service.APIKey, desiredStatus string, now time.Time, muted *bool) error {
 	tx, err := r.client.Tx(ctx)
 	if err != nil {
 		return fmt.Errorf("begin cafe membership key update: %w", err)
@@ -570,6 +607,11 @@ func (r *apiKeyRepository) updateCafeMembershipManagedAPIKey(ctx context.Context
 	defer func() { _ = tx.Rollback() }()
 	txCtx := dbent.NewTxContext(ctx, tx)
 
+	if muted != nil {
+		if err := lockKeyRiskPreferences(txCtx, tx.Client()); err != nil {
+			return err
+		}
+	}
 	membershipRef, err := tx.CafeRoundMembership.Query().Where(caferoundmembership.IDEQ(*key.ManagedSourceID)).Select(caferoundmembership.FieldID, caferoundmembership.FieldRoundID).Only(txCtx)
 	if err != nil {
 		if isEntLookupMiss(err) {
@@ -642,6 +684,13 @@ func (r *apiKeyRepository) updateCafeMembershipManagedAPIKey(ctx context.Context
 		update.SetIPBlacklist(key.IPBlacklist)
 	} else {
 		update.ClearIPBlacklist()
+	}
+	if muted != nil {
+		if err := setKeyRiskPreference(txCtx, tx.Client(), key.UserID, key.ID, *muted); err != nil {
+			return err
+		}
+	} else {
+		key.RiskAlertsMuted = persisted.RiskAlertsMuted
 	}
 	if _, err := update.Save(txCtx); err != nil {
 		return fmt.Errorf("update cafe membership key %d: %w", persisted.ID, err)
@@ -1348,6 +1397,7 @@ func apiKeyEntityToService(m *dbent.APIKey) *service.APIKey {
 		RateLimit1d:         m.RateLimit1d,
 		RateLimit7d:         m.RateLimit7d,
 		TokenMultiplierCap:  m.TokenMultiplierCap,
+		RiskAlertsMuted:     m.RiskAlertsMuted,
 		OpenAIFastPolicy:    service.NormalizeAPIKeyOpenAIFastPolicy(m.OpenaiFastPolicy),
 		Usage5h:             m.Usage5h,
 		Usage1d:             m.Usage1d,
@@ -1628,6 +1678,7 @@ func userEntityToService(u *dbent.User) *service.User {
 		TotpSecretEncrypted:        u.TotpSecretEncrypted,
 		TotpEnabled:                u.TotpEnabled,
 		TotpEnabledAt:              u.TotpEnabledAt,
+		KeyRiskAlertsEnabled:       u.KeyRiskAlertsEnabled,
 		BalanceNotifyEnabled:       u.BalanceNotifyEnabled,
 		BalanceNotifyThresholdType: u.BalanceNotifyThresholdType,
 		BalanceNotifyThreshold:     u.BalanceNotifyThreshold,

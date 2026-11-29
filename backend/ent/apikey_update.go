@@ -76,6 +76,40 @@ func (_u *APIKeyUpdate) SetNillableUserID(v *int64) *APIKeyUpdate {
 	return _u
 }
 
+// SetRiskAlertsMuted sets the "risk_alerts_muted" field.
+func (_u *APIKeyUpdate) SetRiskAlertsMuted(v bool) *APIKeyUpdate {
+	_u.mutation.SetRiskAlertsMuted(v)
+	return _u
+}
+
+// SetNillableRiskAlertsMuted sets the "risk_alerts_muted" field if the given value is not nil.
+func (_u *APIKeyUpdate) SetNillableRiskAlertsMuted(v *bool) *APIKeyUpdate {
+	if v != nil {
+		_u.SetRiskAlertsMuted(*v)
+	}
+	return _u
+}
+
+// SetRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field.
+func (_u *APIKeyUpdate) SetRiskAlertsResumedAt(v time.Time) *APIKeyUpdate {
+	_u.mutation.SetRiskAlertsResumedAt(v)
+	return _u
+}
+
+// SetNillableRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field if the given value is not nil.
+func (_u *APIKeyUpdate) SetNillableRiskAlertsResumedAt(v *time.Time) *APIKeyUpdate {
+	if v != nil {
+		_u.SetRiskAlertsResumedAt(*v)
+	}
+	return _u
+}
+
+// ClearRiskAlertsResumedAt clears the value of the "risk_alerts_resumed_at" field.
+func (_u *APIKeyUpdate) ClearRiskAlertsResumedAt() *APIKeyUpdate {
+	_u.mutation.ClearRiskAlertsResumedAt()
+	return _u
+}
+
 // SetKey sets the "key" field.
 func (_u *APIKeyUpdate) SetKey(v string) *APIKeyUpdate {
 	_u.mutation.SetKey(v)
@@ -822,6 +856,15 @@ func (_u *APIKeyUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if _u.mutation.DeletedAtCleared() {
 		_spec.ClearField(apikey.FieldDeletedAt, field.TypeTime)
 	}
+	if value, ok := _u.mutation.RiskAlertsMuted(); ok {
+		_spec.SetField(apikey.FieldRiskAlertsMuted, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.RiskAlertsResumedAt(); ok {
+		_spec.SetField(apikey.FieldRiskAlertsResumedAt, field.TypeTime, value)
+	}
+	if _u.mutation.RiskAlertsResumedAtCleared() {
+		_spec.ClearField(apikey.FieldRiskAlertsResumedAt, field.TypeTime)
+	}
 	if value, ok := _u.mutation.Key(); ok {
 		_spec.SetField(apikey.FieldKey, field.TypeString, value)
 	}
@@ -1261,6 +1304,40 @@ func (_u *APIKeyUpdateOne) SetNillableUserID(v *int64) *APIKeyUpdateOne {
 	if v != nil {
 		_u.SetUserID(*v)
 	}
+	return _u
+}
+
+// SetRiskAlertsMuted sets the "risk_alerts_muted" field.
+func (_u *APIKeyUpdateOne) SetRiskAlertsMuted(v bool) *APIKeyUpdateOne {
+	_u.mutation.SetRiskAlertsMuted(v)
+	return _u
+}
+
+// SetNillableRiskAlertsMuted sets the "risk_alerts_muted" field if the given value is not nil.
+func (_u *APIKeyUpdateOne) SetNillableRiskAlertsMuted(v *bool) *APIKeyUpdateOne {
+	if v != nil {
+		_u.SetRiskAlertsMuted(*v)
+	}
+	return _u
+}
+
+// SetRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field.
+func (_u *APIKeyUpdateOne) SetRiskAlertsResumedAt(v time.Time) *APIKeyUpdateOne {
+	_u.mutation.SetRiskAlertsResumedAt(v)
+	return _u
+}
+
+// SetNillableRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field if the given value is not nil.
+func (_u *APIKeyUpdateOne) SetNillableRiskAlertsResumedAt(v *time.Time) *APIKeyUpdateOne {
+	if v != nil {
+		_u.SetRiskAlertsResumedAt(*v)
+	}
+	return _u
+}
+
+// ClearRiskAlertsResumedAt clears the value of the "risk_alerts_resumed_at" field.
+func (_u *APIKeyUpdateOne) ClearRiskAlertsResumedAt() *APIKeyUpdateOne {
+	_u.mutation.ClearRiskAlertsResumedAt()
 	return _u
 }
 
@@ -2039,6 +2116,15 @@ func (_u *APIKeyUpdateOne) sqlSave(ctx context.Context) (_node *APIKey, err erro
 	}
 	if _u.mutation.DeletedAtCleared() {
 		_spec.ClearField(apikey.FieldDeletedAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.RiskAlertsMuted(); ok {
+		_spec.SetField(apikey.FieldRiskAlertsMuted, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.RiskAlertsResumedAt(); ok {
+		_spec.SetField(apikey.FieldRiskAlertsResumedAt, field.TypeTime, value)
+	}
+	if _u.mutation.RiskAlertsResumedAtCleared() {
+		_spec.ClearField(apikey.FieldRiskAlertsResumedAt, field.TypeTime)
 	}
 	if value, ok := _u.mutation.Key(); ok {
 		_spec.SetField(apikey.FieldKey, field.TypeString, value)

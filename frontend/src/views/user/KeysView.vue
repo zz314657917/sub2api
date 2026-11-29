@@ -3,6 +3,7 @@
     <TablePageLayout>
       <template #filters>
         <div class="flex flex-col gap-3">
+          <KeyRiskAlerts v-if="authStore.user?.key_risk_alerts_enabled !== false" ref="riskAlertsRef" />
           <div class="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
             <div class="flex flex-1 flex-wrap items-center gap-3">
               <SearchInput
@@ -603,7 +604,7 @@
               <p class="mt-2 text-xs leading-5 text-gray-500 dark:text-gray-400" aria-live="polite">{{ groups.length === 0 ? t('common.noGroupsAvailable') : t(`keys.providerHints.${createProvider}`) }}</p>
             </fieldset>
 
-            <div>
+            <div v-if="!selectedKey?.is_cafe_managed">
               <label class="input-label" for="key-form-group">
                 {{
                   formData.enable_multi_group_routing
@@ -687,6 +688,7 @@
         </section>
 
         <aside
+          v-if="!selectedKey?.is_cafe_managed"
           :class="[
             'key-route-panel flex min-h-0 flex-col rounded-xl border border-gray-200 bg-gray-50/70 dark:border-dark-700 dark:bg-dark-800/40',
             formData.enable_multi_group_routing
@@ -945,7 +947,7 @@
           </div>
         </aside>
 
-        <section class="rounded-xl border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-900/40 lg:col-start-1">
+        <section v-if="!selectedKey?.is_cafe_managed" class="rounded-xl border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-900/40 lg:col-start-1">
           <div class="mb-4 flex items-start gap-3">
             <div class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-[#fffaf5] text-[#a9583e] ring-1 ring-[#d8cec2] dark:bg-[#cc785c]/12 dark:text-[#f0b89e] dark:ring-[#cc785c]/30">
               <Icon name="creditCard" size="md" />
@@ -1043,7 +1045,7 @@
           </summary>
 
           <div class="mt-4 space-y-5">
-            <fieldset data-testid="key-openai-fast-policy">
+            <fieldset v-if="!selectedKey?.is_cafe_managed" data-testid="key-openai-fast-policy">
               <legend id="key-openai-fast-policy-label" class="input-label">
                 {{ t('keys.openaiFastPolicyLabel') }}
               </legend>
@@ -1059,7 +1061,7 @@
               </p>
             </fieldset>
 
-            <div v-if="accountShareEnabled" data-testid="account-pool-strategy">
+            <div v-if="accountShareEnabled && !selectedKey?.is_cafe_managed" data-testid="account-pool-strategy">
               <label class="input-label">{{ t('keys.accountPoolStrategyLabel') }}</label>
               <Select
                 v-model="formData.account_pool_strategy"
@@ -1159,7 +1161,7 @@
             </div>
 
             <!-- Rate Limit Section -->
-            <div class="space-y-3">
+            <div v-if="!selectedKey?.is_cafe_managed" class="space-y-3">
           <div class="flex items-center justify-between">
             <label class="input-label mb-0">{{ t('keys.rateLimitSection') }}</label>
             <button
@@ -1349,7 +1351,7 @@
             </div>
 
             <!-- Expiration Section -->
-            <div class="space-y-3">
+            <div v-if="!selectedKey?.is_cafe_managed" class="space-y-3">
           <div class="flex items-center justify-between">
             <label class="input-label mb-0">{{ t('keys.expiration') }}</label>
             <button
@@ -1419,6 +1421,26 @@
               </span>
             </div>
           </div>
+            </div>
+
+            <div class="mt-5 border-t border-gray-200 pt-4 dark:border-dark-600">
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <label for="key-risk-mute" class="input-label mb-0">{{ t('keys.riskAlerts.muted') }}</label>
+                  <p id="key-risk-mute-hint" class="input-hint">{{ t('keys.riskAlerts.mutedHint') }}</p>
+                </div>
+                <button
+                  id="key-risk-mute"
+                  type="button"
+                  role="switch"
+                  :aria-checked="formData.risk_alerts_muted"
+                  aria-describedby="key-risk-mute-hint"
+                  :class="['relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent', formData.risk_alerts_muted ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600']"
+                  @click="formData.risk_alerts_muted = !formData.risk_alerts_muted"
+                >
+                  <span :class="['pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition', formData.risk_alerts_muted ? 'translate-x-4' : 'translate-x-0']" />
+                </button>
+              </div>
             </div>
           </div>
         </details>
@@ -1700,6 +1722,7 @@ import Select from '@/components/common/Select.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import Icon from '@/components/icons/Icon.vue'
 import UseKeyModal from '@/components/keys/UseKeyModal.vue'
+import KeyRiskAlerts from '@/components/keys/KeyRiskAlerts.vue'
 import EndpointPopover from '@/components/keys/EndpointPopover.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
 import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
@@ -1709,6 +1732,7 @@ import { useGroupHealth } from '@/composables/useGroupHealth'
 import { useGroupModelPricing } from '@/composables/useGroupModelPricing'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 import { useOnboardingStore } from '@/stores/onboarding'
 import { useClipboard } from '@/composables/useClipboard'
 import type {
@@ -1785,6 +1809,7 @@ interface ApiKeyMultiGroupRouteForm {
 }
 
 const appStore = useAppStore()
+const authStore = useAuthStore()
 const onboardingStore = useOnboardingStore()
 const { copyToClipboard: clipboardCopy } = useClipboard()
 
@@ -1939,7 +1964,10 @@ const setGroupButtonRef = (keyId: number, el: Element | ComponentPublicInstance 
   }
 }
 
+const riskAlertsRef = ref<InstanceType<typeof KeyRiskAlerts> | null>(null)
+
 const formData = ref({
+  risk_alerts_muted: false,
   name: '',
   group_id: null as number | null,
   enable_multi_group_routing: false,
@@ -2474,6 +2502,7 @@ const editKey = (key: ApiKey) => {
   const hasExpiration = !!key.expires_at
   const multiGroupRoutes = normalizeRouteForms(key.multi_group_routes || [])
   formData.value = {
+    risk_alerts_muted: key.risk_alerts_muted === true,
     name: key.name,
     group_id: key.group_id,
     enable_multi_group_routing: multiGroupRoutes.length > 0,
@@ -2594,11 +2623,11 @@ const openCreateModal = () => {
 
 const handleSubmit = async () => {
   // Validate group_id is required
-  if (formData.value.group_id === null) {
+  if (formData.value.group_id === null && !selectedKey.value?.is_cafe_managed) {
     appStore.showError(t('keys.groupRequired'))
     return
   }
-  const multiGroupRoutes = validateMultiGroupRoutes()
+  const multiGroupRoutes = selectedKey.value?.is_cafe_managed ? [] : validateMultiGroupRoutes()
   if (multiGroupRoutes === null) {
     return
   }
@@ -2655,8 +2684,19 @@ const handleSubmit = async () => {
   submitting.value = true
   try {
     if (showEditModal.value && selectedKey.value) {
-      await keysAPI.update(selectedKey.value.id, {
+      const key = selectedKey.value
+      if (key.is_cafe_managed) {
+        await keysAPI.update(key.id, {
+          ...(formData.value.risk_alerts_muted !== (key.risk_alerts_muted === true) ? { risk_alerts_muted: formData.value.risk_alerts_muted } : {}),
+          ...(formData.value.name !== key.name ? { name: formData.value.name } : {}),
+          ...(formData.value.status !== (key.status === 'active' ? 'active' : 'inactive') ? { status: formData.value.status } : {}),
+          ...(JSON.stringify(ipWhitelist) !== JSON.stringify(key.ip_whitelist || []) ? { ip_whitelist: ipWhitelist } : {}),
+          ...(JSON.stringify(ipBlacklist) !== JSON.stringify(key.ip_blacklist || []) ? { ip_blacklist: ipBlacklist } : {})
+        })
+      } else {
+        await keysAPI.update(key.id, {
         name: formData.value.name,
+        ...(formData.value.risk_alerts_muted !== (key.risk_alerts_muted === true) ? { risk_alerts_muted: formData.value.risk_alerts_muted } : {}),
         group_id: formData.value.group_id,
         multi_group_routes: multiGroupRoutes,
         account_pool_strategy: formData.value.account_pool_strategy,
@@ -2672,7 +2712,9 @@ const handleSubmit = async () => {
         rate_limit_1d: rateLimitData.rate_limit_1d,
         rate_limit_7d: rateLimitData.rate_limit_7d,
         token_multiplier_cap: formData.value.enable_token_multiplier_cap && formData.value.token_multiplier_cap && formData.value.token_multiplier_cap > 0 ? formData.value.token_multiplier_cap : 0,
-      })
+        })
+      }
+      void riskAlertsRef.value?.refresh(formData.value.risk_alerts_muted ? selectedKey.value.id : undefined)
       appStore.showSuccess(t('keys.keyUpdatedSuccess'))
     } else {
       const customKey = formData.value.use_custom_key ? formData.value.custom_key : undefined
@@ -2689,11 +2731,12 @@ const handleSubmit = async () => {
         formData.value.account_pool_strategy,
         formData.value.enable_token_multiplier_cap && formData.value.token_multiplier_cap && formData.value.token_multiplier_cap > 0 ? formData.value.token_multiplier_cap : 0
       ]
-      // Omitted policy keeps legacy callers and the server's passthrough default.
-      if (formData.value.openai_fast_policy !== 'passthrough') {
-        createArgs.push(formData.value.openai_fast_policy)
-      }
+      createArgs.push(
+        formData.value.openai_fast_policy !== 'passthrough' ? formData.value.openai_fast_policy : undefined,
+        formData.value.risk_alerts_muted
+      )
       await keysAPI.create(...createArgs)
+      void riskAlertsRef.value?.refresh()
       appStore.showSuccess(t('keys.keyCreatedSuccess'))
       // Only advance tour if active, on submit step, and creation succeeded
       if (onboardingStore.isCurrentStep('[data-tour="key-form-submit"]')) {
@@ -2759,6 +2802,7 @@ const closeModals = () => {
   selectedKey.value = null
   editingRouteGroupsByID.value = new Map()
   formData.value = {
+    risk_alerts_muted: false,
     name: '',
     group_id: null,
     enable_multi_group_routing: false,

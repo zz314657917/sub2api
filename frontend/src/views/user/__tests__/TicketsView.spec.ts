@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import TicketsView from '../TicketsView.vue'
 
 const push = vi.fn()
+const query: { thread?: string } = {}
 
 const { list, get, createMessage, close, markRead } = vi.hoisted(() => ({
   list: vi.fn(),
@@ -60,6 +61,7 @@ vi.mock('vue-i18n', async () => {
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push }),
+  useRoute: () => ({ query }),
 }))
 
 vi.mock('@/utils/format', () => ({
@@ -110,6 +112,7 @@ function systemTicket(overrides: Record<string, unknown> = {}) {
 
 describe('user TicketsView', () => {
   beforeEach(() => {
+    delete query.thread
     window.matchMedia = vi.fn().mockReturnValue({
       matches: true,
       addEventListener: vi.fn(),
@@ -209,6 +212,31 @@ describe('user TicketsView', () => {
     expect(showSuccess).toHaveBeenCalledWith('tickets.sent')
     expect(get).toHaveBeenCalledTimes(2)
     expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([true, false])('opens only the default system thread from a risk alert (desktop=%s)', async desktop => {
+    query.thread = 'system'
+    vi.mocked(window.matchMedia).mockReturnValue({ matches: desktop } as MediaQueryList)
+    list.mockResolvedValue({
+      items: [supportTicket(), systemTicket({ id: 9, system_key: 'other' }), systemTicket()],
+      total: 3, page: 1, page_size: 20, pages: 1,
+    })
+    get.mockResolvedValue({ ticket: systemTicket(), messages: [] })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(get.mock.calls).toEqual([[3]])
+    expect(markRead.mock.calls).toEqual([[3]])
+    expect(wrapper.get('section').classes()).toContain('flex')
+    expect(wrapper.get('h2').text()).toBe('系统通知')
+  })
+
+  it('does not open or mark a support ticket as read when the system notification is not ready', async () => {
+    query.thread = 'system'
+    mountView()
+    await flushPromises()
+    expect(get).not.toHaveBeenCalled()
+    expect(markRead).not.toHaveBeenCalled()
+    expect(showError).toHaveBeenCalledWith('keys.riskAlerts.ticketUnavailable')
   })
 
   it('renders system ticket as pinned read-only conversation', async () => {

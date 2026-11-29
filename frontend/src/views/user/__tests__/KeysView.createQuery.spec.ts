@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import KeysView from '../KeysView.vue'
 
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: {} }) }))
+
 const routeState = vi.hoisted(() => ({
   path: '/keys',
   query: {} as Record<string, unknown>,
@@ -258,6 +260,23 @@ describe('KeysView create query', () => {
       { group_id: 2, priority: 1, weight: 1, cooldown_seconds: 30, enabled: false },
       { group_id: 3, priority: 2, weight: 1, cooldown_seconds: 30, enabled: true },
     ])
+  })
+
+  it('saves managed key mute without protected fields and resets the form', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const state = (wrapper.vm as any).$?.setupState
+    state.editKey({
+      id: 12, name: 'Managed', is_cafe_managed: true, risk_alerts_muted: true,
+      group_id: null, multi_group_routes: [], status: 'active', ip_whitelist: [], ip_blacklist: [],
+      quota: 0, rate_limit_5h: 0, rate_limit_1d: 0, rate_limit_7d: 0, token_multiplier_cap: 0, expires_at: null
+    })
+    expect(state.formData.risk_alerts_muted).toBe(true)
+    state.formData.risk_alerts_muted = false
+    await state.handleSubmit()
+    expect(keysUpdate).toHaveBeenCalledWith(12, { risk_alerts_muted: false })
+    state.openCreateModal()
+    expect(state.formData.risk_alerts_muted).toBe(false)
   })
 
   it('rejects duplicate groups in the user route list', async () => {

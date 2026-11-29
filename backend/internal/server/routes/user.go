@@ -156,6 +156,8 @@ func RegisterUserRoutes(
 		keys := authenticated.Group("/keys")
 		{
 			keys.GET("", h.APIKey.List)
+			keys.GET("/risk-alerts", h.APIKey.ListRiskAlerts)
+			keys.POST("/risk-alerts/:id/ack", h.APIKey.AckRiskAlert)
 			keys.GET("/:id", h.APIKey.GetByID)
 			keys.POST("", h.APIKey.Create)
 			keys.PUT("/:id", h.APIKey.Update)

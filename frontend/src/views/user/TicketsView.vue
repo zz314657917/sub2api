@@ -193,7 +193,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import Pagination from '@/components/common/Pagination.vue'
@@ -206,6 +206,7 @@ import type { SupportTicket, SupportTicketActionType, SupportTicketMessage, Supp
 
 const { t } = useI18n()
 const router = useRouter()
+let openSystemThread = useRoute().query.thread === 'system'
 const appStore = useAppStore()
 
 const tickets = ref<SupportTicket[]>([])
@@ -431,7 +432,16 @@ async function loadTickets() {
     tickets.value = response.items
     pagination.total = response.total
     pagination.pages = response.pages
-    if (!selectedTicketId.value && response.items.length > 0 && shouldAutoSelectInitialTicket()) {
+    if (openSystemThread && !selectedTicketId.value) {
+      const systemTicket = response.items.find(ticket => isSystemTicket(ticket) && ticket.system_key === 'system')
+      if (systemTicket) {
+        openSystemThread = false
+        await selectTicket(systemTicket.id)
+      } else {
+        // Never open (and mark read) a different conversation as a fallback.
+        appStore.showError(t('keys.riskAlerts.ticketUnavailable'))
+      }
+    } else if (!selectedTicketId.value && response.items.length > 0 && shouldAutoSelectInitialTicket()) {
       await selectTicket(response.items[0].id, false)
     } else if (selectedTicketId.value && !response.items.some((item) => item.id === selectedTicketId.value)) {
       selectedTicketId.value = null

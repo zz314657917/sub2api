@@ -192,6 +192,8 @@ type UsageLog struct {
 	FirstTokenMs       *int
 	UserAgent          *string
 	IPAddress          *string
+	// Captured at ingress, never inferred from historical IPAddress values.
+	RiskSourceKey *string `json:"-"`
 	// SessionID is the explicit client-provided request correlation identifier.
 	SessionID *string
 

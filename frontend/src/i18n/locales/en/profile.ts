@@ -1,6 +1,9 @@
 export default {
     title: 'Profile Settings',
     description: 'Manage your account information and settings',
+    keyRiskAlerts: 'Key risk alerts',
+    keyRiskAlertsHint: 'Receive key risk alerts and system ticket notifications. Individual keys can also be muted.',
+    keyRiskAlertsSaveFailed: 'Could not update key risk alerts. Please try again.',
     accountBalance: 'Account Credits',
     concurrencyLimit: 'Concurrency Limit',
     rpmLimit: 'RPM Limit',

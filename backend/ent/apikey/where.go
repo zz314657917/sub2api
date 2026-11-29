@@ -75,6 +75,16 @@ func UserID(v int64) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldUserID, v))
 }
 
+// RiskAlertsMuted applies equality check predicate on the "risk_alerts_muted" field. It's identical to RiskAlertsMutedEQ.
+func RiskAlertsMuted(v bool) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldRiskAlertsMuted, v))
+}
+
+// RiskAlertsResumedAt applies equality check predicate on the "risk_alerts_resumed_at" field. It's identical to RiskAlertsResumedAtEQ.
+func RiskAlertsResumedAt(v time.Time) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldRiskAlertsResumedAt, v))
+}
+
 // Key applies equality check predicate on the "key" field. It's identical to KeyEQ.
 func Key(v string) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldKey, v))
@@ -333,6 +343,66 @@ func UserIDIn(vs ...int64) predicate.APIKey {
 // UserIDNotIn applies the NotIn predicate on the "user_id" field.
 func UserIDNotIn(vs ...int64) predicate.APIKey {
 	return predicate.APIKey(sql.FieldNotIn(FieldUserID, vs...))
+}
+
+// RiskAlertsMutedEQ applies the EQ predicate on the "risk_alerts_muted" field.
+func RiskAlertsMutedEQ(v bool) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldRiskAlertsMuted, v))
+}
+
+// RiskAlertsMutedNEQ applies the NEQ predicate on the "risk_alerts_muted" field.
+func RiskAlertsMutedNEQ(v bool) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNEQ(FieldRiskAlertsMuted, v))
+}
+
+// RiskAlertsResumedAtEQ applies the EQ predicate on the "risk_alerts_resumed_at" field.
+func RiskAlertsResumedAtEQ(v time.Time) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldRiskAlertsResumedAt, v))
+}
+
+// RiskAlertsResumedAtNEQ applies the NEQ predicate on the "risk_alerts_resumed_at" field.
+func RiskAlertsResumedAtNEQ(v time.Time) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNEQ(FieldRiskAlertsResumedAt, v))
+}
+
+// RiskAlertsResumedAtIn applies the In predicate on the "risk_alerts_resumed_at" field.
+func RiskAlertsResumedAtIn(vs ...time.Time) predicate.APIKey {
+	return predicate.APIKey(sql.FieldIn(FieldRiskAlertsResumedAt, vs...))
+}
+
+// RiskAlertsResumedAtNotIn applies the NotIn predicate on the "risk_alerts_resumed_at" field.
+func RiskAlertsResumedAtNotIn(vs ...time.Time) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNotIn(FieldRiskAlertsResumedAt, vs...))
+}
+
+// RiskAlertsResumedAtGT applies the GT predicate on the "risk_alerts_resumed_at" field.
+func RiskAlertsResumedAtGT(v time.Time) predicate.APIKey {
+	return predicate.APIKey(sql.FieldGT(FieldRiskAlertsResumedAt, v))
+}
+
+// RiskAlertsResumedAtGTE applies the GTE predicate on the "risk_alerts_resumed_at" field.
+func RiskAlertsResumedAtGTE(v time.Time) predicate.APIKey {
+	return predicate.APIKey(sql.FieldGTE(FieldRiskAlertsResumedAt, v))
+}
+
+// RiskAlertsResumedAtLT applies the LT predicate on the "risk_alerts_resumed_at" field.
+func RiskAlertsResumedAtLT(v time.Time) predicate.APIKey {
+	return predicate.APIKey(sql.FieldLT(FieldRiskAlertsResumedAt, v))
+}
+
+// RiskAlertsResumedAtLTE applies the LTE predicate on the "risk_alerts_resumed_at" field.
+func RiskAlertsResumedAtLTE(v time.Time) predicate.APIKey {
+	return predicate.APIKey(sql.FieldLTE(FieldRiskAlertsResumedAt, v))
+}
+
+// RiskAlertsResumedAtIsNil applies the IsNil predicate on the "risk_alerts_resumed_at" field.
+func RiskAlertsResumedAtIsNil() predicate.APIKey {
+	return predicate.APIKey(sql.FieldIsNull(FieldRiskAlertsResumedAt))
+}
+
+// RiskAlertsResumedAtNotNil applies the NotNil predicate on the "risk_alerts_resumed_at" field.
+func RiskAlertsResumedAtNotNil() predicate.APIKey {
+	return predicate.APIKey(sql.FieldNotNull(FieldRiskAlertsResumedAt))
 }
 
 // KeyEQ applies the EQ predicate on the "key" field.

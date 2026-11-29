@@ -143,7 +143,7 @@ func (r *userRepository) create(ctx context.Context, userIn *service.User, guard
 }
 
 func (r *userRepository) GetByID(ctx context.Context, id int64) (*service.User, error) {
-	m, err := r.client.User.Query().Where(dbuser.IDEQ(id)).Only(ctx)
+	m, err := clientFromContext(ctx, r.client).User.Query().Where(dbuser.IDEQ(id)).Only(ctx)
 	if err != nil {
 		return nil, translatePersistenceError(err, service.ErrUserNotFound, nil)
 	}
@@ -194,8 +194,8 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 		return nil
 	}
 
-	// 使用 ent 事务包裹用户更新与 allowed_groups 同步，避免跨层事务不一致。
-	tx, err := r.client.Tx(ctx)
+	// Join the profile transaction, including avatar/identity and risk cancellation.
+	tx, err := clientFromContext(ctx, r.client).Tx(ctx)
 	if err != nil && !errors.Is(err, dbent.ErrTxStarted) {
 		return err
 	}
@@ -215,6 +215,11 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 		}
 	}
 
+	if fields.KeyRiskAlertsEnabled {
+		if err := lockKeyRiskPreferences(txCtx, txClient); err != nil {
+			return err
+		}
+	}
 	var oldEmail string
 	// 邮箱唯一性锁、查重与身份同步只在本次确实修改邮箱时执行。不改邮箱的
 	// 更新不应因旧快照中的邮箱状态阻塞或报冲突。
@@ -239,6 +244,11 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 			return translatePersistenceError(err, service.ErrUserNotFound, nil)
 		}
 		oldEmail = existing.Email
+	}
+	if fields.KeyRiskAlertsEnabled {
+		if err := setUserKeyRiskPreference(txCtx, txClient, userIn.ID, userIn.KeyRiskAlertsEnabled); err != nil {
+			return err
+		}
 	}
 	updateOp := txClient.User.UpdateOneID(userIn.ID)
 	if fields.Email {
@@ -312,6 +322,7 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 	}
 
 	userIn.UpdatedAt = updated.UpdatedAt
+	userIn.KeyRiskAlertsEnabled = updated.KeyRiskAlertsEnabled
 	return nil
 }
 
@@ -1221,7 +1232,7 @@ func (r *userRepository) loadAllowedGroups(ctx context.Context, userIDs []int64)
 		return out, nil
 	}
 
-	rows, err := r.client.UserAllowedGroup.Query().
+	rows, err := clientFromContext(ctx, r.client).UserAllowedGroup.Query().
 		Where(userallowedgroup.UserIDIn(userIDs...)).
 		All(ctx)
 	if err != nil {
@@ -1284,6 +1295,7 @@ func applyUserEntityToService(dst *service.User, src *dbent.User) {
 		return
 	}
 	dst.ID = src.ID
+	dst.KeyRiskAlertsEnabled = src.KeyRiskAlertsEnabled
 	dst.ExcludeFromLeaderboard = src.ExcludeFromLeaderboard
 	dst.SignupSource = src.SignupSource
 	dst.RegisterIP = src.RegisterIP

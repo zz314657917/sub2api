@@ -49,6 +49,7 @@ type ChangePasswordRequest struct {
 type UpdateProfileRequest struct {
 	Username               *string  `json:"username"`
 	AvatarURL              *string  `json:"avatar_url"`
+	KeyRiskAlertsEnabled   *bool    `json:"key_risk_alerts_enabled"`
 	BalanceNotifyEnabled   *bool    `json:"balance_notify_enabled"`
 	BalanceNotifyThreshold *float64 `json:"balance_notify_threshold"`
 }
@@ -145,6 +146,7 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 	svcReq := service.UpdateProfileRequest{
 		Username:               req.Username,
 		AvatarURL:              req.AvatarURL,
+		KeyRiskAlertsEnabled:   req.KeyRiskAlertsEnabled,
 		BalanceNotifyEnabled:   req.BalanceNotifyEnabled,
 		BalanceNotifyThreshold: req.BalanceNotifyThreshold,
 	}

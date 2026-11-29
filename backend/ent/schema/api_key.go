@@ -36,6 +36,8 @@ func (APIKey) Mixin() []ent.Mixin {
 func (APIKey) Fields() []ent.Field {
 	return []ent.Field{
 		field.Int64("user_id"),
+		field.Bool("risk_alerts_muted").Default(false),
+		field.Time("risk_alerts_resumed_at").Optional().Nillable(),
 		field.String("key").
 			MaxLen(128).
 			NotEmpty().

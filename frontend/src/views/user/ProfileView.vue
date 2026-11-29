@@ -31,6 +31,22 @@
         </div>
       </div>
 
+      <div v-if="user" class="card p-6">
+        <label class="flex items-start gap-3">
+          <input
+            type="checkbox"
+            class="mt-1"
+            :checked="user.key_risk_alerts_enabled !== false"
+            :disabled="savingKeyRiskAlerts"
+            @change="updateKeyRiskAlerts"
+          />
+          <span>
+            <span class="block font-medium text-gray-900 dark:text-white">{{ t('profile.keyRiskAlerts') }}</span>
+            <span class="mt-1 block text-sm text-gray-500 dark:text-dark-300">{{ t('profile.keyRiskAlertsHint') }}</span>
+          </span>
+        </label>
+      </div>
+
       <ProfilePasswordForm />
 
       <ProfileBalanceNotifyCard
@@ -59,6 +75,7 @@ import ProfilePasswordForm from '@/components/user/profile/ProfilePasswordForm.v
 import ProfileTotpCard from '@/components/user/profile/ProfileTotpCard.vue'
 import ProfilePasskeyCard from '@/components/user/profile/ProfilePasskeyCard.vue'
 import { isWeChatWebOAuthEnabled } from '@/api/auth'
+import { userAPI } from '@/api'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 
@@ -66,6 +83,23 @@ const { t } = useI18n()
 const appStore = useAppStore()
 const authStore = useAuthStore()
 const user = computed(() => authStore.user)
+const savingKeyRiskAlerts = ref(false)
+
+async function updateKeyRiskAlerts(event: Event) {
+  const input = event.target as HTMLInputElement
+  const enabled = input.checked
+  input.checked = user.value?.key_risk_alerts_enabled !== false
+  if (savingKeyRiskAlerts.value) return
+  savingKeyRiskAlerts.value = true
+  try {
+    authStore.user = await userAPI.updateProfile({ key_risk_alerts_enabled: enabled })
+    appStore.showSuccess(t('profile.updateSuccess'))
+  } catch (error: any) {
+    appStore.showError(error.response?.data?.detail || t('profile.keyRiskAlertsSaveFailed'))
+  } finally {
+    savingKeyRiskAlerts.value = false
+  }
+}
 
 const contactInfo = ref('')
 const balanceLowNotifyEnabled = ref(false)

@@ -77,6 +77,8 @@ type cafeManagedKeyRepoStub struct {
 	updated          *APIKey
 	managedUpdated   *APIKey
 	managedStatus    string
+	managedMuted     *bool
+	updateFields     APIKeyUpdateFields
 	managedUpdateErr error
 	managedCalls     int
 }
@@ -86,15 +88,17 @@ func (r *cafeManagedKeyRepoStub) GetByID(context.Context, int64) (*APIKey, error
 	return &clone, nil
 }
 
-func (r *cafeManagedKeyRepoStub) Update(_ context.Context, key *APIKey, _ APIKeyUpdateFields) error {
+func (r *cafeManagedKeyRepoStub) Update(_ context.Context, key *APIKey, fields APIKeyUpdateFields) error {
+	r.updateFields = fields
 	clone := *key
 	r.updated = &clone
 	return nil
 }
 
-func (r *cafeManagedKeyRepoStub) UpdateCafeManagedAPIKey(_ context.Context, key *APIKey, desiredStatus string, _ time.Time) error {
+func (r *cafeManagedKeyRepoStub) UpdateCafeManagedAPIKey(_ context.Context, key *APIKey, desiredStatus string, _ time.Time, muted *bool) error {
 	r.managedCalls++
 	r.managedStatus = desiredStatus
+	r.managedMuted = muted
 	if r.managedUpdateErr != nil {
 		return r.managedUpdateErr
 	}
@@ -315,6 +319,31 @@ func TestAPIKeyServiceProtectsCafeManagedKeyLifecycleFields(t *testing.T) {
 	require.Equal(t, inactiveStatus, repo.key.Status)
 	require.Equal(t, 2, repo.managedCalls)
 	require.ErrorIs(t, svc.Delete(context.Background(), 1, 7), ErrCafeManagedKeyProtected)
+}
+
+func TestKeyRiskCafeManagedPreferences(t *testing.T) {
+	for _, source := range []string{APIKeyManagedSourceCafeRoomSeat, APIKeyManagedSourceCafeRoomMembership} {
+		sourceID := int64(10)
+		repo := &cafeManagedKeyRepoStub{key: &APIKey{ID: 1, UserID: 7, Key: "managed", ManagedSourceType: source, ManagedSourceID: &sourceID}}
+		svc := &APIKeyService{apiKeyRepo: repo, cafeManagedKeyUpdater: repo}
+		ctx := context.Background()
+		muted := true
+		out, err := svc.Update(ctx, 1, 7, UpdateAPIKeyRequest{RiskAlertsMuted: &muted})
+		require.NoError(t, err)
+		require.True(t, out.RiskAlertsMuted)
+		require.Equal(t, APIKeyUpdateFields{RiskAlertsMuted: true}, repo.updateFields)
+		status := "inactive"
+		muted = false
+		_, err = svc.Update(ctx, 1, 7, UpdateAPIKeyRequest{Status: &status, RiskAlertsMuted: &muted})
+		require.NoError(t, err)
+		require.NotNil(t, repo.managedMuted)
+		require.False(t, *repo.managedMuted)
+		_, err = svc.Update(ctx, 1, 7, UpdateAPIKeyRequest{Status: &status})
+		require.NoError(t, err)
+		require.Nil(t, repo.managedMuted)
+		_, err = svc.Update(ctx, 1, 8, UpdateAPIKeyRequest{RiskAlertsMuted: &muted})
+		require.ErrorIs(t, err, ErrInsufficientPerms)
+	}
 }
 
 func TestAPIKeyServiceManagedKeyStatusInvalidatesAuthCaches(t *testing.T) {

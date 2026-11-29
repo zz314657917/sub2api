@@ -33,6 +33,10 @@ const (
 	FieldConcurrency = "concurrency"
 	// FieldStatus holds the string denoting the status field in the database.
 	FieldStatus = "status"
+	// FieldKeyRiskAlertsEnabled holds the string denoting the key_risk_alerts_enabled field in the database.
+	FieldKeyRiskAlertsEnabled = "key_risk_alerts_enabled"
+	// FieldKeyRiskAlertsEnabledAt holds the string denoting the key_risk_alerts_enabled_at field in the database.
+	FieldKeyRiskAlertsEnabledAt = "key_risk_alerts_enabled_at"
 	// FieldExcludeFromLeaderboard holds the string denoting the exclude_from_leaderboard field in the database.
 	FieldExcludeFromLeaderboard = "exclude_from_leaderboard"
 	// FieldUsername holds the string denoting the username field in the database.
@@ -261,6 +265,8 @@ var Columns = []string{
 	FieldBalance,
 	FieldConcurrency,
 	FieldStatus,
+	FieldKeyRiskAlertsEnabled,
+	FieldKeyRiskAlertsEnabledAt,
 	FieldExcludeFromLeaderboard,
 	FieldUsername,
 	FieldNotes,
@@ -326,6 +332,8 @@ var (
 	DefaultStatus string
 	// StatusValidator is a validator for the "status" field. It is called by the builders before save.
 	StatusValidator func(string) error
+	// DefaultKeyRiskAlertsEnabled holds the default value on creation for the "key_risk_alerts_enabled" field.
+	DefaultKeyRiskAlertsEnabled bool
 	// DefaultExcludeFromLeaderboard holds the default value on creation for the "exclude_from_leaderboard" field.
 	DefaultExcludeFromLeaderboard bool
 	// DefaultUsername holds the default value on creation for the "username" field.
@@ -411,6 +419,16 @@ func ByConcurrency(opts ...sql.OrderTermOption) OrderOption {
 // ByStatus orders the results by the status field.
 func ByStatus(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldStatus, opts...).ToFunc()
+}
+
+// ByKeyRiskAlertsEnabled orders the results by the key_risk_alerts_enabled field.
+func ByKeyRiskAlertsEnabled(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldKeyRiskAlertsEnabled, opts...).ToFunc()
+}
+
+// ByKeyRiskAlertsEnabledAt orders the results by the key_risk_alerts_enabled_at field.
+func ByKeyRiskAlertsEnabledAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldKeyRiskAlertsEnabledAt, opts...).ToFunc()
 }
 
 // ByExcludeFromLeaderboard orders the results by the exclude_from_leaderboard field.

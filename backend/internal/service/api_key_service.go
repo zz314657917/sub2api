@@ -78,6 +78,7 @@ type APIKeyUpdateFields struct {
 	RateLimits, RateLimitUsage, IPRules                bool
 	TokenMultiplierCap                                 bool
 	MultiGroupRoutes, AccountPoolStrategy              bool
+	RiskAlertsMuted                                    bool
 	OpenAIFastPolicy                                   bool
 }
 
@@ -123,7 +124,7 @@ type APIKeyRepository interface {
 // It is intentionally optional so existing lightweight API-key test doubles do
 // not need to grow a Cafe-specific dependency.
 type CafeManagedAPIKeyUpdater interface {
-	UpdateCafeManagedAPIKey(ctx context.Context, key *APIKey, desiredStatus string, now time.Time) error
+	UpdateCafeManagedAPIKey(ctx context.Context, key *APIKey, desiredStatus string, now time.Time, muted *bool) error
 }
 
 // APIKeyRateLimitData holds rate limit usage and window state for an API key.
@@ -206,6 +207,7 @@ type StudioBridgeDefaultRouteSettingsReader interface {
 
 // CreateAPIKeyRequest 创建API Key请求
 type CreateAPIKeyRequest struct {
+	RiskAlertsMuted          *bool                          `json:"risk_alerts_muted"`
 	Name                     string                         `json:"name"`
 	GroupID                  *int64                         `json:"group_id"`
 	MultiGroupRoutes         []domain.APIKeyMultiGroupRoute `json:"multi_group_routes"` // 多分组路由配置
@@ -229,6 +231,7 @@ type CreateAPIKeyRequest struct {
 
 // UpdateAPIKeyRequest 更新API Key请求
 type UpdateAPIKeyRequest struct {
+	RiskAlertsMuted     *bool                          `json:"risk_alerts_muted"`
 	Name                *string                        `json:"name"`
 	GroupID             *int64                         `json:"group_id"`
 	MultiGroupRoutes    []domain.APIKeyMultiGroupRoute `json:"multi_group_routes"` // nil=不修改, 空数组=清空
@@ -873,6 +876,7 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		GroupID:             req.GroupID,
 		MultiGroupRoutes:    multiGroupRoutes,
 		AccountPoolStrategy: accountPoolStrategy,
+		RiskAlertsMuted:     req.RiskAlertsMuted != nil && *req.RiskAlertsMuted,
 		OpenAIFastPolicy:    NormalizeAPIKeyOpenAIFastPolicy(req.OpenAIFastPolicy),
 		Status:              StatusActive,
 		IPWhitelist:         req.IPWhitelist,
@@ -1229,6 +1233,10 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 	}
 	originalStatus := apiKey.Status
 	var fields APIKeyUpdateFields
+	if req.RiskAlertsMuted != nil {
+		apiKey.RiskAlertsMuted = *req.RiskAlertsMuted
+		fields.RiskAlertsMuted = true
+	}
 	if req.OpenAIFastPolicy != nil {
 		apiKey.OpenAIFastPolicy = *req.OpenAIFastPolicy
 		fields.OpenAIFastPolicy = true
@@ -1451,7 +1459,10 @@ func (s *APIKeyService) updateCafeManagedAPIKey(ctx context.Context, apiKey *API
 	applyAPIKeyIPRestrictions(apiKey, req.IPWhitelist, req.IPBlacklist)
 	apiKey.Status = *req.Status
 	now := time.Now()
-	if err := s.cafeManagedKeyUpdater.UpdateCafeManagedAPIKey(ctx, apiKey, apiKey.Status, now); err != nil {
+	if req.RiskAlertsMuted != nil {
+		apiKey.RiskAlertsMuted = *req.RiskAlertsMuted
+	}
+	if err := s.cafeManagedKeyUpdater.UpdateCafeManagedAPIKey(ctx, apiKey, apiKey.Status, now, req.RiskAlertsMuted); err != nil {
 		return nil, fmt.Errorf("update cafe managed api key: %w", err)
 	}
 	apiKey.UpdatedAt = now

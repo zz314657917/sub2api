@@ -2,6 +2,18 @@ export default {
     title: 'API Keys',
     description: 'Manage your API keys and access tokens',
     searchPlaceholder: 'Search name or key...',
+    riskAlerts: {
+      muted: 'Mute alerts about this key being used from multiple networks',
+      mutedHint: 'Mute repeated multi-network use alerts without disabling this key.',
+      summary: 'Key risk alerts · {count} pending',
+      detectedAt: 'First detected: {time}',
+      sources: 'Network sources: {count}',
+      advice: 'Check whether your apps or devices used the key from these networks. Multiple sources alone do not mean the key was exposed. This alert does not disable the key.',
+      acknowledge: 'Acknowledge and dismiss this alert',
+      ackFailed: 'Could not dismiss this alert. Please try again.',
+      viewTicket: 'View system ticket',
+      ticketUnavailable: 'The system ticket is not available yet. Refresh to check again.',
+    },
     endpoints: {
       title: 'API Endpoints',
       default: 'Default',

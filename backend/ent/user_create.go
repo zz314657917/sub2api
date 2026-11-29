@@ -150,6 +150,34 @@ func (_c *UserCreate) SetNillableStatus(v *string) *UserCreate {
 	return _c
 }
 
+// SetKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field.
+func (_c *UserCreate) SetKeyRiskAlertsEnabled(v bool) *UserCreate {
+	_c.mutation.SetKeyRiskAlertsEnabled(v)
+	return _c
+}
+
+// SetNillableKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field if the given value is not nil.
+func (_c *UserCreate) SetNillableKeyRiskAlertsEnabled(v *bool) *UserCreate {
+	if v != nil {
+		_c.SetKeyRiskAlertsEnabled(*v)
+	}
+	return _c
+}
+
+// SetKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field.
+func (_c *UserCreate) SetKeyRiskAlertsEnabledAt(v time.Time) *UserCreate {
+	_c.mutation.SetKeyRiskAlertsEnabledAt(v)
+	return _c
+}
+
+// SetNillableKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field if the given value is not nil.
+func (_c *UserCreate) SetNillableKeyRiskAlertsEnabledAt(v *time.Time) *UserCreate {
+	if v != nil {
+		_c.SetKeyRiskAlertsEnabledAt(*v)
+	}
+	return _c
+}
+
 // SetExcludeFromLeaderboard sets the "exclude_from_leaderboard" field.
 func (_c *UserCreate) SetExcludeFromLeaderboard(v bool) *UserCreate {
 	_c.mutation.SetExcludeFromLeaderboard(v)
@@ -740,6 +768,10 @@ func (_c *UserCreate) defaults() error {
 		v := user.DefaultStatus
 		_c.mutation.SetStatus(v)
 	}
+	if _, ok := _c.mutation.KeyRiskAlertsEnabled(); !ok {
+		v := user.DefaultKeyRiskAlertsEnabled
+		_c.mutation.SetKeyRiskAlertsEnabled(v)
+	}
 	if _, ok := _c.mutation.ExcludeFromLeaderboard(); !ok {
 		v := user.DefaultExcludeFromLeaderboard
 		_c.mutation.SetExcludeFromLeaderboard(v)
@@ -836,6 +868,9 @@ func (_c *UserCreate) check() error {
 		if err := user.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "User.status": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.KeyRiskAlertsEnabled(); !ok {
+		return &ValidationError{Name: "key_risk_alerts_enabled", err: errors.New(`ent: missing required field "User.key_risk_alerts_enabled"`)}
 	}
 	if _, ok := _c.mutation.ExcludeFromLeaderboard(); !ok {
 		return &ValidationError{Name: "exclude_from_leaderboard", err: errors.New(`ent: missing required field "User.exclude_from_leaderboard"`)}
@@ -955,6 +990,14 @@ func (_c *UserCreate) createSpec() (*User, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Status(); ok {
 		_spec.SetField(user.FieldStatus, field.TypeString, value)
 		_node.Status = value
+	}
+	if value, ok := _c.mutation.KeyRiskAlertsEnabled(); ok {
+		_spec.SetField(user.FieldKeyRiskAlertsEnabled, field.TypeBool, value)
+		_node.KeyRiskAlertsEnabled = value
+	}
+	if value, ok := _c.mutation.KeyRiskAlertsEnabledAt(); ok {
+		_spec.SetField(user.FieldKeyRiskAlertsEnabledAt, field.TypeTime, value)
+		_node.KeyRiskAlertsEnabledAt = &value
 	}
 	if value, ok := _c.mutation.ExcludeFromLeaderboard(); ok {
 		_spec.SetField(user.FieldExcludeFromLeaderboard, field.TypeBool, value)
@@ -1498,6 +1541,36 @@ func (u *UserUpsert) UpdateStatus() *UserUpsert {
 	return u
 }
 
+// SetKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field.
+func (u *UserUpsert) SetKeyRiskAlertsEnabled(v bool) *UserUpsert {
+	u.Set(user.FieldKeyRiskAlertsEnabled, v)
+	return u
+}
+
+// UpdateKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field to the value that was provided on create.
+func (u *UserUpsert) UpdateKeyRiskAlertsEnabled() *UserUpsert {
+	u.SetExcluded(user.FieldKeyRiskAlertsEnabled)
+	return u
+}
+
+// SetKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field.
+func (u *UserUpsert) SetKeyRiskAlertsEnabledAt(v time.Time) *UserUpsert {
+	u.Set(user.FieldKeyRiskAlertsEnabledAt, v)
+	return u
+}
+
+// UpdateKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field to the value that was provided on create.
+func (u *UserUpsert) UpdateKeyRiskAlertsEnabledAt() *UserUpsert {
+	u.SetExcluded(user.FieldKeyRiskAlertsEnabledAt)
+	return u
+}
+
+// ClearKeyRiskAlertsEnabledAt clears the value of the "key_risk_alerts_enabled_at" field.
+func (u *UserUpsert) ClearKeyRiskAlertsEnabledAt() *UserUpsert {
+	u.SetNull(user.FieldKeyRiskAlertsEnabledAt)
+	return u
+}
+
 // SetExcludeFromLeaderboard sets the "exclude_from_leaderboard" field.
 func (u *UserUpsert) SetExcludeFromLeaderboard(v bool) *UserUpsert {
 	u.Set(user.FieldExcludeFromLeaderboard, v)
@@ -1925,6 +1998,41 @@ func (u *UserUpsertOne) SetStatus(v string) *UserUpsertOne {
 func (u *UserUpsertOne) UpdateStatus() *UserUpsertOne {
 	return u.Update(func(s *UserUpsert) {
 		s.UpdateStatus()
+	})
+}
+
+// SetKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field.
+func (u *UserUpsertOne) SetKeyRiskAlertsEnabled(v bool) *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.SetKeyRiskAlertsEnabled(v)
+	})
+}
+
+// UpdateKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field to the value that was provided on create.
+func (u *UserUpsertOne) UpdateKeyRiskAlertsEnabled() *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdateKeyRiskAlertsEnabled()
+	})
+}
+
+// SetKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field.
+func (u *UserUpsertOne) SetKeyRiskAlertsEnabledAt(v time.Time) *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.SetKeyRiskAlertsEnabledAt(v)
+	})
+}
+
+// UpdateKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field to the value that was provided on create.
+func (u *UserUpsertOne) UpdateKeyRiskAlertsEnabledAt() *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdateKeyRiskAlertsEnabledAt()
+	})
+}
+
+// ClearKeyRiskAlertsEnabledAt clears the value of the "key_risk_alerts_enabled_at" field.
+func (u *UserUpsertOne) ClearKeyRiskAlertsEnabledAt() *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.ClearKeyRiskAlertsEnabledAt()
 	})
 }
 
@@ -2563,6 +2671,41 @@ func (u *UserUpsertBulk) SetStatus(v string) *UserUpsertBulk {
 func (u *UserUpsertBulk) UpdateStatus() *UserUpsertBulk {
 	return u.Update(func(s *UserUpsert) {
 		s.UpdateStatus()
+	})
+}
+
+// SetKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field.
+func (u *UserUpsertBulk) SetKeyRiskAlertsEnabled(v bool) *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.SetKeyRiskAlertsEnabled(v)
+	})
+}
+
+// UpdateKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field to the value that was provided on create.
+func (u *UserUpsertBulk) UpdateKeyRiskAlertsEnabled() *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdateKeyRiskAlertsEnabled()
+	})
+}
+
+// SetKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field.
+func (u *UserUpsertBulk) SetKeyRiskAlertsEnabledAt(v time.Time) *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.SetKeyRiskAlertsEnabledAt(v)
+	})
+}
+
+// UpdateKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field to the value that was provided on create.
+func (u *UserUpsertBulk) UpdateKeyRiskAlertsEnabledAt() *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdateKeyRiskAlertsEnabledAt()
+	})
+}
+
+// ClearKeyRiskAlertsEnabledAt clears the value of the "key_risk_alerts_enabled_at" field.
+func (u *UserUpsertBulk) ClearKeyRiskAlertsEnabledAt() *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.ClearKeyRiskAlertsEnabledAt()
 	})
 }
 

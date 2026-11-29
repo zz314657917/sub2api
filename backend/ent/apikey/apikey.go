@@ -23,6 +23,10 @@ const (
 	FieldDeletedAt = "deleted_at"
 	// FieldUserID holds the string denoting the user_id field in the database.
 	FieldUserID = "user_id"
+	// FieldRiskAlertsMuted holds the string denoting the risk_alerts_muted field in the database.
+	FieldRiskAlertsMuted = "risk_alerts_muted"
+	// FieldRiskAlertsResumedAt holds the string denoting the risk_alerts_resumed_at field in the database.
+	FieldRiskAlertsResumedAt = "risk_alerts_resumed_at"
 	// FieldKey holds the string denoting the key field in the database.
 	FieldKey = "key"
 	// FieldName holds the string denoting the name field in the database.
@@ -138,6 +142,8 @@ var Columns = []string{
 	FieldUpdatedAt,
 	FieldDeletedAt,
 	FieldUserID,
+	FieldRiskAlertsMuted,
+	FieldRiskAlertsResumedAt,
 	FieldKey,
 	FieldName,
 	FieldGroupID,
@@ -189,6 +195,8 @@ var (
 	DefaultUpdatedAt func() time.Time
 	// UpdateDefaultUpdatedAt holds the default value on update for the "updated_at" field.
 	UpdateDefaultUpdatedAt func() time.Time
+	// DefaultRiskAlertsMuted holds the default value on creation for the "risk_alerts_muted" field.
+	DefaultRiskAlertsMuted bool
 	// KeyValidator is a validator for the "key" field. It is called by the builders before save.
 	KeyValidator func(string) error
 	// NameValidator is a validator for the "name" field. It is called by the builders before save.
@@ -255,6 +263,16 @@ func ByDeletedAt(opts ...sql.OrderTermOption) OrderOption {
 // ByUserID orders the results by the user_id field.
 func ByUserID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldUserID, opts...).ToFunc()
+}
+
+// ByRiskAlertsMuted orders the results by the risk_alerts_muted field.
+func ByRiskAlertsMuted(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRiskAlertsMuted, opts...).ToFunc()
+}
+
+// ByRiskAlertsResumedAt orders the results by the risk_alerts_resumed_at field.
+func ByRiskAlertsResumedAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRiskAlertsResumedAt, opts...).ToFunc()
 }
 
 // ByKey orders the results by the key field.

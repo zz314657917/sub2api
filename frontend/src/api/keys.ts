@@ -81,7 +81,8 @@ export async function create(
   multiGroupRoutes?: ApiKeyMultiGroupRoute[],
   accountPoolStrategy?: AccountPoolStrategy,
   tokenMultiplierCap?: number,
-  openaiFastPolicy?: OpenAIFastPolicy
+  openaiFastPolicy?: OpenAIFastPolicy,
+  riskAlertsMuted?: boolean
 ): Promise<ApiKey> {
   const payload: CreateApiKeyRequest = { name }
   if (groupId !== undefined) {
@@ -119,6 +120,7 @@ export async function create(
   }
   if (tokenMultiplierCap !== undefined) payload.token_multiplier_cap = tokenMultiplierCap
   if (openaiFastPolicy !== undefined) payload.openai_fast_policy = openaiFastPolicy
+  if (riskAlertsMuted !== undefined) payload.risk_alerts_muted = riskAlertsMuted
 
   const { data } = await apiClient.post<ApiKey>('/keys', payload)
   return data
@@ -155,8 +157,27 @@ export async function toggleStatus(id: number, status: 'active' | 'inactive'): P
   return update(id, { status })
 }
 
+export interface KeyRiskAlert {
+  id: number
+  key_name: string
+  api_key_id: number
+  detected_at: string
+  source_count: number
+}
+
+export async function listRiskAlerts(): Promise<{ items: KeyRiskAlert[] }> {
+  const { data } = await apiClient.get<{ items: KeyRiskAlert[] }>('/keys/risk-alerts')
+  return data
+}
+
+export async function acknowledgeRiskAlert(id: number): Promise<void> {
+  await apiClient.post(`/keys/risk-alerts/${id}/ack`)
+}
+
 export const keysAPI = {
   list,
+  listRiskAlerts,
+  acknowledgeRiskAlert,
   getById,
   create,
   update,

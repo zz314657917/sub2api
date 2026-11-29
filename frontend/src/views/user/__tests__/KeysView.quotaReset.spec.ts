@@ -3,6 +3,8 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import type { ApiKey } from '@/types'
 import KeysView from '../KeysView.vue'
 
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: {} }) }))
+
 const { update, list, showError, showSuccess } = vi.hoisted(() => ({
   update: vi.fn(),
   list: vi.fn(),
@@ -74,6 +76,7 @@ async function mountedView() {
         EmptyState: true,
         Icon: true,
         UseKeyModal: true,
+        KeyRiskAlerts: true,
         EndpointPopover: true,
         GroupBadge: true,
         GroupOptionItem: true,

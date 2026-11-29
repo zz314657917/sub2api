@@ -368,6 +368,18 @@ func (s *SystemTicketService) NotifyUser(ctx context.Context, userID int64, even
 	if err != nil {
 		return nil, false, err
 	}
+	// Ensure the system thread only AFTER risk eligibility is confirmed; a
+	// cancellation racing the first delivery must not create an empty ticket.
+	if writer, ok := s.repo.(interface {
+		AddKeyRiskSystemMessage(context.Context, int64, string, string, json.RawMessage) (*SupportTicket, bool, error)
+	}); ok && eventType == KeyRiskEventType {
+		updated, created, err := writer.AddKeyRiskSystemMessage(ctx, userID, eventKey, content, rawMetadata)
+		if err != nil || updated == nil {
+			return nil, false, err
+		}
+		detail, err := (&TicketService{repo: s.repo}).detail(ctx, updated)
+		return detail, created, err
+	}
 	ticket, err := s.repo.EnsureSystemTicket(ctx, userID)
 	if err != nil {
 		return nil, false, err

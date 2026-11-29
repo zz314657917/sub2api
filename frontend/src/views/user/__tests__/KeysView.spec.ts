@@ -8,6 +8,8 @@ import type { ApiKey } from '@/types'
 import { keysAPI } from '@/api'
 import KeysView from '../KeysView.vue'
 
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: {} }) }))
+
 const keysViewSource = readFileSync(resolve(process.cwd(), 'src/views/user/KeysView.vue'), 'utf8')
 
 const {
@@ -34,6 +36,11 @@ const {
   isCurrentStep: vi.fn(),
   nextStep: vi.fn(),
   routerReplace: vi.fn(),
+}))
+
+const { listRiskAlerts, acknowledgeRiskAlert } = vi.hoisted(() => ({
+  listRiskAlerts: vi.fn(),
+  acknowledgeRiskAlert: vi.fn(),
 }))
 
 const messages: Record<string, string> = {
@@ -63,6 +70,8 @@ const messages: Record<string, string> = {
 vi.mock('@/api', () => ({
   keysAPI: {
     list: listKeys,
+    listRiskAlerts,
+    acknowledgeRiskAlert,
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
@@ -109,7 +118,8 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => messages[key] ?? key,
+      t: (key: string, params?: Record<string, unknown>) =>
+        key.startsWith('keys.riskAlerts.') && params ? `${key} ${Object.values(params).join(' ')}` : messages[key] ?? key,
     }),
   }
 })
@@ -225,6 +235,7 @@ const mountView = async () => {
         Select: SelectStub,
         SearchInput: SearchInputStub,
         Icon: IconStub,
+        RouterLink: { name: 'RouterLink', props: ['to'], template: '<a><slot /></a>' },
         UseKeyModal: true,
         EndpointPopover: true,
         GroupBadge: true,
@@ -259,6 +270,8 @@ const refreshKeys = (wrapper: VueWrapper) =>
 describe('user KeysView column settings', () => {
   beforeEach(() => {
     localStorage.clear()
+    listRiskAlerts.mockReset().mockResolvedValue({ items: [] })
+    acknowledgeRiskAlert.mockReset().mockResolvedValue(undefined)
 
     listKeys.mockReset()
     getPublicSettings.mockReset()
@@ -286,6 +299,67 @@ describe('user KeysView column settings', () => {
     getAvailableGroups.mockResolvedValue([])
     getUserGroupRates.mockResolvedValue({})
     isCurrentStep.mockReturnValue(false)
+  })
+
+  it('keeps keys usable and leaves no alert placeholder while alerts load or fail', async () => {
+    const pending = deferred<{ items: [] }>()
+    listRiskAlerts.mockReturnValueOnce(pending.promise)
+    const wrapper = await mountView()
+    const filters = wrapper.getComponent(SearchInputStub).element.parentElement?.parentElement?.parentElement
+    expect(filters?.firstElementChild?.contains(wrapper.getComponent(SearchInputStub).element)).toBe(true)
+    expect(wrapper.text()).toContain('test-key')
+    pending.reject(new Error('unavailable'))
+    await flushPromises()
+    expect(wrapper.find('[aria-controls="key-risk-alert-details"]').exists()).toBe(false)
+    expect(wrapper.get('[data-tour="keys-create-btn"]').isVisible()).toBe(true)
+    expect(showError).not.toHaveBeenCalled()
+  })
+
+  it('expands alerts above the filters, links the system thread, and dismisses only the acknowledged event', async () => {
+    const base = { api_key_id: 70, detected_at: '2026-11-28T00:00:00Z', source_count: 3 }
+    const first = { ...base, id: 13, key_name: 'Reporting', ip: '192.0.2.9', key: 'sk-do-not-render' }
+    const second = { ...base, id: 14, api_key_id: 71, key_name: 'Importer' }
+    listRiskAlerts.mockResolvedValueOnce({ items: [first, second] }).mockResolvedValue({ items: [second] })
+    const wrapper = await mountView()
+    const toggle = wrapper.get('button[aria-controls="key-risk-alert-details"]')
+    expect(toggle.element.parentElement?.parentElement?.firstElementChild).toBe(toggle.element.parentElement)
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.text()).toContain('keys.riskAlerts.summary 2')
+    expect(wrapper.find('#key-risk-alert-details').exists()).toBe(false)
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    const details = wrapper.get('#key-risk-alert-details')
+    expect(details.get('time').attributes('datetime')).toBe(base.detected_at)
+    expect(details.text()).toContain('keys.riskAlerts.sources 3')
+    expect(details.html()).not.toContain(first.key)
+    expect(details.html()).not.toContain(first.ip)
+    expect(wrapper.getComponent({ name: 'RouterLink' }).props('to')).toEqual({ path: '/tickets', query: { thread: 'system' } })
+
+    const ack = details.get('li button')
+    acknowledgeRiskAlert.mockRejectedValueOnce(new Error('private error detail'))
+    await ack.trigger('click')
+    await flushPromises()
+    expect(showError).toHaveBeenCalledWith('keys.riskAlerts.ackFailed')
+    expect(details.findAll('li')).toHaveLength(2)
+    const saving = deferred<void>()
+    acknowledgeRiskAlert.mockReturnValueOnce(saving.promise)
+    await ack.trigger('click')
+    expect(ack.attributes('disabled')).toBeDefined()
+    expect(details.text()).toContain(first.key_name)
+    saving.resolve()
+    await flushPromises()
+    expect(acknowledgeRiskAlert.mock.calls).toEqual([[13], [13]])
+    expect(toggle.text()).toContain('keys.riskAlerts.summary 1')
+    expect(details.text()).not.toContain(first.key_name)
+    expect(details.text()).toContain(second.key_name)
+
+    const refreshed = await mountView()
+    await refreshed.get('button[aria-controls="key-risk-alert-details"]').trigger('click')
+    expect(refreshed.get('#key-risk-alert-details').text()).not.toContain(first.key_name)
+    await refreshed.get('#key-risk-alert-details li button').trigger('click')
+    await flushPromises()
+    expect(refreshed.find('#key-risk-alert-details').exists()).toBe(false)
+    expect(refreshed.getComponent(SearchInputStub).isVisible()).toBe(true)
   })
 
   it('offers a credential-free Windows client download without replacing Create Key', async () => {
@@ -536,7 +610,7 @@ describe('user KeysView create provider selection', () => {
     await flushPromises()
     expect(vi.mocked(keysAPI.create)).toHaveBeenCalledWith(
       'My key', 3, undefined, [], [], 0, undefined,
-      { rate_limit_5h: 0, rate_limit_1d: 0, rate_limit_7d: 0 }, [], 'shared_only', 0
+      { rate_limit_5h: 0, rate_limit_1d: 0, rate_limit_7d: 0 }, [], 'shared_only', 0, undefined, false
     )
   })
 

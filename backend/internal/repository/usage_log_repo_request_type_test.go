@@ -101,6 +101,7 @@ func TestUsageLogRepositoryCreateSyncRequestTypeAndLegacyFields(t *testing.T) {
 			sqlmock.AnyArg(), // account_stats_cost
 			sqlmock.AnyArg(), // media_type
 			createdAt,
+			nil,              // risk_source_key
 			nil,              // observed_cache_read_tokens
 			nil,              // observed_cache_input_tokens
 			sqlmock.AnyArg(), // usage stats timezone
@@ -195,6 +196,7 @@ func TestUsageLogRepositoryCreate_PersistsServiceTier(t *testing.T) {
 			sqlmock.AnyArg(), // account_stats_cost
 			sqlmock.AnyArg(), // media_type
 			createdAt,
+			nil,              // risk_source_key
 			nil,              // observed_cache_read_tokens
 			nil,              // observed_cache_input_tokens
 			sqlmock.AnyArg(), // usage stats timezone

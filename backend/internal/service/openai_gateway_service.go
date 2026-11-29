@@ -8612,6 +8612,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	// 添加 IPAddress
 	if input.IPAddress != "" {
 		usageLog.IPAddress = &input.IPAddress
+		usageLog.RiskSourceKey = ip.UsageRiskSourceKey(ctx, input.IPAddress)
 	}
 	if input.SessionID != "" {
 		usageLog.SessionID = optionalTrimmedStringPtr(input.SessionID)

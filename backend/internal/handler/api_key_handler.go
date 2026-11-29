@@ -23,6 +23,7 @@ import (
 // APIKeyHandler handles API key-related requests
 type APIKeyHandler struct {
 	apiKeyService *service.APIKeyService
+	riskAlerts    keyRiskAlertReader
 }
 
 // NewAPIKeyHandler creates a new APIKeyHandler
@@ -38,6 +39,7 @@ type CreateAPIKeyRequest struct {
 	GroupID             *int64                         `json:"group_id"`           // nullable
 	MultiGroupRoutes    []domain.APIKeyMultiGroupRoute `json:"multi_group_routes"` // 多分组路由配置
 	AccountPoolStrategy string                         `json:"account_pool_strategy" binding:"omitempty,oneof=shared_only private_first private_only"`
+	RiskAlertsMuted     *bool                          `json:"risk_alerts_muted"`
 	OpenAIFastPolicy    json.RawMessage                `json:"openai_fast_policy"`
 	CustomKey           *string                        `json:"custom_key"`      // 可选的自定义key
 	IPWhitelist         []string                       `json:"ip_whitelist"`    // IP 白名单
@@ -58,6 +60,7 @@ type UpdateAPIKeyRequest struct {
 	GroupID             *int64                         `json:"group_id"`
 	MultiGroupRoutes    []domain.APIKeyMultiGroupRoute `json:"multi_group_routes"`
 	AccountPoolStrategy string                         `json:"account_pool_strategy" binding:"omitempty,oneof=shared_only private_first private_only"`
+	RiskAlertsMuted     *bool                          `json:"risk_alerts_muted"`
 	OpenAIFastPolicy    json.RawMessage                `json:"openai_fast_policy"`
 	Status              string                         `json:"status" binding:"omitempty,oneof=active inactive"`
 	IPWhitelist         *[]string                      `json:"ip_whitelist"` // IP 白名单（nil 不修改，空数组清空）
@@ -233,6 +236,7 @@ func (h *APIKeyHandler) Create(c *gin.Context) {
 	svcReq := service.CreateAPIKeyRequest{
 		Name:                req.Name,
 		GroupID:             req.GroupID,
+		RiskAlertsMuted:     req.RiskAlertsMuted,
 		MultiGroupRoutes:    req.MultiGroupRoutes,
 		AccountPoolStrategy: req.AccountPoolStrategy,
 		CustomKey:           req.CustomKey,
@@ -300,6 +304,7 @@ func (h *APIKeyHandler) Update(c *gin.Context) {
 	}
 
 	svcReq := service.UpdateAPIKeyRequest{
+		RiskAlertsMuted:     req.RiskAlertsMuted,
 		MultiGroupRoutes:    req.MultiGroupRoutes,
 		IPWhitelist:         req.IPWhitelist,
 		IPBlacklist:         req.IPBlacklist,

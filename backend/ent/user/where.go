@@ -100,6 +100,16 @@ func Status(v string) predicate.User {
 	return predicate.User(sql.FieldEQ(FieldStatus, v))
 }
 
+// KeyRiskAlertsEnabled applies equality check predicate on the "key_risk_alerts_enabled" field. It's identical to KeyRiskAlertsEnabledEQ.
+func KeyRiskAlertsEnabled(v bool) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldKeyRiskAlertsEnabled, v))
+}
+
+// KeyRiskAlertsEnabledAt applies equality check predicate on the "key_risk_alerts_enabled_at" field. It's identical to KeyRiskAlertsEnabledAtEQ.
+func KeyRiskAlertsEnabledAt(v time.Time) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldKeyRiskAlertsEnabledAt, v))
+}
+
 // ExcludeFromLeaderboard applies equality check predicate on the "exclude_from_leaderboard" field. It's identical to ExcludeFromLeaderboardEQ.
 func ExcludeFromLeaderboard(v bool) predicate.User {
 	return predicate.User(sql.FieldEQ(FieldExcludeFromLeaderboard, v))
@@ -653,6 +663,66 @@ func StatusEqualFold(v string) predicate.User {
 // StatusContainsFold applies the ContainsFold predicate on the "status" field.
 func StatusContainsFold(v string) predicate.User {
 	return predicate.User(sql.FieldContainsFold(FieldStatus, v))
+}
+
+// KeyRiskAlertsEnabledEQ applies the EQ predicate on the "key_risk_alerts_enabled" field.
+func KeyRiskAlertsEnabledEQ(v bool) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldKeyRiskAlertsEnabled, v))
+}
+
+// KeyRiskAlertsEnabledNEQ applies the NEQ predicate on the "key_risk_alerts_enabled" field.
+func KeyRiskAlertsEnabledNEQ(v bool) predicate.User {
+	return predicate.User(sql.FieldNEQ(FieldKeyRiskAlertsEnabled, v))
+}
+
+// KeyRiskAlertsEnabledAtEQ applies the EQ predicate on the "key_risk_alerts_enabled_at" field.
+func KeyRiskAlertsEnabledAtEQ(v time.Time) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldKeyRiskAlertsEnabledAt, v))
+}
+
+// KeyRiskAlertsEnabledAtNEQ applies the NEQ predicate on the "key_risk_alerts_enabled_at" field.
+func KeyRiskAlertsEnabledAtNEQ(v time.Time) predicate.User {
+	return predicate.User(sql.FieldNEQ(FieldKeyRiskAlertsEnabledAt, v))
+}
+
+// KeyRiskAlertsEnabledAtIn applies the In predicate on the "key_risk_alerts_enabled_at" field.
+func KeyRiskAlertsEnabledAtIn(vs ...time.Time) predicate.User {
+	return predicate.User(sql.FieldIn(FieldKeyRiskAlertsEnabledAt, vs...))
+}
+
+// KeyRiskAlertsEnabledAtNotIn applies the NotIn predicate on the "key_risk_alerts_enabled_at" field.
+func KeyRiskAlertsEnabledAtNotIn(vs ...time.Time) predicate.User {
+	return predicate.User(sql.FieldNotIn(FieldKeyRiskAlertsEnabledAt, vs...))
+}
+
+// KeyRiskAlertsEnabledAtGT applies the GT predicate on the "key_risk_alerts_enabled_at" field.
+func KeyRiskAlertsEnabledAtGT(v time.Time) predicate.User {
+	return predicate.User(sql.FieldGT(FieldKeyRiskAlertsEnabledAt, v))
+}
+
+// KeyRiskAlertsEnabledAtGTE applies the GTE predicate on the "key_risk_alerts_enabled_at" field.
+func KeyRiskAlertsEnabledAtGTE(v time.Time) predicate.User {
+	return predicate.User(sql.FieldGTE(FieldKeyRiskAlertsEnabledAt, v))
+}
+
+// KeyRiskAlertsEnabledAtLT applies the LT predicate on the "key_risk_alerts_enabled_at" field.
+func KeyRiskAlertsEnabledAtLT(v time.Time) predicate.User {
+	return predicate.User(sql.FieldLT(FieldKeyRiskAlertsEnabledAt, v))
+}
+
+// KeyRiskAlertsEnabledAtLTE applies the LTE predicate on the "key_risk_alerts_enabled_at" field.
+func KeyRiskAlertsEnabledAtLTE(v time.Time) predicate.User {
+	return predicate.User(sql.FieldLTE(FieldKeyRiskAlertsEnabledAt, v))
+}
+
+// KeyRiskAlertsEnabledAtIsNil applies the IsNil predicate on the "key_risk_alerts_enabled_at" field.
+func KeyRiskAlertsEnabledAtIsNil() predicate.User {
+	return predicate.User(sql.FieldIsNull(FieldKeyRiskAlertsEnabledAt))
+}
+
+// KeyRiskAlertsEnabledAtNotNil applies the NotNil predicate on the "key_risk_alerts_enabled_at" field.
+func KeyRiskAlertsEnabledAtNotNil() predicate.User {
+	return predicate.User(sql.FieldNotNull(FieldKeyRiskAlertsEnabledAt))
 }
 
 // ExcludeFromLeaderboardEQ applies the EQ predicate on the "exclude_from_leaderboard" field.

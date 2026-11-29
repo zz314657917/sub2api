@@ -35,6 +35,10 @@ type User struct {
 	Concurrency int `json:"concurrency,omitempty"`
 	// Status holds the value of the "status" field.
 	Status string `json:"status,omitempty"`
+	// KeyRiskAlertsEnabled holds the value of the "key_risk_alerts_enabled" field.
+	KeyRiskAlertsEnabled bool `json:"key_risk_alerts_enabled,omitempty"`
+	// KeyRiskAlertsEnabledAt holds the value of the "key_risk_alerts_enabled_at" field.
+	KeyRiskAlertsEnabledAt *time.Time `json:"key_risk_alerts_enabled_at,omitempty"`
 	// ExcludeFromLeaderboard holds the value of the "exclude_from_leaderboard" field.
 	ExcludeFromLeaderboard bool `json:"exclude_from_leaderboard,omitempty"`
 	// Username holds the value of the "username" field.
@@ -307,7 +311,7 @@ func (*User) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case user.FieldExcludeFromLeaderboard, user.FieldTotpEnabled, user.FieldBalanceNotifyEnabled:
+		case user.FieldKeyRiskAlertsEnabled, user.FieldExcludeFromLeaderboard, user.FieldTotpEnabled, user.FieldBalanceNotifyEnabled:
 			values[i] = new(sql.NullBool)
 		case user.FieldBalance, user.FieldBalanceNotifyThreshold, user.FieldTotalRecharged:
 			values[i] = new(sql.NullFloat64)
@@ -315,7 +319,7 @@ func (*User) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullInt64)
 		case user.FieldEmail, user.FieldPasswordHash, user.FieldRole, user.FieldStatus, user.FieldUsername, user.FieldNotes, user.FieldTotpSecretEncrypted, user.FieldSignupSource, user.FieldRegisterIP, user.FieldLastLoginIP, user.FieldBalanceNotifyThresholdType, user.FieldBalanceNotifyExtraEmails:
 			values[i] = new(sql.NullString)
-		case user.FieldCreatedAt, user.FieldUpdatedAt, user.FieldDeletedAt, user.FieldTotpEnabledAt, user.FieldLastLoginAt, user.FieldLastActiveAt:
+		case user.FieldCreatedAt, user.FieldUpdatedAt, user.FieldDeletedAt, user.FieldKeyRiskAlertsEnabledAt, user.FieldTotpEnabledAt, user.FieldLastLoginAt, user.FieldLastActiveAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -392,6 +396,19 @@ func (_m *User) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field status", values[i])
 			} else if value.Valid {
 				_m.Status = value.String
+			}
+		case user.FieldKeyRiskAlertsEnabled:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field key_risk_alerts_enabled", values[i])
+			} else if value.Valid {
+				_m.KeyRiskAlertsEnabled = value.Bool
+			}
+		case user.FieldKeyRiskAlertsEnabledAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field key_risk_alerts_enabled_at", values[i])
+			} else if value.Valid {
+				_m.KeyRiskAlertsEnabledAt = new(time.Time)
+				*_m.KeyRiskAlertsEnabledAt = value.Time
 			}
 		case user.FieldExcludeFromLeaderboard:
 			if value, ok := values[i].(*sql.NullBool); !ok {
@@ -664,6 +681,14 @@ func (_m *User) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("status=")
 	builder.WriteString(_m.Status)
+	builder.WriteString(", ")
+	builder.WriteString("key_risk_alerts_enabled=")
+	builder.WriteString(fmt.Sprintf("%v", _m.KeyRiskAlertsEnabled))
+	builder.WriteString(", ")
+	if v := _m.KeyRiskAlertsEnabledAt; v != nil {
+		builder.WriteString("key_risk_alerts_enabled_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
 	builder.WriteString(", ")
 	builder.WriteString("exclude_from_leaderboard=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ExcludeFromLeaderboard))

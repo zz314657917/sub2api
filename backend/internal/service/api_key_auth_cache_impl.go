@@ -14,7 +14,7 @@ import (
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 23 // v23: scope the RPM override lookup to its group
+const apiKeyAuthSnapshotVersion = 24 // v24: include user and key risk-alert preferences
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -279,6 +279,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 		GroupID:                 apiKey.GroupID,
 		MultiGroupRoutes:        apiKey.MultiGroupRoutes,
 		AccountPoolStrategy:     NormalizeAccountPoolStrategy(apiKey.AccountPoolStrategy),
+		RiskAlertsMuted:         apiKey.RiskAlertsMuted,
 		OpenAIFastPolicy:        NormalizeAPIKeyOpenAIFastPolicy(apiKey.OpenAIFastPolicy),
 		Name:                    apiKey.Name,
 		Status:                  apiKey.Status,
@@ -300,6 +301,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			AllowedGroups:              apiKey.User.AllowedGroups,
 			Email:                      apiKey.User.Email,
 			Username:                   apiKey.User.Username,
+			KeyRiskAlertsEnabled:       apiKey.User.KeyRiskAlertsEnabled,
 			BalanceNotifyEnabled:       apiKey.User.BalanceNotifyEnabled,
 			BalanceNotifyThresholdType: apiKey.User.BalanceNotifyThresholdType,
 			BalanceNotifyThreshold:     apiKey.User.BalanceNotifyThreshold,
@@ -396,6 +398,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 		GroupID:                 snapshot.GroupID,
 		MultiGroupRoutes:        snapshot.MultiGroupRoutes,
 		AccountPoolStrategy:     NormalizeAccountPoolStrategy(snapshot.AccountPoolStrategy),
+		RiskAlertsMuted:         snapshot.RiskAlertsMuted,
 		OpenAIFastPolicy:        NormalizeAPIKeyOpenAIFastPolicy(snapshot.OpenAIFastPolicy),
 		Key:                     key,
 		Name:                    snapshot.Name,
@@ -418,6 +421,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			AllowedGroups:               snapshot.User.AllowedGroups,
 			Email:                       snapshot.User.Email,
 			Username:                    snapshot.User.Username,
+			KeyRiskAlertsEnabled:        snapshot.User.KeyRiskAlertsEnabled,
 			BalanceNotifyEnabled:        snapshot.User.BalanceNotifyEnabled,
 			BalanceNotifyThresholdType:  snapshot.User.BalanceNotifyThresholdType,
 			BalanceNotifyThreshold:      snapshot.User.BalanceNotifyThreshold,

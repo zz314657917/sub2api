@@ -29,6 +29,10 @@ type APIKey struct {
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 	// UserID holds the value of the "user_id" field.
 	UserID int64 `json:"user_id,omitempty"`
+	// RiskAlertsMuted holds the value of the "risk_alerts_muted" field.
+	RiskAlertsMuted bool `json:"risk_alerts_muted,omitempty"`
+	// RiskAlertsResumedAt holds the value of the "risk_alerts_resumed_at" field.
+	RiskAlertsResumedAt *time.Time `json:"risk_alerts_resumed_at,omitempty"`
 	// Key holds the value of the "key" field.
 	Key string `json:"key,omitempty"`
 	// Name holds the value of the "name" field.
@@ -169,13 +173,15 @@ func (*APIKey) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case apikey.FieldIPWhitelist, apikey.FieldIPBlacklist, apikey.FieldMultiGroupRoutes:
 			values[i] = new([]byte)
+		case apikey.FieldRiskAlertsMuted:
+			values[i] = new(sql.NullBool)
 		case apikey.FieldQuota, apikey.FieldQuotaUsed, apikey.FieldRateLimit5h, apikey.FieldRateLimit1d, apikey.FieldRateLimit7d, apikey.FieldTokenMultiplierCap, apikey.FieldUsage5h, apikey.FieldUsage1d, apikey.FieldUsage7d:
 			values[i] = new(sql.NullFloat64)
 		case apikey.FieldID, apikey.FieldUserID, apikey.FieldGroupID, apikey.FieldManagedSourceID:
 			values[i] = new(sql.NullInt64)
 		case apikey.FieldKey, apikey.FieldName, apikey.FieldAccountPoolStrategy, apikey.FieldStatus, apikey.FieldManagedSourceType, apikey.FieldOpenaiFastPolicy:
 			values[i] = new(sql.NullString)
-		case apikey.FieldCreatedAt, apikey.FieldUpdatedAt, apikey.FieldDeletedAt, apikey.FieldLastUsedAt, apikey.FieldExpiresAt, apikey.FieldWindow5hStart, apikey.FieldWindow1dStart, apikey.FieldWindow7dStart:
+		case apikey.FieldCreatedAt, apikey.FieldUpdatedAt, apikey.FieldDeletedAt, apikey.FieldRiskAlertsResumedAt, apikey.FieldLastUsedAt, apikey.FieldExpiresAt, apikey.FieldWindow5hStart, apikey.FieldWindow1dStart, apikey.FieldWindow7dStart:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -222,6 +228,19 @@ func (_m *APIKey) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field user_id", values[i])
 			} else if value.Valid {
 				_m.UserID = value.Int64
+			}
+		case apikey.FieldRiskAlertsMuted:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field risk_alerts_muted", values[i])
+			} else if value.Valid {
+				_m.RiskAlertsMuted = value.Bool
+			}
+		case apikey.FieldRiskAlertsResumedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field risk_alerts_resumed_at", values[i])
+			} else if value.Valid {
+				_m.RiskAlertsResumedAt = new(time.Time)
+				*_m.RiskAlertsResumedAt = value.Time
 			}
 		case apikey.FieldKey:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -465,6 +484,14 @@ func (_m *APIKey) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("user_id=")
 	builder.WriteString(fmt.Sprintf("%v", _m.UserID))
+	builder.WriteString(", ")
+	builder.WriteString("risk_alerts_muted=")
+	builder.WriteString(fmt.Sprintf("%v", _m.RiskAlertsMuted))
+	builder.WriteString(", ")
+	if v := _m.RiskAlertsResumedAt; v != nil {
+		builder.WriteString("risk_alerts_resumed_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
 	builder.WriteString(", ")
 	builder.WriteString("key=")
 	builder.WriteString(_m.Key)

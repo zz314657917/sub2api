@@ -170,6 +170,40 @@ func (_u *UserUpdate) SetNillableStatus(v *string) *UserUpdate {
 	return _u
 }
 
+// SetKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field.
+func (_u *UserUpdate) SetKeyRiskAlertsEnabled(v bool) *UserUpdate {
+	_u.mutation.SetKeyRiskAlertsEnabled(v)
+	return _u
+}
+
+// SetNillableKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field if the given value is not nil.
+func (_u *UserUpdate) SetNillableKeyRiskAlertsEnabled(v *bool) *UserUpdate {
+	if v != nil {
+		_u.SetKeyRiskAlertsEnabled(*v)
+	}
+	return _u
+}
+
+// SetKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field.
+func (_u *UserUpdate) SetKeyRiskAlertsEnabledAt(v time.Time) *UserUpdate {
+	_u.mutation.SetKeyRiskAlertsEnabledAt(v)
+	return _u
+}
+
+// SetNillableKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field if the given value is not nil.
+func (_u *UserUpdate) SetNillableKeyRiskAlertsEnabledAt(v *time.Time) *UserUpdate {
+	if v != nil {
+		_u.SetKeyRiskAlertsEnabledAt(*v)
+	}
+	return _u
+}
+
+// ClearKeyRiskAlertsEnabledAt clears the value of the "key_risk_alerts_enabled_at" field.
+func (_u *UserUpdate) ClearKeyRiskAlertsEnabledAt() *UserUpdate {
+	_u.mutation.ClearKeyRiskAlertsEnabledAt()
+	return _u
+}
+
 // SetExcludeFromLeaderboard sets the "exclude_from_leaderboard" field.
 func (_u *UserUpdate) SetExcludeFromLeaderboard(v bool) *UserUpdate {
 	_u.mutation.SetExcludeFromLeaderboard(v)
@@ -1280,6 +1314,15 @@ func (_u *UserUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(user.FieldStatus, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.KeyRiskAlertsEnabled(); ok {
+		_spec.SetField(user.FieldKeyRiskAlertsEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.KeyRiskAlertsEnabledAt(); ok {
+		_spec.SetField(user.FieldKeyRiskAlertsEnabledAt, field.TypeTime, value)
+	}
+	if _u.mutation.KeyRiskAlertsEnabledAtCleared() {
+		_spec.ClearField(user.FieldKeyRiskAlertsEnabledAt, field.TypeTime)
+	}
 	if value, ok := _u.mutation.ExcludeFromLeaderboard(); ok {
 		_spec.SetField(user.FieldExcludeFromLeaderboard, field.TypeBool, value)
 	}
@@ -2363,6 +2406,40 @@ func (_u *UserUpdateOne) SetNillableStatus(v *string) *UserUpdateOne {
 	if v != nil {
 		_u.SetStatus(*v)
 	}
+	return _u
+}
+
+// SetKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field.
+func (_u *UserUpdateOne) SetKeyRiskAlertsEnabled(v bool) *UserUpdateOne {
+	_u.mutation.SetKeyRiskAlertsEnabled(v)
+	return _u
+}
+
+// SetNillableKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field if the given value is not nil.
+func (_u *UserUpdateOne) SetNillableKeyRiskAlertsEnabled(v *bool) *UserUpdateOne {
+	if v != nil {
+		_u.SetKeyRiskAlertsEnabled(*v)
+	}
+	return _u
+}
+
+// SetKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field.
+func (_u *UserUpdateOne) SetKeyRiskAlertsEnabledAt(v time.Time) *UserUpdateOne {
+	_u.mutation.SetKeyRiskAlertsEnabledAt(v)
+	return _u
+}
+
+// SetNillableKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field if the given value is not nil.
+func (_u *UserUpdateOne) SetNillableKeyRiskAlertsEnabledAt(v *time.Time) *UserUpdateOne {
+	if v != nil {
+		_u.SetKeyRiskAlertsEnabledAt(*v)
+	}
+	return _u
+}
+
+// ClearKeyRiskAlertsEnabledAt clears the value of the "key_risk_alerts_enabled_at" field.
+func (_u *UserUpdateOne) ClearKeyRiskAlertsEnabledAt() *UserUpdateOne {
+	_u.mutation.ClearKeyRiskAlertsEnabledAt()
 	return _u
 }
 
@@ -3505,6 +3582,15 @@ func (_u *UserUpdateOne) sqlSave(ctx context.Context) (_node *User, err error) {
 	}
 	if value, ok := _u.mutation.Status(); ok {
 		_spec.SetField(user.FieldStatus, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.KeyRiskAlertsEnabled(); ok {
+		_spec.SetField(user.FieldKeyRiskAlertsEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.KeyRiskAlertsEnabledAt(); ok {
+		_spec.SetField(user.FieldKeyRiskAlertsEnabledAt, field.TypeTime, value)
+	}
+	if _u.mutation.KeyRiskAlertsEnabledAtCleared() {
+		_spec.ClearField(user.FieldKeyRiskAlertsEnabledAt, field.TypeTime)
 	}
 	if value, ok := _u.mutation.ExcludeFromLeaderboard(); ok {
 		_spec.SetField(user.FieldExcludeFromLeaderboard, field.TypeBool, value)

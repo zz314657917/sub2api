@@ -130,6 +130,8 @@ type APIKeyMutation struct {
 	created_at                    *time.Time
 	updated_at                    *time.Time
 	deleted_at                    *time.Time
+	risk_alerts_muted             *bool
+	risk_alerts_resumed_at        *time.Time
 	key                           *string
 	name                          *string
 	account_pool_strategy         *string
@@ -442,6 +444,91 @@ func (m *APIKeyMutation) OldUserID(ctx context.Context) (v int64, err error) {
 // ResetUserID resets all changes to the "user_id" field.
 func (m *APIKeyMutation) ResetUserID() {
 	m.user = nil
+}
+
+// SetRiskAlertsMuted sets the "risk_alerts_muted" field.
+func (m *APIKeyMutation) SetRiskAlertsMuted(b bool) {
+	m.risk_alerts_muted = &b
+}
+
+// RiskAlertsMuted returns the value of the "risk_alerts_muted" field in the mutation.
+func (m *APIKeyMutation) RiskAlertsMuted() (r bool, exists bool) {
+	v := m.risk_alerts_muted
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRiskAlertsMuted returns the old "risk_alerts_muted" field's value of the APIKey entity.
+// If the APIKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *APIKeyMutation) OldRiskAlertsMuted(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRiskAlertsMuted is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRiskAlertsMuted requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRiskAlertsMuted: %w", err)
+	}
+	return oldValue.RiskAlertsMuted, nil
+}
+
+// ResetRiskAlertsMuted resets all changes to the "risk_alerts_muted" field.
+func (m *APIKeyMutation) ResetRiskAlertsMuted() {
+	m.risk_alerts_muted = nil
+}
+
+// SetRiskAlertsResumedAt sets the "risk_alerts_resumed_at" field.
+func (m *APIKeyMutation) SetRiskAlertsResumedAt(t time.Time) {
+	m.risk_alerts_resumed_at = &t
+}
+
+// RiskAlertsResumedAt returns the value of the "risk_alerts_resumed_at" field in the mutation.
+func (m *APIKeyMutation) RiskAlertsResumedAt() (r time.Time, exists bool) {
+	v := m.risk_alerts_resumed_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRiskAlertsResumedAt returns the old "risk_alerts_resumed_at" field's value of the APIKey entity.
+// If the APIKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *APIKeyMutation) OldRiskAlertsResumedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRiskAlertsResumedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRiskAlertsResumedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRiskAlertsResumedAt: %w", err)
+	}
+	return oldValue.RiskAlertsResumedAt, nil
+}
+
+// ClearRiskAlertsResumedAt clears the value of the "risk_alerts_resumed_at" field.
+func (m *APIKeyMutation) ClearRiskAlertsResumedAt() {
+	m.risk_alerts_resumed_at = nil
+	m.clearedFields[apikey.FieldRiskAlertsResumedAt] = struct{}{}
+}
+
+// RiskAlertsResumedAtCleared returns if the "risk_alerts_resumed_at" field was cleared in this mutation.
+func (m *APIKeyMutation) RiskAlertsResumedAtCleared() bool {
+	_, ok := m.clearedFields[apikey.FieldRiskAlertsResumedAt]
+	return ok
+}
+
+// ResetRiskAlertsResumedAt resets all changes to the "risk_alerts_resumed_at" field.
+func (m *APIKeyMutation) ResetRiskAlertsResumedAt() {
+	m.risk_alerts_resumed_at = nil
+	delete(m.clearedFields, apikey.FieldRiskAlertsResumedAt)
 }
 
 // SetKey sets the "key" field.
@@ -2027,7 +2114,7 @@ func (m *APIKeyMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *APIKeyMutation) Fields() []string {
-	fields := make([]string, 0, 29)
+	fields := make([]string, 0, 31)
 	if m.created_at != nil {
 		fields = append(fields, apikey.FieldCreatedAt)
 	}
@@ -2039,6 +2126,12 @@ func (m *APIKeyMutation) Fields() []string {
 	}
 	if m.user != nil {
 		fields = append(fields, apikey.FieldUserID)
+	}
+	if m.risk_alerts_muted != nil {
+		fields = append(fields, apikey.FieldRiskAlertsMuted)
+	}
+	if m.risk_alerts_resumed_at != nil {
+		fields = append(fields, apikey.FieldRiskAlertsResumedAt)
 	}
 	if m.key != nil {
 		fields = append(fields, apikey.FieldKey)
@@ -2131,6 +2224,10 @@ func (m *APIKeyMutation) Field(name string) (ent.Value, bool) {
 		return m.DeletedAt()
 	case apikey.FieldUserID:
 		return m.UserID()
+	case apikey.FieldRiskAlertsMuted:
+		return m.RiskAlertsMuted()
+	case apikey.FieldRiskAlertsResumedAt:
+		return m.RiskAlertsResumedAt()
 	case apikey.FieldKey:
 		return m.Key()
 	case apikey.FieldName:
@@ -2198,6 +2295,10 @@ func (m *APIKeyMutation) OldField(ctx context.Context, name string) (ent.Value, 
 		return m.OldDeletedAt(ctx)
 	case apikey.FieldUserID:
 		return m.OldUserID(ctx)
+	case apikey.FieldRiskAlertsMuted:
+		return m.OldRiskAlertsMuted(ctx)
+	case apikey.FieldRiskAlertsResumedAt:
+		return m.OldRiskAlertsResumedAt(ctx)
 	case apikey.FieldKey:
 		return m.OldKey(ctx)
 	case apikey.FieldName:
@@ -2284,6 +2385,20 @@ func (m *APIKeyMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetUserID(v)
+		return nil
+	case apikey.FieldRiskAlertsMuted:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRiskAlertsMuted(v)
+		return nil
+	case apikey.FieldRiskAlertsResumedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRiskAlertsResumedAt(v)
 		return nil
 	case apikey.FieldKey:
 		v, ok := value.(string)
@@ -2616,6 +2731,9 @@ func (m *APIKeyMutation) ClearedFields() []string {
 	if m.FieldCleared(apikey.FieldDeletedAt) {
 		fields = append(fields, apikey.FieldDeletedAt)
 	}
+	if m.FieldCleared(apikey.FieldRiskAlertsResumedAt) {
+		fields = append(fields, apikey.FieldRiskAlertsResumedAt)
+	}
 	if m.FieldCleared(apikey.FieldGroupID) {
 		fields = append(fields, apikey.FieldGroupID)
 	}
@@ -2662,6 +2780,9 @@ func (m *APIKeyMutation) ClearField(name string) error {
 	switch name {
 	case apikey.FieldDeletedAt:
 		m.ClearDeletedAt()
+		return nil
+	case apikey.FieldRiskAlertsResumedAt:
+		m.ClearRiskAlertsResumedAt()
 		return nil
 	case apikey.FieldGroupID:
 		m.ClearGroupID()
@@ -2712,6 +2833,12 @@ func (m *APIKeyMutation) ResetField(name string) error {
 		return nil
 	case apikey.FieldUserID:
 		m.ResetUserID()
+		return nil
+	case apikey.FieldRiskAlertsMuted:
+		m.ResetRiskAlertsMuted()
+		return nil
+	case apikey.FieldRiskAlertsResumedAt:
+		m.ResetRiskAlertsResumedAt()
 		return nil
 	case apikey.FieldKey:
 		m.ResetKey()
@@ -63476,6 +63603,8 @@ type UserMutation struct {
 	concurrency                   *int
 	addconcurrency                *int
 	status                        *string
+	key_risk_alerts_enabled       *bool
+	key_risk_alerts_enabled_at    *time.Time
 	exclude_from_leaderboard      *bool
 	username                      *string
 	notes                         *string
@@ -64032,6 +64161,91 @@ func (m *UserMutation) OldStatus(ctx context.Context) (v string, err error) {
 // ResetStatus resets all changes to the "status" field.
 func (m *UserMutation) ResetStatus() {
 	m.status = nil
+}
+
+// SetKeyRiskAlertsEnabled sets the "key_risk_alerts_enabled" field.
+func (m *UserMutation) SetKeyRiskAlertsEnabled(b bool) {
+	m.key_risk_alerts_enabled = &b
+}
+
+// KeyRiskAlertsEnabled returns the value of the "key_risk_alerts_enabled" field in the mutation.
+func (m *UserMutation) KeyRiskAlertsEnabled() (r bool, exists bool) {
+	v := m.key_risk_alerts_enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldKeyRiskAlertsEnabled returns the old "key_risk_alerts_enabled" field's value of the User entity.
+// If the User object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UserMutation) OldKeyRiskAlertsEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldKeyRiskAlertsEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldKeyRiskAlertsEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldKeyRiskAlertsEnabled: %w", err)
+	}
+	return oldValue.KeyRiskAlertsEnabled, nil
+}
+
+// ResetKeyRiskAlertsEnabled resets all changes to the "key_risk_alerts_enabled" field.
+func (m *UserMutation) ResetKeyRiskAlertsEnabled() {
+	m.key_risk_alerts_enabled = nil
+}
+
+// SetKeyRiskAlertsEnabledAt sets the "key_risk_alerts_enabled_at" field.
+func (m *UserMutation) SetKeyRiskAlertsEnabledAt(t time.Time) {
+	m.key_risk_alerts_enabled_at = &t
+}
+
+// KeyRiskAlertsEnabledAt returns the value of the "key_risk_alerts_enabled_at" field in the mutation.
+func (m *UserMutation) KeyRiskAlertsEnabledAt() (r time.Time, exists bool) {
+	v := m.key_risk_alerts_enabled_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldKeyRiskAlertsEnabledAt returns the old "key_risk_alerts_enabled_at" field's value of the User entity.
+// If the User object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UserMutation) OldKeyRiskAlertsEnabledAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldKeyRiskAlertsEnabledAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldKeyRiskAlertsEnabledAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldKeyRiskAlertsEnabledAt: %w", err)
+	}
+	return oldValue.KeyRiskAlertsEnabledAt, nil
+}
+
+// ClearKeyRiskAlertsEnabledAt clears the value of the "key_risk_alerts_enabled_at" field.
+func (m *UserMutation) ClearKeyRiskAlertsEnabledAt() {
+	m.key_risk_alerts_enabled_at = nil
+	m.clearedFields[user.FieldKeyRiskAlertsEnabledAt] = struct{}{}
+}
+
+// KeyRiskAlertsEnabledAtCleared returns if the "key_risk_alerts_enabled_at" field was cleared in this mutation.
+func (m *UserMutation) KeyRiskAlertsEnabledAtCleared() bool {
+	_, ok := m.clearedFields[user.FieldKeyRiskAlertsEnabledAt]
+	return ok
+}
+
+// ResetKeyRiskAlertsEnabledAt resets all changes to the "key_risk_alerts_enabled_at" field.
+func (m *UserMutation) ResetKeyRiskAlertsEnabledAt() {
+	m.key_risk_alerts_enabled_at = nil
+	delete(m.clearedFields, user.FieldKeyRiskAlertsEnabledAt)
 }
 
 // SetExcludeFromLeaderboard sets the "exclude_from_leaderboard" field.
@@ -65832,7 +66046,7 @@ func (m *UserMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UserMutation) Fields() []string {
-	fields := make([]string, 0, 26)
+	fields := make([]string, 0, 28)
 	if m.created_at != nil {
 		fields = append(fields, user.FieldCreatedAt)
 	}
@@ -65859,6 +66073,12 @@ func (m *UserMutation) Fields() []string {
 	}
 	if m.status != nil {
 		fields = append(fields, user.FieldStatus)
+	}
+	if m.key_risk_alerts_enabled != nil {
+		fields = append(fields, user.FieldKeyRiskAlertsEnabled)
+	}
+	if m.key_risk_alerts_enabled_at != nil {
+		fields = append(fields, user.FieldKeyRiskAlertsEnabledAt)
 	}
 	if m.exclude_from_leaderboard != nil {
 		fields = append(fields, user.FieldExcludeFromLeaderboard)
@@ -65937,6 +66157,10 @@ func (m *UserMutation) Field(name string) (ent.Value, bool) {
 		return m.Concurrency()
 	case user.FieldStatus:
 		return m.Status()
+	case user.FieldKeyRiskAlertsEnabled:
+		return m.KeyRiskAlertsEnabled()
+	case user.FieldKeyRiskAlertsEnabledAt:
+		return m.KeyRiskAlertsEnabledAt()
 	case user.FieldExcludeFromLeaderboard:
 		return m.ExcludeFromLeaderboard()
 	case user.FieldUsername:
@@ -65998,6 +66222,10 @@ func (m *UserMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldConcurrency(ctx)
 	case user.FieldStatus:
 		return m.OldStatus(ctx)
+	case user.FieldKeyRiskAlertsEnabled:
+		return m.OldKeyRiskAlertsEnabled(ctx)
+	case user.FieldKeyRiskAlertsEnabledAt:
+		return m.OldKeyRiskAlertsEnabledAt(ctx)
 	case user.FieldExcludeFromLeaderboard:
 		return m.OldExcludeFromLeaderboard(ctx)
 	case user.FieldUsername:
@@ -66103,6 +66331,20 @@ func (m *UserMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetStatus(v)
+		return nil
+	case user.FieldKeyRiskAlertsEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetKeyRiskAlertsEnabled(v)
+		return nil
+	case user.FieldKeyRiskAlertsEnabledAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetKeyRiskAlertsEnabledAt(v)
 		return nil
 	case user.FieldExcludeFromLeaderboard:
 		v, ok := value.(bool)
@@ -66319,6 +66561,9 @@ func (m *UserMutation) ClearedFields() []string {
 	if m.FieldCleared(user.FieldDeletedAt) {
 		fields = append(fields, user.FieldDeletedAt)
 	}
+	if m.FieldCleared(user.FieldKeyRiskAlertsEnabledAt) {
+		fields = append(fields, user.FieldKeyRiskAlertsEnabledAt)
+	}
 	if m.FieldCleared(user.FieldTotpSecretEncrypted) {
 		fields = append(fields, user.FieldTotpSecretEncrypted)
 	}
@@ -66350,6 +66595,9 @@ func (m *UserMutation) ClearField(name string) error {
 	switch name {
 	case user.FieldDeletedAt:
 		m.ClearDeletedAt()
+		return nil
+	case user.FieldKeyRiskAlertsEnabledAt:
+		m.ClearKeyRiskAlertsEnabledAt()
 		return nil
 	case user.FieldTotpSecretEncrypted:
 		m.ClearTotpSecretEncrypted()
@@ -66400,6 +66648,12 @@ func (m *UserMutation) ResetField(name string) error {
 		return nil
 	case user.FieldStatus:
 		m.ResetStatus()
+		return nil
+	case user.FieldKeyRiskAlertsEnabled:
+		m.ResetKeyRiskAlertsEnabled()
+		return nil
+	case user.FieldKeyRiskAlertsEnabledAt:
+		m.ResetKeyRiskAlertsEnabledAt()
 		return nil
 	case user.FieldExcludeFromLeaderboard:
 		m.ResetExcludeFromLeaderboard()

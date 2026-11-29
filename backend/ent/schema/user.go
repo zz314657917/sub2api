@@ -54,6 +54,8 @@ func (User) Fields() []ent.Field {
 		field.String("status").
 			MaxLen(20).
 			Default(domain.StatusActive),
+		field.Bool("key_risk_alerts_enabled").Default(true),
+		field.Time("key_risk_alerts_enabled_at").Optional().Nillable(),
 		field.Bool("exclude_from_leaderboard").
 			Default(false),
 

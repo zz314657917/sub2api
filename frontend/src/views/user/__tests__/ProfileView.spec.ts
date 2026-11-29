@@ -1,14 +1,19 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ProfileView from '@/views/user/ProfileView.vue'
 
 const {
   fetchPublicSettingsMock,
   refreshUserMock,
+  updateProfileMock,
+  showErrorMock,
   authState
 } = vi.hoisted(() => ({
   fetchPublicSettingsMock: vi.fn(),
   refreshUserMock: vi.fn(),
+  updateProfileMock: vi.fn(),
+  showErrorMock: vi.fn(),
   authState: {
     user: null as Record<string, unknown> | null,
     refreshUser: vi.fn()
@@ -16,14 +21,18 @@ const {
 }))
 
 vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => authState
+  useAuthStore: () => reactive(authState)
 }))
 
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
-    fetchPublicSettings: fetchPublicSettingsMock
+    fetchPublicSettings: fetchPublicSettingsMock,
+    showError: showErrorMock,
+    showSuccess: vi.fn()
   })
 }))
+
+vi.mock('@/api', async (importOriginal) => ({ ...await importOriginal<typeof import('@/api')>(), userAPI: { updateProfile: updateProfileMock } }))
 
 vi.mock('@/utils/format', () => ({
   formatDate: () => 'April 2026'
@@ -42,6 +51,8 @@ vi.mock('vue-i18n', async (importOriginal) => {
 describe('ProfileView', () => {
   beforeEach(() => {
     refreshUserMock.mockReset()
+    updateProfileMock.mockReset()
+    showErrorMock.mockReset()
     fetchPublicSettingsMock.mockReset()
     refreshUserMock.mockResolvedValue(undefined)
     authState.refreshUser = refreshUserMock
@@ -71,6 +82,25 @@ describe('ProfileView', () => {
       oidc_oauth_enabled: true,
       oidc_oauth_provider_name: 'OIDC'
     })
+  })
+
+  it('saves the legacy default and restores the saved value after failure', async () => {
+    const wrapper = mount(ProfileView, {
+      global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, ProfileInfoCard: true, ProfileBalanceNotifyCard: true, ProfilePasswordForm: true, ProfileTotpCard: true, ProfilePasskeyCard: true, Icon: true } }
+    })
+    await flushPromises()
+    const checkbox = wrapper.get('input[type="checkbox"]')
+    expect((checkbox.element as HTMLInputElement).checked).toBe(true)
+    updateProfileMock.mockResolvedValueOnce({ ...authState.user, key_risk_alerts_enabled: false })
+    await checkbox.setValue(false)
+    await flushPromises()
+    expect(updateProfileMock).toHaveBeenCalledWith({ key_risk_alerts_enabled: false })
+    expect(authState.user?.key_risk_alerts_enabled).toBe(false)
+    updateProfileMock.mockRejectedValueOnce(new Error('failed'))
+    await checkbox.setValue(true)
+    await flushPromises()
+    expect((checkbox.element as HTMLInputElement).checked).toBe(false)
+    expect(showErrorMock).toHaveBeenCalledWith('profile.keyRiskAlertsSaveFailed')
   })
 
   it('renders the simplified single-column profile shell without separate stat cards', async () => {
