@@ -283,6 +283,18 @@ func TestBuildUpstreamModelsRequestsForAPIKeyAccounts(t *testing.T) {
 	require.Equal(t, "https://xai.example.com/v1/models", grokReq.URL.String())
 	require.Equal(t, "Bearer xai-key", grokReq.Header.Get("Authorization"))
 
+	relayGrokSvc := &AccountTestService{cfg: &config.Config{Security: config.SecurityConfig{URLAllowlist: config.URLAllowlistConfig{Enabled: true, UpstreamHosts: []string{"api.ahooqq.com"}}}}}
+	relayGrokReq, err := relayGrokSvc.buildUpstreamModelsRequest(ctx, &Account{
+		Platform: PlatformGrok,
+		Type:     AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":  "xai-key",
+			"base_url": "https://api.ahooqq.com/relay",
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "https://api.ahooqq.com/relay/models", relayGrokReq.URL.String())
+
 	geminiReq, err := svc.buildGeminiUpstreamModelsRequest(ctx, &Account{
 		Platform: PlatformGemini,
 		Type:     AccountTypeAPIKey,
@@ -306,6 +318,27 @@ func TestBuildUpstreamModelsRequestsForAPIKeyAccounts(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "https://gateway.example.com/antigravity/v1/models", antigravityReq.URL.String())
 	require.Equal(t, "antigravity-key", antigravityReq.Header.Get("x-api-key"))
+}
+
+func TestFetchUpstreamSupportedModelsGrokThirdPartyRelayPath(t *testing.T) {
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"grok-4.3"}]}`)),
+	}}
+	cfg := &config.Config{Security: config.SecurityConfig{URLAllowlist: config.URLAllowlistConfig{
+		Enabled: true, UpstreamHosts: []string{"api.ahooqq.com"},
+	}}}
+	svc := &AccountTestService{httpUpstream: upstream, cfg: cfg}
+	account := &Account{Platform: PlatformGrok, Type: AccountTypeAPIKey, Credentials: map[string]any{
+		"api_key": "xai-key", "base_url": "https://api.ahooqq.com/relay",
+	}}
+
+	models, err := svc.FetchUpstreamSupportedModels(context.Background(), account)
+	require.NoError(t, err)
+	require.Equal(t, []string{"grok-4.3"}, models)
+	require.NotNil(t, upstream.lastReq)
+	require.Equal(t, "https://api.ahooqq.com/relay/models", upstream.lastReq.URL.String())
 }
 
 func TestBuildUpstreamModelsRequestRejectsGrokOAuth(t *testing.T) {

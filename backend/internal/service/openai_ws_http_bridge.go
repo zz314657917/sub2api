@@ -265,7 +265,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			releaseUpstreamCtx()
 			return nil, err
 		}
-		upstreamReq, err = buildGrokResponsesRequest(upstreamCtx, c, account, body, token)
+		upstreamReq, err = buildGrokResponsesRequest(upstreamCtx, c, account, body, token, s.cfg)
 	} else {
 		inheritedState, _ := openAIWSHTTPBridgeToolStateFromContext(c)
 		toolsPresent := gjson.GetBytes(body, "tools").Exists()

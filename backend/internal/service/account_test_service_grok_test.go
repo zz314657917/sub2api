@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -106,6 +107,35 @@ func TestAccountTestService_TestAccountConnection_GrokAPIKeyUsesXAIResponses(t *
 	require.Contains(t, rec.Body.String(), `"type":"test_complete","success":true`)
 }
 
+func TestAccountTestService_TestAccountConnection_GrokAPIKeyAllowsThirdPartyBaseURL(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cfg := &config.Config{}
+	cfg.Security.URLAllowlist.Enabled = true
+	cfg.Security.URLAllowlist.UpstreamHosts = []string{"api.ahooqq.com"}
+	account := &Account{
+		ID: 15, Platform: PlatformGrok, Type: AccountTypeAPIKey,
+		Credentials: map[string]any{"api_key": "xai-fixture", "base_url": "https://api.ahooqq.com/relay/v1"},
+	}
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       io.NopCloser(strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\"}\n\n")),
+	}}
+	svc := &AccountTestService{
+		accountRepo:  &mockAccountRepoForGemini{accountsByID: map[int64]*Account{account.ID: account}},
+		httpUpstream: upstream,
+		cfg:          cfg,
+	}
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/15/test", nil)
+
+	require.NoError(t, svc.TestAccountConnection(c, account.ID, "", "", AccountTestModeDefault))
+	require.NotNil(t, upstream.lastReq)
+	require.Equal(t, "https://api.ahooqq.com/relay/v1/responses", upstream.lastReq.URL.String())
+	require.Equal(t, "Bearer xai-fixture", upstream.lastReq.Header.Get("Authorization"))
+}
+
 func TestAccountTestService_TestAccountConnection_GrokAPIKeyRejectsInvalidCredentials(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv(xai.EnvAllowUnsafeURLOverrides, "false")
@@ -113,7 +143,7 @@ func TestAccountTestService_TestAccountConnection_GrokAPIKeyRejectsInvalidCreden
 		name, key, baseURL, wantError string
 	}{
 		{"blank key", "  ", xai.DefaultBaseURL, "Grok API key is missing"},
-		{"invalid host", "xai-fixture", "https://example.invalid/v1", "Invalid Grok base URL"},
+		{"invalid base URL", "xai-fixture", "https://example.invalid/v1?token=secret", "Invalid Grok base URL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			account := &Account{

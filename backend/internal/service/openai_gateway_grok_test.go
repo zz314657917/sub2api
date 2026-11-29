@@ -127,7 +127,7 @@ func TestBuildGrokResponsesRequestRejectsUnsafeAccountBaseURL(t *testing.T) {
 		Platform: PlatformGrok,
 		Type:     AccountTypeOAuth,
 		Credentials: map[string]any{
-			"base_url": "https://xai.test/v1",
+			"base_url": "https://xai.test/v1?token=secret",
 		},
 	}
 
@@ -201,7 +201,7 @@ func TestForwardGrokAPIKeyResponses(t *testing.T) {
 	}{
 		{"success", "  xai-fixture  ", "https://api.x.ai", ""},
 		{"blank key", "  ", xai.DefaultBaseURL, "api_key not found in credentials"},
-		{"invalid host", "xai-fixture", "https://example.invalid/v1", "invalid base url"},
+		{"invalid URL", "xai-fixture", "https://example.invalid/v1?token=secret", "invalid base url"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			account := &Account{

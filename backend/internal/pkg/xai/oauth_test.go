@@ -116,12 +116,39 @@ func TestValidateXAIURLsAllowOfficialOAuthAndGatewayHosts(t *testing.T) {
 	require.Equal(t, DefaultCLIBaseURL+"/chat/completions", chatURL)
 }
 
+func TestBuildResponsesURLWithValidatorSupportsCustomPrefixesAndRejectsComponents(t *testing.T) {
+	permissive := func(raw string) (string, error) { return raw, nil }
+	for _, test := range []struct {
+		base string
+		want string
+	}{
+		{base: "https://ahooqq.com", want: "https://ahooqq.com/v1/responses"},
+		{base: "https://ahooqq.com/v1", want: "https://ahooqq.com/v1/responses"},
+		{base: "https://grok.example.test/relay", want: "https://grok.example.test/relay/responses"},
+		{base: "https://grok.example.test/relay/v1/", want: "https://grok.example.test/relay/v1/responses"},
+	} {
+		target, err := BuildResponsesURLWithValidator(test.base, permissive)
+		require.NoError(t, err)
+		require.Equal(t, test.want, target)
+	}
+	for _, base := range []string{
+		"https://user:secret@grok.example.test/v1",
+		"https://grok.example.test/v1?token=secret",
+		"https://grok.example.test/v1#secret",
+	} {
+		_, err := BuildResponsesURLWithValidator(base, permissive)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "secret")
+	}
+}
+
 func TestValidateXAIURLsRejectArbitraryHostsByDefault(t *testing.T) {
 	_, err := ValidateOAuthEndpointURL("https://auth.example.test/oauth2/token")
 	require.Error(t, err)
 
-	_, err = ValidateBaseURL("https://xai.test/v1")
-	require.Error(t, err)
+	thirdPartyURL, err := ValidateBaseURL("https://xai.test/v1")
+	require.NoError(t, err)
+	require.Equal(t, "https://xai.test/v1", thirdPartyURL)
 
 	_, err = ValidateBaseURL("http://127.0.0.1:8080/v1")
 	require.Error(t, err)
@@ -175,6 +202,7 @@ func TestRuntimeSanityReportsInvalidOverridesWithoutSecrets(t *testing.T) {
 	require.False(t, report.BaseURL.Valid)
 	require.False(t, report.BaseURL.IsDefault)
 	require.Contains(t, report.BaseURL.Error, "invalid url")
+	require.NotContains(t, report.BaseURL.Error, "secret")
 	require.NotContains(t, report.BaseURL.Value, "secret")
 	require.False(t, report.OAuthAuthorizeURL.Valid)
 	require.False(t, report.OAuthTokenURL.Valid)

@@ -222,12 +222,23 @@ func (s *AccountTestService) buildGrokUpstreamModelsRequest(ctx context.Context,
 	if baseURL == "" {
 		baseURL = "https://api.x.ai"
 	}
+	accountForURL := *account
+	accountForURL.Credentials = make(map[string]any, len(account.Credentials)+1)
+	for key, value := range account.Credentials {
+		accountForURL.Credentials[key] = value
+	}
+	accountForURL.Credentials["base_url"] = baseURL
 	normalizedBaseURL, err := s.validateUpstreamBaseURL(baseURL)
 	if err != nil {
 		return nil, newUpstreamModelSyncConfigError("Invalid Grok base URL", err)
 	}
+	accountForURL.Credentials["base_url"] = normalizedBaseURL
+	modelsURL, err := buildGrokModelsURL(&accountForURL, s.cfg)
+	if err != nil {
+		return nil, newUpstreamModelSyncConfigError("Invalid Grok base URL", err)
+	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, buildOpenAIModelsURL(normalizedBaseURL), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsURL, nil)
 	if err != nil {
 		return nil, newUpstreamModelSyncConfigError("Invalid Grok model list URL", err)
 	}
