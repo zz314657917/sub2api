@@ -84,28 +84,29 @@
           </router-link>
         </div>
       </div>
-      <div class="dashboard-token-analysis">
-        <div class="dashboard-panel-header">
-          <h3 class="dashboard-panel-title">{{ t('dashboard.console.tokenAnalysis') }}</h3>
-          <span class="dashboard-panel-subtitle">{{ t('dashboard.console.tokenDescription') }}</span>
-        </div>
-        <div class="dashboard-token-grid">
-          <div v-for="item in tokenBreakdown" :key="item.key" :data-category="item.key">
-            <span class="dashboard-token-dot" :style="{ background: item.color }" />
-            <span>{{ item.label }}</span>
-            <strong v-if="item.tokens !== null">{{ compact(item.tokens) }} Token</strong>
-            <div class="dashboard-token-spend">
-              <template v-if="item.spend !== null">
-                <strong>{{ formatCost(item.spend) }}</strong><span>{{ formatShare(item.share) }}</span>
-              </template>
-              <span v-else>{{ t('dashboard.console.spendUnavailable') }}</span>
-            </div>
-            <div class="dashboard-token-track"><i :style="{ width: `${item.share}%`, background: item.color }" /></div>
-          </div>
-        </div>
-        <p class="dashboard-panel-subtitle dashboard-spend-explanation">{{ t('dashboard.console.spendAllocation') }}</p>
-      </div>
     </template>
+    <slot name="model-details" />
+    <div v-if="!loading && !error" class="dashboard-token-analysis">
+      <div class="dashboard-panel-header">
+        <h3 class="dashboard-panel-title">{{ t('dashboard.console.tokenAnalysis') }}</h3>
+        <span class="dashboard-panel-subtitle">{{ t('dashboard.console.tokenDescription') }}</span>
+      </div>
+      <div class="dashboard-token-grid">
+        <div v-for="item in tokenBreakdown" :key="item.key" :data-category="item.key">
+          <span class="dashboard-token-dot" :style="{ background: item.color }" />
+          <span>{{ item.label }}</span>
+          <strong v-if="item.tokens !== null">{{ compact(item.tokens) }} Token</strong>
+          <div class="dashboard-token-spend">
+            <template v-if="item.spend !== null">
+              <strong>{{ formatCost(item.spend) }}</strong><span>{{ formatShare(item.share) }}</span>
+            </template>
+            <span v-else>{{ t('dashboard.console.spendUnavailable') }}</span>
+          </div>
+          <div class="dashboard-token-track"><i :style="{ width: `${item.share}%`, background: item.color }" /></div>
+        </div>
+      </div>
+      <p class="dashboard-panel-subtitle dashboard-spend-explanation">{{ t('dashboard.console.spendAllocation') }}</p>
+    </div>
     <slot />
   </section>
 </template>

@@ -85,7 +85,7 @@ const dataStubs = {
     name: 'UserDashboardCharts',
     props: ['trend', 'loading', 'error', 'startDate', 'endDate'],
     emits: ['dateRangeChange', 'update:startDate', 'update:endDate'],
-    template: '<div><slot /></div>'
+    template: '<div><slot name="model-details" /><slot /></div>'
   }),
   UserDashboardModels: defineComponent({
     name: 'UserDashboardModels',
@@ -177,7 +177,7 @@ describe('User DashboardView data loading', () => {
       await flushPromises()
       const chart = wrapper.getComponent({ name: 'UserDashboardCharts' })
       const account = () => wrapper.findComponent({ name: 'UserDashboardAccountUsage' })
-      expect(chart.findComponent({ name: 'UserDashboardModels' }).exists()).toBe(false)
+      expect(chart.findComponent({ name: 'UserDashboardModels' }).exists()).toBe(true)
       expect(wrapper.get('.dashboard-report-body').findComponent({ name: 'UserDashboardModels' }).exists()).toBe(true)
       expect(wrapper.find('details').exists()).toBe(false)
       expect(wrapper.get('#dashboard-detailed-stats').exists()).toBe(true)

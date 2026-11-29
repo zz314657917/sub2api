@@ -6,15 +6,17 @@
     </header>
     <div v-if="loading" role="status"><LoadingSpinner size="sm" /></div>
     <div v-else-if="error" role="alert" class="text-xs">{{ t('dashboard.console.loadError') }} <button class="dashboard-inline-link" type="button" @click="$emit('retry')">{{ t('dashboard.console.retry') }}</button></div>
-    <table v-else>
-      <thead><tr><th>{{ t('dashboard.console.model') }}</th><th>{{ t('dashboard.console.share') }}</th><th>Token</th><th>{{ t('dashboard.console.actualSpend') }}</th></tr></thead>
-      <tbody><tr v-for="row in rows" :key="row.model">
-        <th :title="row.model">{{ displayModelLabel(row.model) }}</th>
-        <td><span class="share"><i aria-hidden="true"><b :style="{ width: `${row.pct}%` }" /></i>{{ total ? `${Number(row.pct.toFixed(1))}%` : '—' }}</span></td>
-        <td :title="row.total_tokens.toLocaleString(locale)">{{ short.format(row.total_tokens) }}</td>
-        <td>{{ formatCreditAmount(row.actual_cost, { maximumFractionDigits: 4 }) }}</td>
-      </tr></tbody>
-    </table>
+    <div v-else class="model-table-scroll" tabindex="0" role="region" :aria-label="t('dashboard.console.modelDetails')">
+      <table>
+        <thead><tr><th>{{ t('dashboard.console.model') }}</th><th>{{ t('dashboard.console.share') }}</th><th>Token</th><th>{{ t('dashboard.console.actualSpend') }}</th></tr></thead>
+        <tbody><tr v-for="row in rows" :key="row.model">
+          <th :title="row.model">{{ displayModelLabel(row.model) }}</th>
+          <td><span class="share"><i aria-hidden="true"><b :style="{ width: `${row.pct}%` }" /></i>{{ total ? `${Number(row.pct.toFixed(1))}%` : '—' }}</span></td>
+          <td :title="row.total_tokens.toLocaleString(locale)">{{ short.format(row.total_tokens) }}</td>
+          <td>{{ formatCreditAmount(row.actual_cost, { maximumFractionDigits: 4 }) }}</td>
+        </tr></tbody>
+      </table>
+    </div>
   </section>
 </template>
 <script setup lang="ts">
@@ -32,10 +34,11 @@ const total = computed(() => props.models.reduce((sum, m) => sum + m.total_token
 const rows = computed(() => [...props.models].sort((a, b) => b.total_tokens - a.total_tokens || b.actual_cost - a.actual_cost).map(m => ({ ...m, pct: total.value ? m.total_tokens * 100 / total.value : 0 })))
 </script>
 <style scoped>
-.model-breakdown { container-type: inline-size; }
-section + .model-breakdown { border-top: 1px solid var(--console-border); margin-top: 1rem; padding-top: 1rem; }
+.model-breakdown { container-type: inline-size; border-top: 1px solid var(--console-border); margin-top: 1.5rem; padding-top: 1.25rem; }
 small, thead { color: var(--console-muted-strong); }
-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .8rem; }
+.model-table-scroll { max-height: 20rem; overflow: auto; }
+table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: .8rem; }
+thead th { position: sticky; top: 0; z-index: 1; background: var(--console-surface, #faf9f5); }
 th, td { padding: .65rem .2rem; text-align: right; border-bottom: 1px solid var(--console-border); font-variant-numeric: tabular-nums; }
 th:first-child { text-align: left; width: 36%; overflow-wrap: anywhere; }
 thead th { font-size: .72rem; font-weight: 500; }

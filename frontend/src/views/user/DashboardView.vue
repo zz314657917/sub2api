@@ -23,17 +23,20 @@
           :first-use="stats.total_requests === 0"
           @dateRangeChange="loadRangeData"
           @retry="loadCharts"
-        />
-        <div v-if="stats.total_requests || loadingModels || modelsError || modelData.length" class="dashboard-panel min-w-0">
-          <UserDashboardActivity v-if="stats.total_requests > 0" />
-          <UserDashboardModels
-            :models="modelData"
-            :start-date="startDate"
-            :end-date="endDate"
-            :loading="loadingModels"
-            :error="modelsError"
-            @retry="loadModels"
-          />
+        >
+          <template #model-details>
+            <UserDashboardModels
+              :models="modelData"
+              :start-date="startDate"
+              :end-date="endDate"
+              :loading="loadingModels"
+              :error="modelsError"
+              @retry="loadModels"
+            />
+          </template>
+        </UserDashboardCharts>
+        <div v-if="stats.total_requests > 0" class="dashboard-panel min-w-0">
+          <UserDashboardActivity />
         </div>
         <section aria-labelledby="dashboard-detailed-stats">
           <h2 id="dashboard-detailed-stats" class="dashboard-panel-title">{{ t('dashboard.console.detailedStats') }}</h2>
