@@ -5,14 +5,14 @@ import PelicanTestsView from '@/views/user/PelicanTestsView.vue'
 import PelicanPlansPanel from '../PelicanPlansPanel.vue'
 
 const api = vi.hoisted(() => ({
-  list: vi.fn(), result: vi.fn(), plans: vi.fn(), groups: vi.fn(), models: vi.fn(), accounts: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), run: vi.fn(), resume: vi.fn(), cleanup: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), reference: vi.fn(), catalog: vi.fn()
+  list: vi.fn(), history: vi.fn(), result: vi.fn(), plans: vi.fn(), groups: vi.fn(), models: vi.fn(), accounts: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), run: vi.fn(), resume: vi.fn(), cleanup: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), reference: vi.fn(), catalog: vi.fn()
 }))
 const auth = reactive({ isAdmin: true, user: { id: 1 } })
 const metadata = reactive({ displayName: '鹈鹕测试', load: vi.fn(() => Promise.resolve()), applySavedName: vi.fn((name: string) => { metadata.displayName = name }) })
 const app = reactive({ siteName: 'Sub2API' })
 vi.mock('@/api/pelicanTests', () => ({
   buildPelicanListParams: (group: number | '', account: string, page: number, pageSize: number) => ({ group_id: group || undefined, account_id: account ? Number(account) : undefined, page, page_size: pageSize }),
-  listPelicanTests: api.list, getPelicanResult: api.result,
+  listPelicanTests: api.list, listPelicanHistory: api.history, getPelicanResult: api.result,
   listPelicanPlans: api.plans, listPelicanPlanModels: api.models, listPelicanPlanAccounts: api.accounts, createPelicanPlan: api.create, updatePelicanPlan: api.update, deletePelicanPlan: api.remove, runPelicanPlan: api.run, resumePelicanPlan: api.resume, cleanupPelicanPlan: api.cleanup,
   getPelicanTestSettings: api.settings, updatePelicanTestSettings: api.saveSettings,
   getPelicanReferenceScores: api.reference, getPelicanReferenceCatalog: api.catalog
@@ -65,8 +65,26 @@ describe('PelicanTestsView', () => {
       expect(wrapper.get('.layout-choice button[aria-pressed="true"]').text()).toBe('上下排列')
       expect(wrapper.findAll('.gallery')).toHaveLength(1)
       expect(wrapper.find('.row-navigation').exists()).toBe(false)
-      expect(wrapper.find('.history-count').exists()).toBe(false)
+      expect(wrapper.get('.history-count').text()).toContain('生成历史')
+      expect(api.history).not.toHaveBeenCalled()
       expect(wrapper.get('.scroll-tip').text()).toContain('每个模型仅展示最新作品')
+    } finally { wrapper.unmount() }
+  })
+
+  it('loads history on demand for the card’s plan and model and opens only the chosen artwork', async () => {
+    api.history.mockResolvedValue([result(91), { ...result(90), status: 'failed' }])
+    const wrapper = await view()
+    try {
+      await wrapper.get('.history-count').trigger('click'); await flushPromises()
+      expect(api.history).toHaveBeenCalledWith({ plan_id: 1, model_id: 'gpt-test' }, expect.any(AbortSignal))
+      expect(wrapper.findAll('.history-list li')).toHaveLength(2)
+      expect(wrapper.findAll('.history-list button')).toHaveLength(1)
+      expect(wrapper.get('[role="dialog"]').findComponent({ name: 'PelicanLazyArtwork' }).exists()).toBe(false)
+      await wrapper.get('.history-list button').trigger('click')
+      expect(wrapper.get('[role="dialog"]').findComponent({ name: 'PelicanLazyArtwork' }).props('resultId')).toBe(91)
+      await wrapper.get('.dialog-content > .text-button').trigger('click')
+      expect(wrapper.findAll('.history-list li')).toHaveLength(2)
+      expect(api.history).toHaveBeenCalledTimes(1)
     } finally { wrapper.unmount() }
   })
 
@@ -117,9 +135,9 @@ describe('PelicanTestsView', () => {
       await wrapper.findAll('button').find(button => button.text() === '下一页')!.trigger('click'); await flushPromises()
       await wrapper.get('input[aria-label="搜索分组或模型"]').setValue('gpt')
       await wrapper.get('select[aria-label="筛选状态"]').setValue('success')
-      await wrapper.get('.model-filters').findAll('button').find(button => button.text() === 'gpt-test')!.trigger('click')
       await flushFrame()
-      expect(wrapper.findAll('.result-card')).toHaveLength(1)
+      expect(wrapper.find('.model-filters').exists()).toBe(false)
+      expect(wrapper.findAll('.result-card')).toHaveLength(2)
       const card = wrapper.get('.result-card').element
       const preview = wrapper.findComponent({ name: 'PelicanLazyArtwork' }).vm
       const requests = api.result.mock.calls.length
@@ -127,6 +145,7 @@ describe('PelicanTestsView', () => {
       const pageLabel = wrapper.get('.page-controls').text()
       await wrapper.get('.result-card button[aria-label="重新播放"]').trigger('click')
       await chooseLayout(wrapper, '横向浏览')
+      await wrapper.get('.model-filters').findAll('button').find(button => button.text() === 'gpt-test')!.trigger('click')
       expect(wrapper.findAll('.gallery')).toHaveLength(1)
       expect(wrapper.findAll('.result-card')).toHaveLength(3)
       expect(wrapper.findAll('.result-card')[0]!.element).toBe(card)
@@ -146,8 +165,11 @@ describe('PelicanTestsView', () => {
       expect(wrapper.get('[role="dialog"]').findComponent({ name: 'PelicanLazyArtwork' }).props('resultId')).toBe(101)
       await chooseLayout(wrapper, '上下排列')
       expect(wrapper.get('[role="dialog"]').findComponent({ name: 'PelicanLazyArtwork' }).props('resultId')).toBe(101)
-      expect(wrapper.findAll('.result-card')).toHaveLength(1)
+      expect(wrapper.findAll('.result-card')).toHaveLength(2)
+      expect(wrapper.find('.model-filters').exists()).toBe(false)
       expect(wrapper.find('.row-navigation').exists()).toBe(false)
+      await chooseLayout(wrapper, '横向浏览')
+      expect(wrapper.get('.model-filter.active').text()).toBe('gpt-test')
       expect(api.list).toHaveBeenCalledTimes(lists)
     } finally { wrapper.unmount() }
   })
@@ -172,7 +194,8 @@ describe('PelicanTestsView', () => {
       expect(groups.map(group => group.attributes('data-group'))).toEqual(['4', '3'])
       expect(groups.map(group => group.findAll('.result-card').length)).toEqual([2, 1])
       expect(wrapper.get('.list-summary').text()).toContain('3 个模型结果')
-      expect(groups[0]!.get('.group-count').text()).toBe('2 个模型结果')
+      expect(groups[0]!.get('.group-title').text()).toBe('优先组')
+      expect(wrapper.find('.group-count').exists()).toBe(false)
       expect(wrapper.findAllComponents({ name: 'PelicanLazyArtwork' }).map(preview => preview.props('resultId'))).toEqual([105, 201, 301])
       expect(api.result.mock.calls.map(call => call[0])).not.toContain(104)
       expect(api.result.mock.calls.map(call => call[0])).not.toContain(300)
@@ -714,7 +737,7 @@ describe('PelicanTestsView', () => {
     expect(card.text()).not.toContain('阈值')
     expect(card.text()).not.toContain('账号已关闭调度')
     expect(card.text()).toContain('本轮已跳过')
-    expect(card.find('.history-count').exists()).toBe(false)
+    expect(card.get('.history-count').text()).toContain('生成历史')
   })
 
   it('opens retained artwork without an extra previous-success caption', async () => {

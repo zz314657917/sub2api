@@ -64,9 +64,9 @@
         <section v-for="group in visibleGalleryGroups" :key="group.id" class="pelican-card group-row" :data-group="group.id" :aria-label="`${group.name}${group.platform ? ` · ${group.platform}` : ''}`">
           <aside class="group-heading group-meta">
             <div class="platform" :style="{ '--brand-color': platformColor(group.platform) }">{{ group.platform || 'MODEL GROUP' }}</div>
-            <h2 class="group-title">{{ group.name }}<span>{{ groupSubtitle(group) }}</span></h2>
-            <p class="group-count"><strong>{{ group.entries.length }}</strong> {{ layoutMode === 'horizontal' ? '条测试记录' : '个模型结果' }}</p>
-            <nav class="model-filters" :aria-label="`${group.name}模型筛选`">
+            <h2 class="group-title">{{ group.name }}<span v-if="layoutMode === 'horizontal'">{{ groupSubtitle(group) }}</span></h2>
+            <p v-if="layoutMode === 'horizontal'" class="group-count"><strong>{{ group.entries.length }}</strong> 条测试记录</p>
+            <nav v-if="layoutMode === 'horizontal'" class="model-filters" :aria-label="`${group.name}模型筛选`">
               <button type="button" class="model-filter" :class="{ active: selectedModels[group.id] === 'all' }" :aria-pressed="selectedModels[group.id] === 'all'" @click="selectGroupModel(group.id, 'all')">全部模型<Icon name="check" size="xs" /></button>
               <button v-for="model in group.models" :key="model" type="button" class="model-filter" :class="{ active: selectedModels[group.id] === model }" :aria-pressed="selectedModels[group.id] === model" @click="selectGroupModel(group.id, model)">{{ model }}<Icon name="check" size="xs" /></button>
             </nav>
@@ -89,6 +89,7 @@
                       <small>{{ item.status === 'running' ? '完成后会自动出现在这里' : item.status === 'failed' ? (layoutMode === 'horizontal' ? '生成失败 · 可查看其他轮次' : '等待下次成功生成') : '等待作品进入可视区域' }}</small>
                     </div>
                     <span v-if="item.round_number || item.history_count" class="round-label">第 {{ item.round_number || item.history_count }} 轮</span>
+                    <button v-if="layoutMode === 'vertical'" type="button" class="history-count" :aria-label="`${item.model_id} 生成历史`" @click="openHistory(item, $event)"><Icon name="clock" size="xs" />生成历史</button>
                     <div class="card-actions">
                       <button :disabled="!item.artwork_result_id" type="button" aria-label="放大播放" title="放大播放" @click="openArtwork(item, $event)"><Icon name="eye" size="sm" /></button>
                       <button :disabled="!item.artwork_result_id" type="button" aria-label="重新播放" title="重新播放" @click="replay(`card-${entryKey(item)}`)"><Icon name="refresh" size="sm" /></button>
@@ -103,7 +104,7 @@
                   </div>
                 </article>
               </template>
-              <div v-else class="rail-empty"><span>该模型暂无符合条件的结果</span><button class="text-button" type="button" @click="selectGroupModel(group.id, 'all')">查看本组全部结果</button></div>
+              <div v-else class="rail-empty"><span>{{ layoutMode === 'horizontal' ? '该模型暂无符合条件的结果' : '本组暂无符合条件的结果' }}</span><button v-if="layoutMode === 'horizontal'" class="text-button" type="button" @click="selectGroupModel(group.id, 'all')">查看本组全部结果</button></div>
             </div>
           </div>
         </section>
@@ -122,7 +123,20 @@
       </footer>
       <BaseDialog v-if="dialogMode && selectedEntry" :show="true" :title="dialogTitle" width="wide" :close-on-click-outside="true" @close="closeDialog">
         <div ref="dialogContent" class="dialog-content">
-          <template v-if="selectedRevision">
+          <template v-if="dialogMode === 'history'">
+            <p v-if="historyLoading" role="status">正在加载生成历史…</p>
+            <p v-else-if="historyError" role="alert">{{ historyError }} <button type="button" class="text-button" @click="loadHistory(selectedEntry)">重试</button></p>
+            <p v-else-if="!history.length">暂无生成记录</p>
+            <ul v-else class="history-list">
+              <li v-for="revision in history" :key="revision.id">
+                <time>{{ formatTimestamp(revision.finished_at) }}</time>
+                <span>{{ previewStatusText(revision.status) }} · {{ formatDuration(revision.latency_ms) }}</span>
+                <button v-if="revision.status === 'success'" class="text-button" type="button" @click="selectedRevision = revision; dialogMode = 'artwork'">查看作品</button>
+              </li>
+            </ul>
+          </template>
+          <template v-else-if="selectedRevision">
+            <button v-if="history.length" type="button" class="text-button" @click="dialogMode = 'history'; selectedRevision = null">返回生成历史</button>
             <div class="enlarged-art"><PelicanLazyArtwork interactive :result-id="selectedRevision.id" :replay-key="replayVersions[`large-${selectedRevision.id}`] ?? 0" /></div>
             <div class="artwork-actions"><span class="success">● 成功作品 · {{ formatDuration(selectedRevision.latency_ms) }}</span><button type="button" @click="replay(`large-${selectedRevision.id}`)">重新播放</button></div>
           </template>
@@ -144,7 +158,7 @@ import PelicanPlansPanel from '@/components/pelican/PelicanPlansPanel.vue'
 import PelicanReferenceScores from '@/components/pelican/PelicanReferenceScores.vue'
 import PelicanReferenceSettings from '@/components/pelican/PelicanReferenceSettings.vue'
 import PelicanGroupOrderSettings from '@/components/pelican/PelicanGroupOrderSettings.vue'
-import { buildPelicanListParams, cleanupPelicanPlan, createPelicanPlan, deletePelicanPlan, getPelicanTestSettings, getPelicanReferenceScores, getPelicanReferenceCatalog, listPelicanPlans, listPelicanTests, resumePelicanPlan, runPelicanPlan, updatePelicanPlan, updatePelicanTestSettings, type PelicanEntry, type PelicanPlan, type PelicanPlanInput, type PelicanResult, type PelicanTestSettings, type PelicanReferenceScores as ReferenceScores, type PelicanReferenceCatalog, type PelicanReferenceSettings as ReferenceSettings } from '@/api/pelicanTests'
+import { buildPelicanListParams, cleanupPelicanPlan, createPelicanPlan, deletePelicanPlan, getPelicanTestSettings, getPelicanReferenceScores, getPelicanReferenceCatalog, listPelicanHistory, listPelicanPlans, listPelicanTests, resumePelicanPlan, runPelicanPlan, updatePelicanPlan, updatePelicanTestSettings, type PelicanEntry, type PelicanPlan, type PelicanPlanInput, type PelicanResult, type PelicanTestSettings, type PelicanReferenceScores as ReferenceScores, type PelicanReferenceCatalog, type PelicanReferenceSettings as ReferenceSettings } from '@/api/pelicanTests'
 import { getAll as getAllAdminGroups } from '@/api/admin/groups'
 import { useAuthStore } from '@/stores/auth'
 import { usePelicanMetadataStore } from '@/stores/pelicanMetadata'
@@ -171,7 +185,10 @@ const pageSize = ref(24)
 const refreshSeconds = ref(0)
 const refreshedAt = ref(formatNow())
 const replayVersions = ref<Record<string, number>>({})
-const dialogMode = ref<'artwork' | null>(null)
+const dialogMode = ref<'history' | 'artwork' | null>(null)
+const history = ref<PelicanResult[]>([])
+const historyLoading = ref(false)
+const historyError = ref('')
 const selectedEntry = ref<PelicanEntry | null>(null)
 const selectedRevision = ref<PelicanResult | null>(null)
 const dialogContent = ref<HTMLElement | null>(null)
@@ -290,12 +307,12 @@ async function loadReferenceCatalog(): Promise<void> {
   } finally { if (!disposed && version === referenceCatalogVersion) referenceCatalogLoading.value = false }
 }
 
-const hasFilters = computed(() => groupFilter.value !== '' || searchQuery.value !== '' || statusFilter.value !== 'all' || Object.values(selectedModels.value).some(model => model !== 'all'))
+const hasFilters = computed(() => groupFilter.value !== '' || searchQuery.value !== '' || statusFilter.value !== 'all' || (layoutMode.value === 'horizontal' && Object.values(selectedModels.value).some(model => model !== 'all')))
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 function entryKey(entry: PelicanEntry): string {
   return `${entry.plan_id}-${entry.group_id}-${entry.model_id}-${entry.result_id || `running-${entry.round_number}`}`
 }
-const dialogTitle = computed(() => `${selectedEntry.value?.group_name} · ${selectedEntry.value?.model_id} · 计划 #${selectedEntry.value?.plan_id} · 放大播放`)
+const dialogTitle = computed(() => `${selectedEntry.value?.group_name} · ${selectedEntry.value?.model_id} · 计划 #${selectedEntry.value?.plan_id} · ${dialogMode.value === 'history' ? '生成历史' : '放大播放'}`)
 const galleryGroups = computed(() => {
   const grouped = new Map<number, { id: number; name: string; platform?: string; entries: PelicanEntry[]; models: string[] }>()
   for (const entry of items.value) {
@@ -327,7 +344,7 @@ const visibleGalleryGroups = computed(() => {
   return galleryGroups.value
     .map(group => {
       const groupMatches = !query || group.name.toLowerCase().includes(query) || group.models.some(model => model.toLowerCase().includes(query))
-      const selectedModel = selectedModels.value[group.id] || 'all'
+      const selectedModel = layoutMode.value === 'horizontal' ? selectedModels.value[group.id] || 'all' : 'all'
       const modelEntries = layoutMode.value === 'vertical' ? latestModelEntries(group.entries) : group.entries
       const entries = modelEntries.filter(entry => {
         const matchesModel = selectedModel === 'all' || entry.model_id === selectedModel
@@ -504,6 +521,26 @@ async function refresh({ resetView = false }: { resetView?: boolean } = {}): Pro
 }
 function clearFilters(): void { groupFilter.value = ''; searchQuery.value = ''; statusFilter.value = 'all'; selectedModels.value = {} }
 function replay(id: string): void { replayVersions.value[id] = (replayVersions.value[id] ?? 0) + 1 }
+function openHistory(entry: PelicanEntry, event: MouseEvent): void {
+  opener = event.currentTarget as HTMLElement
+  selectedEntry.value = entry
+  selectedRevision.value = null
+  dialogMode.value = 'history'
+  void loadHistory(entry)
+}
+async function loadHistory(entry: PelicanEntry): Promise<void> {
+  const version = ++dialogRequestVersion
+  dialogAbort?.abort(); dialogAbort = new AbortController()
+  history.value = []; historyLoading.value = true; historyError.value = ''
+  try {
+    const records = await listPelicanHistory({ plan_id: entry.plan_id, model_id: entry.model_id }, dialogAbort.signal)
+    if (version === dialogRequestVersion) history.value = records.map(record => ({ ...record, html: undefined }))
+  } catch (reason) {
+    if (version === dialogRequestVersion) historyError.value = messageOf(reason)
+  } finally {
+    if (version === dialogRequestVersion) historyLoading.value = false
+  }
+}
 async function openArtwork(entry: PelicanEntry, event: MouseEvent | KeyboardEvent): Promise<void> {
   const version = ++dialogRequestVersion
   dialogAbort?.abort(); dialogAbort = new AbortController()
@@ -629,6 +666,7 @@ function isPlanRunning(plan: PelicanPlan): boolean { return Boolean(plan.running
 function closeDialog(): void {
   dialogRequestVersion++; dialogAbort?.abort()
   dialogMode.value = null
+  history.value = []; historyError.value = ''; historyLoading.value = false
   selectedRevision.value = null
   selectedEntry.value = null
   const target = opener
@@ -737,13 +775,16 @@ function focusSearch(event: KeyboardEvent): void {
 .rail::-webkit-scrollbar { height: 5px; }
 .rail::-webkit-scrollbar-thumb { background: var(--pelican-border); border-radius: 6px; }
 .rail::-webkit-scrollbar-track { background: transparent; }
-.layout-vertical .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); align-items: start; gap: 14px; padding-top: 14px; }
-.layout-vertical .group-row { display: block; padding: 12px; border: 1px solid var(--pelican-border); border-radius: 9px; background: var(--pelican-surface); }
+.layout-horizontal .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; align-items: start; }
+.layout-horizontal .rail { --rail-gap: 14px; gap: var(--rail-gap); }
+.layout-horizontal .model-artwork { box-sizing: border-box; flex: 0 0 min(100%, max(220px, calc((100% - 2 * var(--rail-gap)) / 3))); }
+@container (max-width: 800px) {
+  .layout-horizontal .gallery { grid-template-columns: minmax(0, 1fr); }
+}
+.layout-vertical .gallery { display: block; column-width: 280px; column-gap: 14px; padding-top: 14px; }
+.layout-vertical .group-row { display: inline-block; vertical-align: top; break-inside: avoid; margin-bottom: 14px; padding: 12px; border: 1px solid var(--pelican-border); border-radius: 9px; background: var(--pelican-surface); }
 .layout-vertical .group-meta { padding-top: 0; }
 .layout-vertical .group-title { padding-right: 0; overflow-wrap: anywhere; }
-.layout-vertical .group-count { position: static; margin: 6px 0 10px; }
-.layout-vertical .model-filters { flex-direction: row; flex-wrap: wrap; gap: 5px; margin: 0 0 12px; overflow: visible; }
-.layout-vertical .model-filter { width: auto; max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .layout-vertical .rail { flex-direction: column; overflow: visible; padding: 0; scroll-snap-type: none; }
 .layout-vertical .model-artwork { width: 100%; flex: 0 0 auto; }
 .model-artwork.result-card { overflow: hidden; border: 1px solid var(--pelican-border); border-radius: 9px; background: var(--pelican-surface); scroll-snap-align: start; box-shadow: var(--console-shadow, none); transition: border-color .18s, box-shadow .18s; }
@@ -770,6 +811,10 @@ function focusSearch(event: KeyboardEvent): void {
 .status.failed { color: #b56d59; }
 .status.running { color: var(--pelican-accent); }
 .status.skipped { color: var(--pelican-muted); }
+.history-count { position: absolute; z-index: 2; top: 9px; right: 9px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid var(--pelican-border); border-radius: 4px; background: var(--pelican-surface); color: var(--pelican-text); font-size: 10px; cursor: pointer; }
+.history-list { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.history-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--pelican-border); }
+.history-list button { margin-left: auto; }
 .round-label { position: absolute; z-index: 2; top: 9px; left: 9px; max-width: calc(100% - 18px); overflow: hidden; border: 1px solid var(--pelican-border); border-radius: 4px; padding: 1px 5px; background: color-mix(in srgb, var(--pelican-surface) 88%, transparent); color: var(--pelican-text); font-size: 9px; line-height: 1.5; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; backdrop-filter: blur(6px); }
 .card-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 5px; border-top: 1px solid var(--pelican-border); padding-top: 4px; color: var(--pelican-muted); font-size: 9px; font-variant-numeric: tabular-nums; }
 .card-footer time { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
