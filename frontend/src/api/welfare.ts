@@ -5,7 +5,10 @@ import type {
   WelfareFirstRechargeBonusClaimResponse,
   WelfareMilestoneClaimResponse,
   WelfareNewUserTrialRewardClaimResponse,
-  WelfareOverview
+  WelfareOverview,
+  WelfareRechargeDrawEntry,
+  WelfareRechargeDrawParams,
+  WelfareRechargeDrawRound
 } from '@/types'
 
 export type {
@@ -54,8 +57,27 @@ export async function claimWelfareFirstRechargeBonus(): Promise<WelfareFirstRech
   return data
 }
 
+async function joinRechargeDraw(roundId: number): Promise<WelfareRechargeDrawEntry> {
+  const { data } = await apiClient.post<WelfareRechargeDrawEntry>(`/user/welfare/recharge-draw/rounds/${roundId}/join`)
+  return data
+}
+
+const adminDrawRoundsPath = '/admin/welfare/recharge-draw/rounds'
+
+export const adminRechargeDrawAPI = {
+  async listRounds(): Promise<WelfareRechargeDrawRound[]> {
+    const { data } = await apiClient.get<WelfareRechargeDrawRound[]>(adminDrawRoundsPath)
+    return data
+  },
+  async openRound(params: WelfareRechargeDrawParams): Promise<WelfareRechargeDrawRound> {
+    const { data } = await apiClient.post<WelfareRechargeDrawRound>(adminDrawRoundsPath, params)
+    return data
+  }
+}
+
 export const welfareAPI = {
   getWelfareOverview,
+  joinRechargeDraw,
   getWelfareDailyCheckin,
   claimWelfareDailyCheckin,
   claimWelfareDailyCheckinMilestone,

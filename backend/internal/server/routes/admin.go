@@ -84,6 +84,10 @@ func RegisterAdminRoutes(
 
 		// 系统设置
 		registerSettingsRoutes(admin, h)
+		if h.Welfare != nil {
+			admin.GET("/welfare/recharge-draw/rounds", h.Welfare.ListRechargeDrawRounds)
+			admin.POST("/welfare/recharge-draw/rounds", h.Welfare.OpenRechargeDrawRound)
+		}
 
 		// 数据管理
 		registerDataManagementRoutes(admin, h, stepUpAuth)

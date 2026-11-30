@@ -625,6 +625,7 @@ export interface SystemSettings {
 
   // Welfare feature switches and daily check-in reward settings
   welfare_enabled: boolean;
+  welfare_recharge_draw_enabled: boolean;
   welfare_daily_checkin_enabled: boolean;
   welfare_recharge_enabled: boolean;
   welfare_vip_enabled: boolean;
@@ -909,6 +910,7 @@ export interface UpdateSettingsRequest {
 
   // Welfare feature switches and daily check-in reward settings
   welfare_enabled?: boolean;
+  welfare_recharge_draw_enabled?: boolean;
   welfare_daily_checkin_enabled?: boolean;
   welfare_recharge_enabled?: boolean;
   welfare_vip_enabled?: boolean;

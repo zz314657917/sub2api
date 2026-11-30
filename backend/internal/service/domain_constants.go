@@ -468,6 +468,7 @@ const (
 
 	// Welfare system settings.
 	SettingKeyWelfareEnabled                            = "welfare_enabled"
+	SettingKeyWelfareRechargeDrawEnabled                = "welfare_recharge_draw_enabled"
 	SettingKeyWelfareDailyCheckinEnabled                = "welfare_daily_checkin_enabled"
 	SettingKeyWelfareRechargeEnabled                    = "welfare_recharge_enabled"
 	SettingKeyWelfareVIPEnabled                         = "welfare_vip_enabled"

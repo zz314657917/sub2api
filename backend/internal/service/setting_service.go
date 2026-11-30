@@ -2394,6 +2394,7 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 		settings.WelfareFirstRechargeBonusValidDays = 0
 	}
 	updates[SettingKeyWelfareEnabled] = strconv.FormatBool(settings.WelfareEnabled)
+	updates[SettingKeyWelfareRechargeDrawEnabled] = strconv.FormatBool(settings.WelfareRechargeDrawEnabled)
 	updates[SettingKeyWelfareDailyCheckinEnabled] = strconv.FormatBool(settings.WelfareDailyCheckinEnabled)
 	updates[SettingKeyWelfareRechargeEnabled] = strconv.FormatBool(settings.WelfareRechargeEnabled)
 	updates[SettingKeyWelfareVIPEnabled] = strconv.FormatBool(settings.WelfareVIPEnabled)
@@ -3680,6 +3681,7 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyLeaderboardDailyRewardRank3Amount:         "0",
 		SettingKeyLeaderboardMinAccountAgeDays:              strconv.Itoa(LeaderboardMinimumAccountAgeDaysDefault),
 		SettingKeyWelfareEnabled:                            "false",
+		SettingKeyWelfareRechargeDrawEnabled:                "false",
 		SettingKeyWelfareDailyCheckinEnabled:                "false",
 		SettingKeyWelfareRechargeEnabled:                    "false",
 		SettingKeyWelfareVIPEnabled:                         "false",
@@ -4206,6 +4208,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.LeaderboardMinAccountAgeDays = parseLeaderboardMinimumAccountAgeDays(settings[SettingKeyLeaderboardMinAccountAgeDays])
 
 	result.WelfareEnabled = settings[SettingKeyWelfareEnabled] == "true"
+	result.WelfareRechargeDrawEnabled = settings[SettingKeyWelfareRechargeDrawEnabled] == "true"
 	result.WelfareDailyCheckinEnabled = settings[SettingKeyWelfareDailyCheckinEnabled] == "true"
 	result.WelfareRechargeEnabled = settings[SettingKeyWelfareRechargeEnabled] == "true"
 	result.WelfareVIPEnabled = settings[SettingKeyWelfareVIPEnabled] == "true"

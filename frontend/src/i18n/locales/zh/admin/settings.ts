@@ -62,7 +62,7 @@ export default {
           enabled: '启用福利系统',
           enabledHint: '关闭后用户端福利入口隐藏，所有福利领取接口拒绝访问。',
           dailyEnabled: '启用每日签到福利',
-          dailyEnabledHint: '开启后用户每天可随机领取一次抵用券，连续签到达标后可领取大奖。',
+          dailyEnabledHint: '开启后每日签到和连续签到奖励均发放到用户的普通积分余额。',
           newUserTrialEnabled: '启用新手试用',
           newUserTrialEnabledHint: '允许符合条件的新用户在账户积分为 0 时使用一小段 API 专用试用预算。',
           newUserTrial: '新手试用',

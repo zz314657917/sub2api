@@ -5703,6 +5703,57 @@
               <Toggle v-model="form.welfare_enabled" />
             </div>
 
+            <section class="space-y-4 rounded-md border border-gray-200 p-4 dark:border-dark-700">
+              <div class="flex items-start justify-between gap-4">
+                <div>
+                  <h3 class="text-sm font-medium">{{ t('welfare.draw.enable') }}</h3>
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('welfare.draw.enableHint') }}</p>
+                </div>
+                <Toggle v-model="form.welfare_recharge_draw_enabled" :aria-label="t('welfare.draw.enable')" />
+              </div>
+              <div v-if="form.welfare_recharge_draw_enabled" class="space-y-3">
+                <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  <label class="text-sm">{{ t('welfare.draw.minimumLabel') }}
+                    <input v-model.number="drawParams.minimum_net_recharge" class="input mt-1" type="number" min="0.01" max="1000000000" step="0.01" />
+                  </label>
+                  <label class="text-sm">{{ t('welfare.draw.capacity') }}
+                    <input v-model.number="drawParams.capacity" class="input mt-1" type="number" min="1" max="1000" step="1" />
+                  </label>
+                  <label class="text-sm">{{ t('welfare.draw.winners') }}
+                    <input v-model.number="drawParams.winner_count" class="input mt-1" type="number" min="1" :max="drawParams.capacity" step="1" />
+                  </label>
+                  <label class="text-sm">{{ t('welfare.draw.reward') }}
+                    <input v-model.number="drawParams.reward_amount" class="input mt-1" type="number" min="0.01" max="10000" step="0.01" />
+                  </label>
+                </div>
+                <div class="flex items-center justify-between gap-4">
+                  <span class="text-sm">{{ t('welfare.draw.spendEnable') }}</span>
+                  <Toggle v-model="drawSpendEnabled" :aria-label="t('welfare.draw.spendEnable')" />
+                </div>
+                <label v-if="drawSpendEnabled" class="block text-sm sm:max-w-xs">{{ t('welfare.draw.spendLabel') }}
+                  <input v-model.number="drawSpendMinimum" class="input mt-1" type="number" min="0.01" max="1000000000" step="0.01" />
+                </label>
+                <p class="text-sm">{{ t('welfare.draw.total', { amount: drawTotal }) }}</p>
+                <p v-if="!drawSavedEnabled" class="text-xs text-gray-500 dark:text-gray-400">{{ t('welfare.draw.saveFirst') }}</p>
+                <button type="button" class="btn btn-primary" :disabled="!canOpenDrawRound" @click="openDrawRound">{{ t('welfare.draw.open') }}</button>
+              </div>
+              <div class="flex items-center justify-between gap-4">
+                <h4 class="text-sm font-semibold">{{ t('welfare.draw.rounds') }}</h4>
+                <button type="button" class="btn btn-secondary" :disabled="drawLoading" @click="loadDrawRounds">{{ t('common.refresh') }}</button>
+              </div>
+              <p v-if="drawAdminError" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ drawAdminError }}</p>
+              <ul v-if="drawRounds.length" class="space-y-2 text-sm">
+                <li v-for="round in drawRounds" :key="round.id" class="rounded bg-gray-50 p-2 dark:bg-dark-800">
+                  {{ t('welfare.draw.progress', { id: round.id, count: round.joined_count, capacity: round.capacity }) }} ·
+                  {{ t(round.settled_at ? 'welfare.draw.settledStatus' : 'welfare.draw.openStatus') }} ·
+                  {{ t('welfare.draw.minimumValue', { minimum: round.minimum_net_recharge }) }} ·
+                  <template v-if="round.minimum_yesterday_spend != null">{{ t('welfare.draw.spendValue', { minimum: round.minimum_yesterday_spend }) }} ·</template>
+                  {{ t('welfare.draw.total', { amount: (round.winner_count * round.reward_amount).toFixed(2) }) }}
+                </li>
+              </ul>
+              <p v-else-if="drawRoundsLoaded" class="text-sm">{{ t('welfare.draw.noRound') }}</p>
+            </section>
+
             <div class="grid gap-3 md:grid-cols-4">
               <div class="rounded-md bg-gray-50 p-3 dark:bg-dark-800">
                 <div class="flex items-start justify-between gap-3">
@@ -8117,6 +8168,8 @@
 import { ref, reactive, computed, onMounted, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { adminAPI } from "@/api";
+import { adminRechargeDrawAPI } from "@/api/welfare";
+import type { WelfareRechargeDrawRound } from "@/types";
 import {
   appendAuthSourceDefaultsToUpdateRequest,
   buildAuthSourceDefaultsState,
@@ -9053,6 +9106,7 @@ const form = reactive<SettingsForm>({
   account_share_channel_status_visible: true,
   external_capacity_reference_enabled: false,
   welfare_enabled: false,
+  welfare_recharge_draw_enabled: false,
   welfare_daily_checkin_enabled: false,
   welfare_vip_enabled: false,
   welfare_daily_checkin_reward_min: 0,
@@ -10332,11 +10386,72 @@ function parseTablePageSizeOptionsInput(raw: string): number[] | null {
   return deduped;
 }
 
+const drawSavedEnabled = ref(false);
+const drawParams = reactive({ capacity: 60, winner_count: 6, reward_amount: 5, minimum_net_recharge: 500 });
+const drawRounds = ref<WelfareRechargeDrawRound[]>([]);
+const drawLoading = ref(false);
+const drawRoundsLoaded = ref(false);
+const drawOpening = ref(false);
+const drawAdminError = ref('');
+const drawSpendEnabled = ref(false);
+const drawSpendMinimum = ref(10);
+const validDrawMinimum = (amount: number) => amount >= 0.01 && amount <= 1000000000 && amount === Math.round(amount * 100) / 100;
+const drawTotal = computed(() => (drawParams.winner_count * drawParams.reward_amount).toFixed(2));
+const canOpenDrawRound = computed(() => {
+  const { capacity, winner_count: winners, reward_amount: reward, minimum_net_recharge: minimum } = drawParams;
+  return drawSavedEnabled.value && form.welfare_enabled && form.welfare_recharge_draw_enabled &&
+    drawRoundsLoaded.value && !drawLoading.value && !drawOpening.value && !drawRounds.value.some(round => !round.settled_at) &&
+    Number.isInteger(capacity) && capacity >= 1 && capacity <= 1000 &&
+    Number.isInteger(winners) && winners >= 1 && winners <= capacity &&
+    reward >= 0.01 && reward <= 10000 && reward === Math.round(reward * 100) / 100 &&
+    validDrawMinimum(minimum) && (!drawSpendEnabled.value || validDrawMinimum(drawSpendMinimum.value));
+});
+
+async function loadDrawRounds() {
+  if (drawLoading.value) return;
+  drawLoading.value = true;
+  drawAdminError.value = '';
+  try {
+    drawRounds.value = await adminRechargeDrawAPI.listRounds();
+    drawRoundsLoaded.value = true;
+  } catch (error) {
+    drawRoundsLoaded.value = false;
+    drawAdminError.value = extractApiErrorMessage(error, t('common.error'));
+  } finally {
+    drawLoading.value = false;
+  }
+}
+
+async function openDrawRound() {
+  if (!canOpenDrawRound.value || !window.confirm(t('welfare.draw.confirm', { amount: drawTotal.value }))) return;
+  drawOpening.value = true;
+  drawAdminError.value = '';
+  try {
+    const round = await adminRechargeDrawAPI.openRound({
+      ...drawParams,
+      ...(drawSpendEnabled.value ? { minimum_yesterday_spend: drawSpendMinimum.value } : {}),
+    });
+    drawRounds.value = [round, ...drawRounds.value].slice(0, 20);
+    drawSpendEnabled.value = false;
+    drawSpendMinimum.value = 10;
+  } catch (error) {
+    await loadDrawRounds();
+    drawAdminError.value = extractApiErrorMessage(error, t('common.error'));
+  } finally {
+    drawOpening.value = false;
+  }
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'features') void loadDrawRounds();
+}, { immediate: true });
+
 async function loadSettings() {
   loading.value = true;
   loadFailed.value = false;
   try {
     const settings = await adminAPI.settings.getSettings();
+    drawSavedEnabled.value = settings.welfare_enabled && settings.welfare_recharge_draw_enabled;
     const backendHasAffiliateApiCallRewardAmount = Object.prototype.hasOwnProperty.call(
       settings,
       "affiliate_api_call_reward_amount",
@@ -11057,6 +11172,7 @@ async function saveSettings() {
       external_capacity_reference_enabled:
         form.external_capacity_reference_enabled,
       welfare_enabled: form.welfare_enabled,
+      welfare_recharge_draw_enabled: form.welfare_recharge_draw_enabled,
       welfare_daily_checkin_enabled: form.welfare_daily_checkin_enabled,
       welfare_vip_enabled: form.welfare_vip_enabled,
       welfare_daily_checkin_reward_min: welfareDailyRewardMin,
@@ -11171,6 +11287,7 @@ async function saveSettings() {
       updated,
       "affiliate_api_call_reward_amount",
     );
+    drawSavedEnabled.value = updated.welfare_enabled && updated.welfare_recharge_draw_enabled;
     for (const [key, value] of Object.entries(updated)) {
       if (key === "openai_fast_policy_settings") continue;
       if (key === "studio_bridge_luoye_ai") continue;

@@ -214,6 +214,7 @@ type SystemSettings struct {
 
 	// Welfare system feature flags and daily check-in configuration
 	WelfareEnabled                            bool    `json:"welfare_enabled"`
+	WelfareRechargeDrawEnabled                bool    `json:"welfare_recharge_draw_enabled"`
 	WelfareDailyCheckinEnabled                bool    `json:"welfare_daily_checkin_enabled"`
 	WelfareRechargeEnabled                    bool    `json:"welfare_recharge_enabled"`
 	WelfareVIPEnabled                         bool    `json:"welfare_vip_enabled"`

@@ -1417,7 +1417,49 @@ export interface UserAccountCapacityPools {
 
 // ==================== Welfare Types ====================
 
+export interface WelfareRechargeDrawParams {
+  minimum_net_recharge?: number
+  minimum_yesterday_spend?: number
+  capacity: number
+  winner_count: number
+  reward_amount: number
+}
+
+export interface WelfareRechargeDrawRound extends WelfareRechargeDrawParams {
+  minimum_net_recharge: number
+  id: number
+  joined_count: number
+  opened_at: string
+  settled_at?: string
+}
+
+export interface WelfareRechargeDrawEntry {
+  round_id: number
+  minimum_net_recharge: number
+  joined_at: string
+  settled_at?: string
+  reward_amount: number
+}
+
+export interface WelfareRechargeDraw {
+  recent_winners: { round_id: number; reward_amount: number }[]
+  my_wins: WelfareRechargeDrawEntry[]
+  participation_count: number
+  win_count: number
+  minimum?: number
+  net_recharge: number
+  recharge_eligible?: boolean
+  yesterday_spend?: string
+  yesterday_spend_eligible?: boolean
+  eligible: boolean
+  round?: WelfareRechargeDrawRound
+  entry?: WelfareRechargeDrawEntry
+  history: WelfareRechargeDrawEntry[]
+}
+
 export interface WelfareOverview {
+  lifetime_reward_points?: number
+  recharge_draw?: WelfareRechargeDraw
   enabled: boolean
   modules: {
     daily_checkin: boolean

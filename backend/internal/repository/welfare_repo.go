@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -172,6 +173,42 @@ func (r *welfareRepository) CreateDailyCheckin(ctx context.Context, record *serv
 	return rows.Err()
 }
 
+// LifetimeWelfareRewardPoints counts each credited audit ID once. For unmarked
+// check-ins, only linked claims predating voucher schema installation can be
+// proven to predate the voucher writer. A missing voucher alone is not proof.
+func (r *welfareRepository) LifetimeWelfareRewardPoints(ctx context.Context, userID int64) (float64, error) {
+	exec, err := r.rechargeDrawExecutor(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var total float64
+	err = scanSingleRow(ctx, exec, `
+		WITH claims AS (
+			SELECT id, redeem_code_id, reward_medium, created_at, $4::text AS kind FROM welfare_daily_checkins WHERE user_id=$1
+			UNION ALL
+			SELECT id, redeem_code_id, reward_medium, created_at, $5::text FROM welfare_daily_checkin_milestone_claims WHERE user_id=$1
+		)
+		SELECT COALESCE(SUM(rc.value),0) FROM redeem_codes rc
+		WHERE rc.used_by=$1 AND rc.status='used' AND rc.used_at IS NOT NULL AND rc.value>0
+		AND (
+			(rc.type=$2 AND rc.code=$6) OR (rc.type=$3 AND rc.code=$7)
+			OR (rc.type='welfare_draw_reward' AND EXISTS (
+				SELECT 1 FROM welfare_recharge_draw_entries e JOIN welfare_recharge_draw_rounds r ON r.id=e.round_id
+				WHERE e.user_id=$1 AND e.reward_redeem_code_id=rc.id AND r.settled_at IS NOT NULL
+			))
+			OR EXISTS (
+				SELECT 1 FROM claims c WHERE c.redeem_code_id=rc.id AND c.kind=rc.type
+				AND (c.reward_medium='balance' OR (c.reward_medium IS NULL
+					AND GREATEST(c.created_at, rc.used_at) < (SELECT applied_at FROM schema_migrations WHERE filename='182_welfare_vouchers.sql')))
+				AND NOT EXISTS (SELECT 1 FROM welfare_vouchers v WHERE v.redeem_code_id=rc.id OR (v.source_type=c.kind AND v.source_id=c.id))
+				AND NOT EXISTS (SELECT 1 FROM welfare_voucher_ledger l WHERE l.user_id=$1 AND l.operation='grant' AND l.operation_type=c.kind AND l.operation_key=c.id::text)
+			)
+		)`, []any{userID, service.RedeemTypeNewUserReward, service.RedeemTypeFirstRechargeBonus,
+		service.RedeemTypeDailyCheckin, service.RedeemTypeCheckinMilestone,
+		"NUTR" + strings.ToUpper(strconv.FormatInt(userID, 36)), "FRB" + strings.ToUpper(strconv.FormatInt(userID, 36))}, &total)
+	return total, err
+}
+
 func (r *welfareRepository) AttachDailyCheckinRedeemCode(ctx context.Context, claimID, redeemCodeID int64) error {
 	exec, err := r.executor(ctx)
 	if err != nil {
@@ -179,7 +216,7 @@ func (r *welfareRepository) AttachDailyCheckinRedeemCode(ctx context.Context, cl
 	}
 	result, err := exec.ExecContext(ctx, `
 		UPDATE welfare_daily_checkins
-		SET redeem_code_id = $2
+		SET redeem_code_id = $2, reward_medium = 'balance'
 		WHERE id = $1
 	`, claimID, redeemCodeID)
 	if err != nil {
@@ -292,7 +329,7 @@ func (r *welfareRepository) AttachDailyCheckinMilestoneRedeemCode(ctx context.Co
 	}
 	result, err := exec.ExecContext(ctx, `
 		UPDATE welfare_daily_checkin_milestone_claims
-		SET redeem_code_id = $2
+		SET redeem_code_id = $2, reward_medium = 'balance'
 		WHERE id = $1
 	`, claimID, redeemCodeID)
 	if err != nil {

@@ -106,6 +106,7 @@ func RegisterUserRoutes(
 			welfare := user.Group("/welfare")
 			{
 				welfare.GET("/overview", h.Welfare.GetOverview)
+				welfare.POST("/recharge-draw/rounds/:round_id/join", h.Welfare.JoinRechargeDrawRound)
 				welfare.GET("/daily-checkin", h.Welfare.GetDailyCheckin)
 				welfare.POST("/daily-checkin/claim", h.Welfare.ClaimDailyCheckin)
 				welfare.POST("/daily-checkin/milestones/:day/claim", h.Welfare.ClaimDailyCheckinMilestone)

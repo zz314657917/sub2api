@@ -1,7 +1,12 @@
 <template>
   <AppLayout>
-    <div class="space-y-6">
-      <div class="flex justify-end">
+    <div class="mx-auto w-full max-w-[96rem] space-y-5">
+      <div :class="overview?.enabled && !error ? 'card flex items-center justify-between gap-4 px-5 py-4 sm:px-6' : 'flex justify-end'">
+        <div v-if="overview?.enabled && !error" class="min-w-0">
+          <h2 class="text-sm font-semibold text-gray-700 dark:text-gray-200">{{ t('welfare.lifetimePoints') }}</h2>
+          <p data-testid="welfare-lifetime-points" class="my-1 text-2xl font-bold tabular-nums">{{ overview.lifetime_reward_points == null ? '—' : formatAmount(overview.lifetime_reward_points) }}</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('welfare.lifetimeHint') }}</p>
+        </div>
         <button class="btn btn-secondary h-10 shrink-0" type="button" :disabled="loading" @click="loadOverview">
           {{ t('common.refresh') }}
         </button>
@@ -26,23 +31,90 @@
       </div>
 
       <template v-else-if="overview">
-        <section v-if="walletVisible" class="grid gap-3 sm:grid-cols-3">
-          <div class="rounded-md border border-gray-100 bg-white px-4 py-3 dark:border-dark-700 dark:bg-dark-800">
-            <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('welfare.wallet.voucher') }}</p>
-            <p class="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{{ formatAmount(wallet?.voucher_available) }}</p>
-          </div>
-          <div class="rounded-md border border-gray-100 bg-white px-4 py-3 dark:border-dark-700 dark:bg-dark-800">
-            <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('welfare.wallet.balance') }}</p>
-            <p class="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{{ formatAmount(wallet?.balance) }}</p>
-          </div>
-          <div class="rounded-md border border-gray-100 bg-white px-4 py-3 dark:border-dark-700 dark:bg-dark-800">
-            <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('welfare.wallet.total') }}</p>
-            <p class="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{{ formatAmount(wallet?.total_available) }}</p>
-            <p v-if="walletNextExpiryText" class="mt-1 truncate text-xs text-gray-500 dark:text-gray-400" :title="walletNextExpiryText">
-              {{ t('welfare.wallet.nextExpiresAt', { time: walletNextExpiryText }) }}
-            </p>
-          </div>
-        </section>
+        <div v-if="draw" class="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <section class="card min-w-0 overflow-hidden border-t-4 border-t-primary-500 bg-gradient-to-br from-primary-50 to-white p-5 dark:from-dark-700 dark:to-dark-800 sm:p-6 lg:col-start-1 lg:row-start-1 lg:flex lg:min-h-72 lg:flex-col lg:justify-between">
+            <div class="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+              <header class="min-w-0 max-w-2xl">
+                <p v-if="draw.round" class="mb-3 text-xs font-semibold tabular-nums text-primary-700 dark:text-primary-300">
+                  {{ t('welfare.draw.numberedRound', { id: draw.round.id }) }}
+                </p>
+                <h2 class="text-2xl font-bold text-gray-900 dark:text-white sm:text-3xl">{{ t('welfare.draw.title') }}</h2>
+                <p class="mt-2 text-sm leading-relaxed text-gray-600 dark:text-gray-300">{{ draw.round ? t('welfare.draw.rules', { minimum: draw.round.minimum_net_recharge }) : t('welfare.draw.rulesWithoutRound') }}</p>
+                <template v-if="draw.round?.minimum_yesterday_spend != null">
+                  <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ t('welfare.draw.spendRule', { minimum: draw.round.minimum_yesterday_spend }) }}</p>
+                  <p v-if="draw.yesterday_spend != null" class="mt-1 break-words text-sm font-medium tabular-nums">{{ t('welfare.draw.spendAmount', { amount: draw.yesterday_spend }) }}</p>
+                </template>
+                <p v-if="draw.round" class="mt-2 text-sm font-medium">{{ t('welfare.draw.prize', { winners: draw.round.winner_count, amount: formatAmount(draw.round.reward_amount), chance: drawChance }) }}</p>
+                <p v-else class="mt-3 text-sm font-medium">{{ t('welfare.draw.noRound') }}</p>
+              </header>
+              <dl v-if="draw.round" class="flex min-w-0 flex-wrap items-end gap-x-6 gap-y-2 border-t border-primary-200 pt-4 dark:border-dark-600 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+                <div class="min-w-0">
+                  <dt class="text-xs text-gray-600 dark:text-gray-300">{{ t('welfare.draw.pool') }}</dt>
+                  <dd class="mt-1 break-words text-2xl font-bold tabular-nums text-primary-700 dark:text-primary-300 sm:text-3xl">{{ t('welfare.draw.points', { amount: formatAmount(draw.round.winner_count * draw.round.reward_amount) }) }}</dd>
+                </div>
+                <div>
+                  <dt class="text-xs text-gray-600 dark:text-gray-300">{{ t('welfare.draw.winners') }}</dt>
+                  <dd class="mt-1 text-xl font-semibold tabular-nums">{{ draw.round.winner_count }}</dd>
+                </div>
+              </dl>
+            </div>
+            <div v-if="draw.round || drawError" class="mt-5 space-y-3 border-t border-gray-200 pt-4 dark:border-dark-600">
+              <div v-if="draw.round" class="grid items-center gap-4 md:grid-cols-[minmax(0,1fr)_auto]">
+                <div class="min-w-0">
+                  <div class="mb-2 flex items-center justify-between gap-2 text-sm">
+                    <span>{{ t('welfare.draw.progressLabel') }}</span>
+                    <span class="tabular-nums">{{ draw.round.joined_count }} / {{ draw.round.capacity }}</span>
+                  </div>
+                  <div class="h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700" role="progressbar" :aria-label="t('welfare.draw.progressLabel')" :aria-valuenow="draw.round.joined_count" :aria-valuemin="0" :aria-valuemax="draw.round.capacity">
+                    <div class="h-full rounded-full bg-primary-500" :style="{ width: `${100 * draw.round.joined_count / draw.round.capacity}%` }"></div>
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div v-if="draw.round.settled_at || draw.entry?.settled_at" class="space-y-1 text-sm">
+                    <p>{{ t('welfare.draw.settled') }}</p>
+                    <p v-if="draw.entry" class="font-medium">{{ drawResult(draw.entry) }}</p>
+                  </div>
+                  <p v-else-if="draw.entry" class="text-sm font-medium">{{ t('welfare.draw.joined') }}</p>
+                  <p v-else-if="!(draw.recharge_eligible ?? draw.eligible)" class="text-sm">{{ t('welfare.draw.shortfall', { amount: formatAmount(draw.round.minimum_net_recharge - draw.net_recharge) }) }}</p>
+                  <p v-else-if="!draw.eligible" class="text-sm">{{ t('welfare.draw.spendShortfall') }}</p>
+                  <button v-else type="button" class="btn btn-primary" :disabled="joiningDraw" @click="joinDraw">
+                    {{ t(joiningDraw ? 'common.loading' : 'welfare.draw.join') }}
+                  </button>
+                </div>
+              </div>
+              <p v-if="drawError" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ drawError }}</p>
+            </div>
+          </section>
+          <section class="card order-last flex min-h-0 min-w-0 flex-col p-5 sm:p-6 lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:self-stretch">
+            <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('welfare.draw.recentWinners') }}</h2>
+            <ul v-if="draw.recent_winners.length" class="mt-4 space-y-2 lg:h-0 lg:flex-auto lg:overflow-y-auto">
+              <li v-for="(winner, index) in draw.recent_winners" :key="index" class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 px-3 py-2.5 text-sm dark:bg-dark-700">
+                <span>{{ t('welfare.draw.anonymousWinner') }} <span class="text-gray-500 dark:text-gray-300">{{ t('welfare.draw.numberedRound', { id: winner.round_id }) }}</span></span>
+                <span class="font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">+{{ t('welfare.draw.points', { amount: formatAmount(winner.reward_amount) }) }}</span>
+              </li>
+            </ul>
+            <p v-else class="mt-4 text-sm text-gray-500 dark:text-gray-400">{{ t('welfare.draw.noRecentWinners') }}</p>
+          </section>
+          <section class="card min-w-0 p-5 sm:p-6 lg:col-start-1 lg:row-start-2 lg:min-h-40">
+            <header class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('welfare.draw.myWins') }}</h2>
+              <div class="flex flex-wrap gap-2 text-xs tabular-nums">
+                <span class="rounded-full bg-gray-100 px-3 py-1 dark:bg-dark-700">{{ t('welfare.draw.participationCount', { count: draw.participation_count }) }}</span>
+                <span class="rounded-full bg-emerald-50 px-3 py-1 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">{{ t('welfare.draw.winCount', { count: draw.win_count }) }}</span>
+              </div>
+            </header>
+            <ul v-if="draw.my_wins.length" class="mt-3 divide-y divide-gray-100 dark:divide-dark-700 lg:max-h-60 lg:overflow-y-auto">
+              <li v-for="entry in draw.my_wins" :key="entry.round_id" class="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                <div>
+                  <p class="font-medium">{{ t('welfare.draw.numberedRound', { id: entry.round_id }) }}</p>
+                  <p class="text-xs text-gray-500 dark:text-gray-400">{{ formatDateTime(entry.settled_at) }} · {{ t('welfare.draw.minimumValue', { minimum: entry.minimum_net_recharge }) }}</p>
+                </div>
+                <p class="font-medium text-emerald-700 dark:text-emerald-400">{{ t('welfare.draw.won', { amount: formatAmount(entry.reward_amount) }) }}</p>
+              </li>
+            </ul>
+            <p v-else class="mt-4 text-sm text-gray-500 dark:text-gray-400">{{ t('welfare.draw.noMyWins') }}</p>
+          </section>
+        </div>
 
         <section v-if="trial && trial.enabled" class="card p-5">
           <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -254,7 +326,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { welfareAPI } from '@/api/welfare'
 import { useWelfareStore } from '@/stores/welfare'
-import type { WelfareDailyCheckin, WelfareDailyCheckinMilestone, WelfareNewUserTrial, WelfareOverview, WelfareVoucherWallet } from '@/types'
+import type { WelfareDailyCheckin, WelfareDailyCheckinMilestone, WelfareNewUserTrial, WelfareOverview, WelfareRechargeDrawEntry } from '@/types'
 import { formatCreditAmount } from '@/utils/credits'
 
 const { t } = useI18n()
@@ -262,6 +334,35 @@ const router = useRouter()
 const welfareStore = useWelfareStore()
 
 const overview = computed<WelfareOverview | null>(() => welfareStore.overview)
+const draw = computed(() => overview.value?.recharge_draw)
+const joiningDraw = ref(false)
+const drawError = ref('')
+const drawChance = computed(() => {
+  const round = draw.value?.round
+  return round ? new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 }).format(round.winner_count / round.capacity) : ''
+})
+
+function drawResult(entry: WelfareRechargeDrawEntry): string {
+  if (!entry.settled_at) return t('welfare.draw.joined')
+  if (entry.reward_amount > 0) return t('welfare.draw.won', { amount: entry.reward_amount })
+  return t('welfare.draw.lost')
+}
+
+async function joinDraw(): Promise<void> {
+  const current = draw.value
+  if (!current?.round || current.round.settled_at || current.entry || !current.eligible || joiningDraw.value) return
+  joiningDraw.value = true
+  drawError.value = ''
+  try {
+    await welfareAPI.joinRechargeDraw(current.round.id)
+    await loadOverview()
+  } catch (err) {
+    await loadOverview()
+    drawError.value = extractErrorMessage(err, t('welfare.draw.joinFailed'))
+  } finally {
+    joiningDraw.value = false
+  }
+}
 const loading = ref(false)
 const error = ref('')
 const claimError = ref('')
@@ -271,10 +372,11 @@ const claimingMilestoneDay = ref<number | null>(null)
 const claimingTrialReward = ref(false)
 
 const daily = computed(() => overview.value?.daily_checkin ?? null)
-const trial = computed(() => overview.value?.new_user_trial ?? null)
-const wallet = computed<WelfareVoucherWallet | null>(() => overview.value?.voucher_wallet ?? null)
-const walletVisible = computed(() => Boolean(wallet.value && (wallet.value.voucher_available > 0 || wallet.value.balance > 0)))
-const hasVisibleModule = computed(() => Boolean(walletVisible.value || trial.value?.enabled || daily.value?.enabled))
+const trial = computed(() => {
+  const state = overview.value?.new_user_trial
+  return state?.success_reward_claimed ? null : state ?? null
+})
+const hasVisibleModule = computed(() => Boolean(draw.value || trial.value?.enabled || daily.value?.enabled))
 
 const checkedDateSet = computed(() => new Set(daily.value?.checkin_dates ?? []))
 
@@ -400,8 +502,6 @@ const trialStatusClass = computed(() => {
   return 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'
 })
 
-const walletNextExpiryText = computed(() => formatDateTime(wallet.value?.next_expires_at))
-
 function formatAmount(value: number | null | undefined): string {
   return formatCreditAmount(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
@@ -507,6 +607,7 @@ async function claimDaily(): Promise<void> {
   try {
     const result = await welfareAPI.claimWelfareDailyCheckin()
     updateDaily(result.daily_checkin)
+    await loadOverview()
   } catch (err) {
     claimError.value = extractErrorMessage(err, t('welfare.daily.claimFailed'))
   } finally {
@@ -523,6 +624,7 @@ async function claimMilestone(day: number): Promise<void> {
   try {
     const result = await welfareAPI.claimWelfareDailyCheckinMilestone(day)
     updateDaily(result.daily_checkin)
+    await loadOverview()
   } catch (err) {
     claimError.value = extractErrorMessage(err, t('welfare.milestones.claimFailed'))
   } finally {
@@ -537,6 +639,7 @@ async function claimTrialReward(): Promise<void> {
   try {
     const result = await welfareAPI.claimWelfareNewUserTrialReward()
     updateTrial(result.new_user_trial)
+    await loadOverview()
   } catch (err) {
     trialClaimError.value = extractErrorMessage(err, t('welfare.trial.rewardClaimFailed'))
   } finally {

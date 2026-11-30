@@ -335,6 +335,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		LeaderboardDailyRewardRank3Amount:         settings.LeaderboardDailyRewardRank3Amount,
 		LeaderboardMinAccountAgeDays:              settings.LeaderboardMinAccountAgeDays,
 		WelfareEnabled:                            settings.WelfareEnabled,
+		WelfareRechargeDrawEnabled:                settings.WelfareRechargeDrawEnabled,
 		WelfareDailyCheckinEnabled:                settings.WelfareDailyCheckinEnabled,
 		WelfareRechargeEnabled:                    settings.WelfareRechargeEnabled,
 		WelfareVIPEnabled:                         settings.WelfareVIPEnabled,
@@ -788,6 +789,7 @@ type UpdateSettingsRequest struct {
 	LeaderboardMinAccountAgeDays             *int     `json:"leaderboard_min_account_age_days"`
 
 	WelfareEnabled                            *bool    `json:"welfare_enabled"`
+	WelfareRechargeDrawEnabled                *bool    `json:"welfare_recharge_draw_enabled"`
 	WelfareDailyCheckinEnabled                *bool    `json:"welfare_daily_checkin_enabled"`
 	WelfareRechargeEnabled                    *bool    `json:"welfare_recharge_enabled"`
 	WelfareVIPEnabled                         *bool    `json:"welfare_vip_enabled"`
@@ -2075,6 +2077,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		LeaderboardDailyRewardRank2Amount:        float64ValueOrDefault(req.LeaderboardDailyRewardRank2Amount, previousSettings.LeaderboardDailyRewardRank2Amount),
 		LeaderboardDailyRewardRank3Amount:        float64ValueOrDefault(req.LeaderboardDailyRewardRank3Amount, previousSettings.LeaderboardDailyRewardRank3Amount),
 		LeaderboardMinAccountAgeDays:             intValueOrDefault(req.LeaderboardMinAccountAgeDays, previousSettings.LeaderboardMinAccountAgeDays),
+		WelfareRechargeDrawEnabled: func() bool {
+			if req.WelfareRechargeDrawEnabled != nil {
+				return *req.WelfareRechargeDrawEnabled
+			}
+			return previousSettings.WelfareRechargeDrawEnabled
+		}(),
 		WelfareEnabled: func() bool {
 			if req.WelfareEnabled != nil {
 				return *req.WelfareEnabled
@@ -2505,6 +2513,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		LeaderboardDailyRewardRank3Amount:         updatedSettings.LeaderboardDailyRewardRank3Amount,
 		LeaderboardMinAccountAgeDays:              updatedSettings.LeaderboardMinAccountAgeDays,
 		WelfareEnabled:                            updatedSettings.WelfareEnabled,
+		WelfareRechargeDrawEnabled:                updatedSettings.WelfareRechargeDrawEnabled,
 		WelfareDailyCheckinEnabled:                updatedSettings.WelfareDailyCheckinEnabled,
 		WelfareRechargeEnabled:                    updatedSettings.WelfareRechargeEnabled,
 		WelfareVIPEnabled:                         updatedSettings.WelfareVIPEnabled,
@@ -3059,6 +3068,9 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	}
 	if before.LeaderboardMinAccountAgeDays != after.LeaderboardMinAccountAgeDays {
 		changed = append(changed, "leaderboard_min_account_age_days")
+	}
+	if before.WelfareRechargeDrawEnabled != after.WelfareRechargeDrawEnabled {
+		changed = append(changed, "welfare_recharge_draw_enabled")
 	}
 	if before.WelfareEnabled != after.WelfareEnabled {
 		changed = append(changed, "welfare_enabled")

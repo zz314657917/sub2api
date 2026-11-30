@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	"github.com/DATA-DOG/go-sqlmock"
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	apptimezone "github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/stretchr/testify/require"
@@ -490,7 +493,32 @@ func TestWelfareDailyCheckinMonthlyStreakResetsAtMonthBoundary(t *testing.T) {
 	require.Empty(t, got.CheckinDates)
 }
 
-func TestClaimWelfareDailyCheckinGrantsVoucherAndAuditRecord(t *testing.T) {
+func welfareClaimTx(t *testing.T) (context.Context, func()) {
+	t.Helper()
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	mock.ExpectBegin()
+	ctx := context.Background()
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	tx, err := client.Tx(ctx)
+	require.NoError(t, err)
+	committed := false
+	t.Cleanup(func() {
+		if !committed {
+			mock.ExpectRollback()
+			require.NoError(t, tx.Rollback())
+		}
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+	return dbent.NewTxContext(ctx, tx), func() {
+		mock.ExpectCommit()
+		require.NoError(t, tx.Commit())
+		committed = true
+	}
+}
+
+func TestClaimWelfareDailyCheckinGrantsPointsAndAuditRecord(t *testing.T) {
 	repo := &welfareRepoStub{}
 	userRepo := &welfareUserRepoStub{}
 	redeemRepo := &welfareRedeemRepoStub{}
@@ -500,24 +528,25 @@ func TestClaimWelfareDailyCheckinGrantsVoucherAndAuditRecord(t *testing.T) {
 	balanceInvalidator := &welfareBalanceInvalidatorStub{}
 	svc.billingCacheInvalidator = balanceInvalidator
 
-	got, err := svc.ClaimDailyCheckin(welfareTxContext(), 42)
+	claimCtx, commit := welfareClaimTx(t)
+	got, err := svc.ClaimDailyCheckin(claimCtx, 42)
 
 	require.NoError(t, err)
 	require.Equal(t, 1.3, got.ClaimedAmount)
 	require.Len(t, repo.createdDaily, 1)
 	require.Equal(t, "2026-05-13", repo.createdDaily[0].CheckinDate)
-	require.Empty(t, userRepo.grants)
+	require.Equal(t, []float64{1.3}, userRepo.grants)
 	require.Empty(t, userRepo.updates)
-	require.Len(t, repo.grantedVouchers, 1)
-	require.Equal(t, RedeemTypeDailyCheckin, repo.grantedVouchers[0].SourceType)
-	require.Equal(t, int64(100), repo.grantedVouchers[0].SourceID)
-	require.Equal(t, 1.3, repo.grantedVouchers[0].Amount)
+	require.Empty(t, repo.grantedVouchers)
 	require.Len(t, redeemRepo.created, 1)
 	require.Equal(t, RedeemTypeDailyCheckin, redeemRepo.created[0].Type)
 	require.Equal(t, StatusUsed, redeemRepo.created[0].Status)
 	require.Equal(t, int64(42), *redeemRepo.created[0].UsedBy)
 	require.Equal(t, int64(100), repo.attachedDailyClaimID)
 	require.Equal(t, int64(700), repo.attachedDailyRedeemID)
+	require.Empty(t, authInvalidator.userIDs)
+	require.Empty(t, balanceInvalidator.userIDs)
+	commit()
 	require.Equal(t, []int64{42}, authInvalidator.userIDs)
 	require.Equal(t, []int64{42}, balanceInvalidator.userIDs)
 }
@@ -573,13 +602,15 @@ func TestClaimWelfareDailyCheckinAllowsAccountAt24Hours(t *testing.T) {
 	svc := NewWelfareService(repo, userRepo, redeemRepo, welfareSettingRepo(true, true, 1, 1), nil, nil, nil)
 	svc.now = func() time.Time { return now }
 
-	got, err := svc.ClaimDailyCheckin(welfareTxContext(), 42)
+	claimCtx, commit := welfareClaimTx(t)
+	got, err := svc.ClaimDailyCheckin(claimCtx, 42)
 
 	require.NoError(t, err)
 	require.Equal(t, 1.0, got.ClaimedAmount)
 	require.Len(t, repo.createdDaily, 1)
-	require.Empty(t, userRepo.grants)
-	require.Len(t, repo.grantedVouchers, 1)
+	require.Equal(t, []float64{1}, userRepo.grants)
+	require.Empty(t, repo.grantedVouchers)
+	commit()
 }
 
 func TestClaimWelfareDailyCheckinUsesConfiguredMinimumAccountAgeHours(t *testing.T) {
@@ -601,11 +632,13 @@ func TestClaimWelfareDailyCheckinUsesConfiguredMinimumAccountAgeHours(t *testing
 	svc = NewWelfareService(repo, userRepo, redeemRepo, welfareSettingRepoWithDailyMinAccountAgeHours(true, true, 1, 1, 0), nil, nil, nil)
 	svc.now = func() time.Time { return now }
 
-	got, err := svc.ClaimDailyCheckin(welfareTxContext(), 42)
+	claimCtx, commit := welfareClaimTx(t)
+	got, err := svc.ClaimDailyCheckin(claimCtx, 42)
 
 	require.NoError(t, err)
 	require.Equal(t, 1.0, got.ClaimedAmount)
 	require.Len(t, repo.createdDaily, 1)
+	commit()
 }
 
 func TestClaimWelfareMilestoneRequiresReachedStreak(t *testing.T) {
@@ -622,7 +655,7 @@ func TestClaimWelfareMilestoneRequiresReachedStreak(t *testing.T) {
 	require.ErrorIs(t, err, ErrWelfareCheckinMilestoneNotClaimable)
 }
 
-func TestClaimWelfareMilestoneGrantsVoucherAndAuditRecord(t *testing.T) {
+func TestClaimWelfareMilestoneGrantsPointsAndAuditRecord(t *testing.T) {
 	repo := &welfareRepoStub{}
 	for day := 7; day >= 1; day-- {
 		repo.daily = append(repo.daily, welfareDaily(42, fmt.Sprintf("2026-05-%02d", 14-day), 1))
@@ -632,17 +665,17 @@ func TestClaimWelfareMilestoneGrantsVoucherAndAuditRecord(t *testing.T) {
 	svc := NewWelfareService(repo, userRepo, redeemRepo, welfareSettingRepo(true, true, 1, 1), nil, nil, nil)
 	svc.now = func() time.Time { return welfareTestNow(t) }
 
-	got, err := svc.ClaimDailyCheckinMilestone(welfareTxContext(), 42, 7)
+	claimCtx, commit := welfareClaimTx(t)
+	got, err := svc.ClaimDailyCheckinMilestone(claimCtx, 42, 7)
+	commit()
 
 	require.NoError(t, err)
 	require.Equal(t, 7.0, got.ClaimedAmount)
 	require.Equal(t, 7, got.Milestone.Day)
 	require.True(t, got.Milestone.Claimed)
-	require.Empty(t, userRepo.grants)
-	require.Len(t, repo.grantedVouchers, 1)
-	require.Equal(t, RedeemTypeCheckinMilestone, repo.grantedVouchers[0].SourceType)
-	require.Equal(t, int64(200), repo.grantedVouchers[0].SourceID)
-	require.Equal(t, 7.0, repo.grantedVouchers[0].Amount)
+	require.Equal(t, []float64{7}, userRepo.grants)
+	require.Empty(t, userRepo.updates)
+	require.Empty(t, repo.grantedVouchers)
 	require.Len(t, redeemRepo.created, 1)
 	require.Equal(t, RedeemTypeCheckinMilestone, redeemRepo.created[0].Type)
 	require.Equal(t, int64(200), repo.attachedMilestoneClaimID)

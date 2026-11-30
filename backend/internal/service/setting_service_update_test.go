@@ -357,6 +357,23 @@ func TestSettingService_UpdateSettings_LeaderboardDailyRewardNormalizesAmounts(t
 	require.Equal(t, "7", repo.updates[SettingKeyLeaderboardMinAccountAgeDays])
 }
 
+func TestSettingService_WelfareRechargeDrawSwitch(t *testing.T) {
+	repo := &settingUpdateRepoStub{}
+	svc := NewSettingService(repo, &config.Config{})
+	ctx := context.Background()
+	require.False(t, svc.parseSettings(nil).WelfareRechargeDrawEnabled)
+	for _, enabled := range []bool{true, false} {
+		require.NoError(t, svc.UpdateSettings(ctx, &SystemSettings{
+			WelfareEnabled:             true,
+			WelfareDailyCheckinEnabled: true,
+			WelfareRechargeDrawEnabled: enabled,
+		}))
+		settings := svc.parseSettings(repo.updates)
+		require.Equal(t, enabled, settings.WelfareRechargeDrawEnabled)
+		require.True(t, settings.WelfareDailyCheckinEnabled)
+	}
+}
+
 func TestSettingService_UpdateSettings_WelfareDailyRewardNormalizesToOneDecimal(t *testing.T) {
 	repo := &settingUpdateRepoStub{}
 	svc := NewSettingService(repo, &config.Config{})

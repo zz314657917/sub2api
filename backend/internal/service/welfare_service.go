@@ -178,12 +178,14 @@ type WelfareVoucherBalanceSummary struct {
 }
 
 type WelfareOverview struct {
-	Enabled       bool                      `json:"enabled"`
-	Modules       WelfareModules            `json:"modules"`
-	DailyCheckin  *WelfareDailyCheckinView  `json:"daily_checkin,omitempty"`
-	NewUserTrial  *WelfareNewUserTrialView  `json:"new_user_trial,omitempty"`
-	Recharge      *WelfareRechargeView      `json:"recharge,omitempty"`
-	VoucherWallet *WelfareVoucherWalletView `json:"voucher_wallet,omitempty"`
+	LifetimeRewardPoints float64                   `json:"lifetime_reward_points"`
+	Enabled              bool                      `json:"enabled"`
+	Modules              WelfareModules            `json:"modules"`
+	DailyCheckin         *WelfareDailyCheckinView  `json:"daily_checkin,omitempty"`
+	NewUserTrial         *WelfareNewUserTrialView  `json:"new_user_trial,omitempty"`
+	Recharge             *WelfareRechargeView      `json:"recharge,omitempty"`
+	VoucherWallet        *WelfareVoucherWalletView `json:"voucher_wallet,omitempty"`
+	RechargeDraw         *WelfareRechargeDrawView  `json:"recharge_draw,omitempty"`
 }
 
 type WelfareModules struct {
@@ -286,6 +288,7 @@ type welfareSettings struct {
 	DailyCheckinEnabled                bool
 	NewUserTrialEnabled                bool
 	RechargeEnabled                    bool
+	RechargeDrawEnabled                bool
 	VIPEnabled                         bool
 	RewardMin                          float64
 	RewardMax                          float64
@@ -357,6 +360,14 @@ func (s *WelfareService) GetOverview(ctx context.Context, userID int64) (*Welfar
 		return nil, err
 	}
 	overview.DailyCheckin = daily
+	if repo, ok := s.repo.(interface {
+		LifetimeWelfareRewardPoints(context.Context, int64) (float64, error)
+	}); ok {
+		overview.LifetimeRewardPoints, err = repo.LifetimeWelfareRewardPoints(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	trial, err := s.buildNewUserTrialView(ctx, userID, settings)
 	if err != nil {
 		return nil, err
@@ -372,6 +383,12 @@ func (s *WelfareService) GetOverview(ctx context.Context, userID int64) (*Welfar
 		return nil, err
 	}
 	overview.VoucherWallet = wallet
+	if settings.Enabled && settings.RechargeDrawEnabled {
+		overview.RechargeDraw, err = s.buildRechargeDrawView(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return overview, nil
 }
 
@@ -712,27 +729,21 @@ func (s *WelfareService) ClaimDailyCheckin(ctx context.Context, userID int64) (*
 	if err := s.redeemRepo.Create(claimCtx, redeemCode); err != nil {
 		return nil, fmt.Errorf("create daily check-in audit record: %w", err)
 	}
-	if err := s.grantCheckinVoucher(claimCtx, WelfareVoucherGrantInput{
-		UserID:       userID,
-		SourceType:   RedeemTypeDailyCheckin,
-		SourceID:     claim.ID,
-		Amount:       amount,
-		ExpiresAt:    welfareVoucherExpiresAt(now, settings.VoucherValidDays),
-		RedeemCodeID: &redeemCode.ID,
-	}); err != nil {
-		return nil, fmt.Errorf("grant daily check-in voucher: %w", err)
+	if err := s.grantCheckinPoints(claimCtx, userID, amount); err != nil {
+		return nil, fmt.Errorf("grant daily check-in points: %w", err)
 	}
 	if err := s.repo.AttachDailyCheckinRedeemCode(claimCtx, claim.ID, redeemCode.ID); err != nil {
 		return nil, err
 	}
 
+	s.invalidateCheckinAfterCommit(dbent.TxFromContext(claimCtx), userID)
 	if tx != nil {
 		if err := tx.Commit(); err != nil {
 			return nil, fmt.Errorf("commit daily check-in transaction: %w", err)
 		}
+	} else {
+		ctx = claimCtx
 	}
-
-	s.invalidateBalanceCaches(ctx, userID)
 	daily, err := s.buildDailyCheckinView(ctx, userID, now, settings)
 	if err != nil {
 		return nil, err
@@ -832,27 +843,21 @@ func (s *WelfareService) ClaimDailyCheckinMilestone(ctx context.Context, userID 
 	if err := s.redeemRepo.Create(claimCtx, redeemCode); err != nil {
 		return nil, fmt.Errorf("create daily check-in milestone audit record: %w", err)
 	}
-	if err := s.grantCheckinVoucher(claimCtx, WelfareVoucherGrantInput{
-		UserID:       userID,
-		SourceType:   RedeemTypeCheckinMilestone,
-		SourceID:     claim.ID,
-		Amount:       milestone.Amount,
-		ExpiresAt:    welfareVoucherExpiresAt(now, settings.VoucherValidDays),
-		RedeemCodeID: &redeemCode.ID,
-	}); err != nil {
-		return nil, fmt.Errorf("grant daily check-in milestone voucher: %w", err)
+	if err := s.grantCheckinPoints(claimCtx, userID, milestone.Amount); err != nil {
+		return nil, fmt.Errorf("grant daily check-in milestone points: %w", err)
 	}
 	if err := s.repo.AttachDailyCheckinMilestoneRedeemCode(claimCtx, claim.ID, redeemCode.ID); err != nil {
 		return nil, err
 	}
 
+	s.invalidateCheckinAfterCommit(dbent.TxFromContext(claimCtx), userID)
 	if tx != nil {
 		if err := tx.Commit(); err != nil {
 			return nil, fmt.Errorf("commit daily check-in milestone transaction: %w", err)
 		}
+	} else {
+		ctx = claimCtx
 	}
-
-	s.invalidateBalanceCaches(ctx, userID)
 	daily, err := s.buildDailyCheckinView(ctx, userID, now, settings)
 	if err != nil {
 		return nil, err
@@ -1075,11 +1080,24 @@ func (s *WelfareService) GetVoucherAvailableAmount(ctx context.Context, userID i
 	return normalizeNonNegativeFloat(summary.VoucherAvailable), nil
 }
 
-func (s *WelfareService) grantCheckinVoucher(ctx context.Context, input WelfareVoucherGrantInput) error {
-	if s == nil || s.repo == nil {
+func (s *WelfareService) grantCheckinPoints(ctx context.Context, userID int64, amount float64) error {
+	repo, ok := s.userRepo.(welfareBalanceGrantRepository)
+	if !ok || dbent.TxFromContext(ctx) == nil {
 		return ErrWelfareDailyCheckinUnavailable
 	}
-	return s.repo.GrantVoucher(ctx, input)
+	return repo.AddBalance(ctx, userID, amount)
+}
+
+func (s *WelfareService) invalidateCheckinAfterCommit(tx *dbent.Tx, userID int64) {
+	tx.OnCommit(func(next dbent.Committer) dbent.Committer {
+		return dbent.CommitFunc(func(ctx context.Context, tx *dbent.Tx) error {
+			if err := next.Commit(ctx, tx); err != nil {
+				return err
+			}
+			s.invalidateBalanceCaches(context.WithoutCancel(ctx), userID)
+			return nil
+		})
+	})
 }
 
 func (s *WelfareService) applyNewUserTrialSuccessRewardState(ctx context.Context, userID int64, view *WelfareNewUserTrialView, trial *WelfareNewUserTrial, enabledAt *time.Time) {
@@ -1470,6 +1488,7 @@ func (s *WelfareService) getSettings(ctx context.Context) (welfareSettings, erro
 	}
 	values, err := s.settingRepo.GetMultiple(ctx, []string{
 		SettingKeyWelfareEnabled,
+		SettingKeyWelfareRechargeDrawEnabled,
 		SettingKeyWelfareDailyCheckinEnabled,
 		SettingKeyWelfareRechargeEnabled,
 		SettingKeyWelfareVIPEnabled,
@@ -1496,6 +1515,7 @@ func (s *WelfareService) getSettings(ctx context.Context) (welfareSettings, erro
 		return result, fmt.Errorf("get welfare settings: %w", err)
 	}
 	result.Enabled = values[SettingKeyWelfareEnabled] == "true"
+	result.RechargeDrawEnabled = values[SettingKeyWelfareRechargeDrawEnabled] == "true"
 	result.DailyCheckinEnabled = values[SettingKeyWelfareDailyCheckinEnabled] == "true"
 	result.NewUserTrialEnabled = values[SettingKeyWelfareNewUserTrialEnabled] == "true"
 	result.RechargeEnabled = values[SettingKeyWelfareRechargeEnabled] == "true"

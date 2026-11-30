@@ -62,7 +62,7 @@ export default {
           enabled: 'Enable Welfare System',
           enabledHint: 'When off, the user welfare entry is hidden and all claim endpoints are denied.',
           dailyEnabled: 'Enable Daily Check-in',
-          dailyEnabledHint: 'Users can claim one random voucher reward per day and milestone bonuses after streak targets.',
+          dailyEnabledHint: 'Daily check-in and streak rewards are credited to the regular points balance.',
           newUserTrialEnabled: 'Enable New User Trial',
           newUserTrialEnabledHint: 'Allow eligible new users to spend a small API-only trial budget while account credits stay 0.',
           newUserTrial: 'New User Trial',
