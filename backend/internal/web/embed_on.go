@@ -133,9 +133,9 @@ func tryServeLuoyeAiDownload(c *gin.Context, overrideDir string) bool {
 	var fileName, downloadName, contentType string
 	switch c.Request.URL.Path {
 	case "/downloads/luoyeai-windows-x64.exe":
-		fileName, downloadName, contentType = "luoyeai-windows-x64.exe", "LuoyeAI-0.8.1-Windows-x64-Setup.exe", "application/octet-stream"
+		fileName, downloadName, contentType = "luoyeai-windows-x64.exe", "LuoyeAI-0.9.1-Windows-x64-Setup.exe", "application/octet-stream"
 	case "/downloads/luoyeai-android-arm64.apk":
-		fileName, downloadName, contentType = "luoyeai-android-arm64.apk", "LuoyeAI-0.1.6-Android-arm64.apk", "application/vnd.android.package-archive"
+		fileName, downloadName, contentType = "luoyeai-android-arm64.apk", "LuoyeAI-0.1.8-Android-arm64.apk", "application/vnd.android.package-archive"
 	default:
 		return false
 	}

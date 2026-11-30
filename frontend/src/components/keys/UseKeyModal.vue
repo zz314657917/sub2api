@@ -81,7 +81,7 @@
       <div class="space-y-2">
         <a
           href="/downloads/luoyeai-windows-x64.exe"
-          download="LuoyeAI-0.8.1-Windows-x64-Setup.exe"
+          download="LuoyeAI-0.9.1-Windows-x64-Setup.exe"
           class="btn btn-secondary"
         >
           <Icon name="download" size="md" class="mr-2" />

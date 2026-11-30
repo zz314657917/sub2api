@@ -16,14 +16,14 @@
           <strong class="text-sm">{{ t('dashboard.guide.connect') }}</strong>
           <div class="setup-options">
             <div class="setup-choice">
-              <a class="setup-option" aria-describedby="setup-desktop-tip" href="/downloads/luoyeai-windows-x64.exe" download="LuoyeAI-0.8.1-Windows-x64-Setup.exe">
+              <a class="setup-option" aria-describedby="setup-desktop-tip" href="/downloads/luoyeai-windows-x64.exe" download="LuoyeAI-0.9.1-Windows-x64-Setup.exe">
                 <img src="/onboarding/luoyeai-logo.png" alt="" width="24" height="24" />
                 {{ t('keys.downloadLuoyeAi') }}
               </a>
               <p id="setup-desktop-tip" role="tooltip">{{ t('dashboard.guide.desktopTip') }}</p>
             </div>
             <div class="setup-choice">
-              <a class="setup-option" aria-describedby="setup-android-tip" href="/downloads/luoyeai-android-arm64.apk" download="LuoyeAI-0.1.6-Android-arm64.apk">
+              <a class="setup-option" aria-describedby="setup-android-tip" href="/downloads/luoyeai-android-arm64.apk" download="LuoyeAI-0.1.8-Android-arm64.apk">
                 <img src="/onboarding/luoyeai-logo.png" alt="" width="24" height="24" />
                 {{ t('dashboard.guide.androidDownload') }}
               </a>

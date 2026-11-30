@@ -54,7 +54,7 @@ describe('UserApiKeyOnboardingDialog quick setup', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('两步开始使用')
     expect(wrapper.findAll('section > h3').map(h => h.text())).toEqual(['01你的默认密钥', '02选择一种工具，粘贴密钥'])
-    expect(wrapper.get('a[href="/downloads/luoyeai-windows-x64.exe"]').attributes('download')).toBe('LuoyeAI-0.8.1-Windows-x64-Setup.exe')
+    expect(wrapper.get('a[href="/downloads/luoyeai-windows-x64.exe"]').attributes('download')).toBe('LuoyeAI-0.9.1-Windows-x64-Setup.exe')
     expect(wrapper.html()).not.toContain(rawKey)
     expect(wrapper.get('code').text()).toBe('sk-••••')
     await wrapper.get('code').trigger('click')

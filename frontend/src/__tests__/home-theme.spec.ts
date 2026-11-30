@@ -65,7 +65,7 @@ describe('production landing contracts', () => {
       expect(home).toContain(`cachedPublicSettings?.${key}`)
     }
     expect(landing('DesktopDemo.vue')).toContain('href="/downloads/luoyeai-windows-x64.exe"')
-    expect(landing('DesktopDemo.vue')).toContain('href="/downloads/luoyeai-android-arm64.apk" download="LuoyeAI-0.1.6-Android-arm64.apk"')
+    expect(landing('DesktopDemo.vue')).toContain('href="/downloads/luoyeai-android-arm64.apk" download="LuoyeAI-0.1.8-Android-arm64.apk"')
   })
 
   it('filters the illustrative bill and recomputes all totals without fetching private records', async () => {

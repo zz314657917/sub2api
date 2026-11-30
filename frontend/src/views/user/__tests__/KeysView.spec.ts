@@ -365,7 +365,7 @@ describe('user KeysView column settings', () => {
   it('offers a credential-free Windows client download without replacing Create Key', async () => {
     const wrapper = await mountView()
     const download = wrapper.get('a[href="/downloads/luoyeai-windows-x64.exe"]')
-    expect(download.attributes('download')).toBe('LuoyeAI-0.8.1-Windows-x64-Setup.exe')
+    expect(download.attributes('download')).toBe('LuoyeAI-0.9.1-Windows-x64-Setup.exe')
     expect(download.text()).toContain('keys.downloadLuoyeAi')
     expect(download.attributes('href')).not.toContain('sk-test-key')
     expect(wrapper.get('[data-tour="keys-create-btn"]').text()).toContain('Create API Key')

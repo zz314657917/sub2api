@@ -30,7 +30,7 @@
         <article>
           <h4><span class="tool-mark desktop-mark" aria-hidden="true"><Icon name="sparkles" size="md" /></span>{{ t('dashboard.onboarding.luoyeName') }}</h4>
           <div class="download-actions">
-            <a href="/downloads/luoyeai-windows-x64.exe" download="LuoyeAI-0.8.1-Windows-x64-Setup.exe" class="btn btn-primary"><Icon name="download" size="sm" />{{ t('dashboard.onboarding.downloadDesktop') }}</a>
+            <a href="/downloads/luoyeai-windows-x64.exe" download="LuoyeAI-0.9.1-Windows-x64-Setup.exe" class="btn btn-primary"><Icon name="download" size="sm" />{{ t('dashboard.onboarding.downloadDesktop') }}</a>
           </div>
           <p>{{ t('dashboard.guide.connectHint') }}</p>
         </article>

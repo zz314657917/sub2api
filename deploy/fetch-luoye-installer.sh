@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Default: the host directory mounted by docker-compose.local.yml at /app/data.
 data_dir=${1:-"$(dirname "$0")/data"}
-release='https://github.com/zz314657917/cc-haha/releases/download/v0.8.1'
+release='https://github.com/zz314657917/cc-haha/releases/download/v0.9.1'
 fetch_installer() (
   dest="$data_dir/public/downloads/$1"
   asset=$2
@@ -23,5 +23,5 @@ fetch_installer() (
   printf 'Installed and verified: %s\n' "$dest"
 )
 
-fetch_installer luoyeai-windows-x64.exe LuoyeAI-0.8.1-Windows-x64-Setup.exe e2d25044dca827dd1ca19999763ee7aed92c5bff210be90e8ba41f62d902ec9b
-fetch_installer luoyeai-android-arm64.apk LuoyeAI-0.1.6-Android-arm64.apk 6abf4f97b681ea1e683e7fa35f04ce41b174532d50b83d4cb2343da0cd91bc66
+fetch_installer luoyeai-windows-x64.exe LuoyeAI-0.9.1-Windows-x64-Setup.exe 285e4026351f16b5a3f70078c4df08f71040233739220afd6d7bc13c72494b47
+fetch_installer luoyeai-android-arm64.apk LuoyeAI-0.1.8-Android-arm64.apk d41c040b5ae9694c1c10d9ebece034e836ad1d82b1fc3b19ae0e8bd0c35615b0
