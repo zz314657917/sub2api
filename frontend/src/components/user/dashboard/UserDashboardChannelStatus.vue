@@ -1,32 +1,7 @@
 <template>
   <section class="rounded-xl border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-800">
-    <header class="flex items-center gap-2 px-3 py-2 text-sm">
-      <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-        <h2 class="font-semibold">{{ t('channelStatus.title') }}</h2>
-        <span
-          role="status"
-          class="min-w-0 text-xs"
-          :class="{
-            'text-amber-700 dark:text-amber-300': listFailed || overallStatus === 'degraded',
-            'text-emerald-700 dark:text-emerald-300': overallStatus === 'operational',
-            'text-gray-600 dark:text-gray-300': !overallStatus && !listFailed,
-          }"
-        >{{ summary }}</span>
-      </div>
-      <MonitorHero
-        v-if="overallStatus"
-        class="ml-auto"
-        v-model:window="currentWindow"
-        :loading="loading"
-        @refresh="refresh()"
-      />
-      <button
-        v-else type="button" class="ml-auto h-8 w-8 shrink-0" :disabled="loading"
-        :aria-label="t(listFailed ? 'channelStatus.retry' : 'common.refresh')"
-        :title="t(listFailed ? 'channelStatus.retry' : 'common.refresh')" @click="refresh()"
-      >
-        <Icon name="refresh" size="md" class="mx-auto" />
-      </button>
+    <header class="px-3 py-2 text-sm">
+      <h2 class="font-semibold">{{ t('channelStatus.title') }}</h2>
     </header>
     <div class="channel-status-body">
       <div
@@ -58,9 +33,15 @@
           <GroupMonitorList
             v-if="!listFailed || loading"
             :items="loading ? [] : items"
-            :window="currentWindow"
+            window="7d"
             :loading="loading"
           />
+          <div v-else role="alert" class="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <p>{{ t('channelStatus.loadError') }}</p>
+            <button type="button" class="btn btn-secondary" @click="refresh()">
+              {{ t('channelStatus.retry') }}
+            </button>
+          </div>
         </section>
       </div>
     </div>
@@ -69,7 +50,6 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
-import Icon from '@/components/icons/Icon.vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -79,13 +59,9 @@ import {
 } from '@/api/channelMonitor'
 import { getAccountCapacityPools } from '@/api/user'
 import type { UserAccountCapacityPool, UserAccountCapacityPools } from '@/types'
-import MonitorHero, {
-  type MonitorWindow,
-  type OverallStatus,
-} from '@/components/user/monitor/MonitorHero.vue'
 import AccountCapacityPools from '@/components/user/monitor/AccountCapacityPools.vue'
 import GroupMonitorList from '@/components/user/monitor/GroupMonitorList.vue'
-import { DEFAULT_INTERVAL_SECONDS, STATUS_OPERATIONAL } from '@/constants/channelMonitor'
+import { DEFAULT_INTERVAL_SECONDS } from '@/constants/channelMonitor'
 import { useAutoRefresh } from '@/composables/useAutoRefresh'
 
 const { t } = useI18n()
@@ -97,7 +73,6 @@ const loading = ref(true)
 const listFailed = ref(false)
 const capacityLoading = ref(false)
 const capacityPools = ref<UserAccountCapacityPools | null>(null)
-const currentWindow = ref<MonitorWindow>('7d')
 
 let abortController: AbortController | null = null
 let capacityAbortController: AbortController | null = null
@@ -112,18 +87,6 @@ const autoRefresh = useAutoRefresh({
 })
 
 // ── Computed ──
-const abnormalCount = computed(() => items.value.filter(it => it.status !== STATUS_OPERATIONAL).length)
-const overallStatus = computed<OverallStatus | null>(() => {
-  if (loading.value || listFailed.value || !items.value.length) return null
-  return abnormalCount.value ? 'degraded' : 'operational'
-})
-const summary = computed(() => {
-  if (loading.value) return t('common.loading')
-  if (listFailed.value) return t('channelStatus.loadError')
-  if (!items.value.length) return t('channelStatus.groups.empty')
-  return t('channelStatus.summary', { total: items.value.length, abnormal: abnormalCount.value })
-})
-
 const accountShareEnabled = computed(() => appStore.cachedPublicSettings?.account_share_enabled !== false)
 const accountShareChannelStatusVisible = computed(
   () => accountShareEnabled.value && appStore.cachedPublicSettings?.account_share_channel_status_visible !== false,

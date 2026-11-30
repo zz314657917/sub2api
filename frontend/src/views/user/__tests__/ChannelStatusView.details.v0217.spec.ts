@@ -12,8 +12,7 @@ vi.mock('@/stores/app', () => ({
 }))
 vi.mock('vue-i18n', async () => ({
   ...await vi.importActual<typeof import('vue-i18n')>('vue-i18n'),
-  useI18n: () => ({ t: (key: string, params?: { total: number; abnormal: number }) =>
-    params ? `${key}: ${params.total}/${params.abnormal}` : key }),
+  useI18n: () => ({ t: (key: string) => key }),
 }))
 enableAutoUnmount(afterEach)
 afterEach(() => {
@@ -36,16 +35,7 @@ beforeEach(async () => {
 function mountView() {
   return shallowMount(UserDashboardChannelStatus, {
     global: { stubs: {
-      MonitorHero: {
-        props: ['loading'], emits: ['update:window', 'refresh'],
-        template: `<div :data-loading="loading">
-          <button class="fifteen" @click="$emit('update:window', '15d')" />
-          <button class="thirty" @click="$emit('update:window', '30d')" />
-          <button class="seven" @click="$emit('update:window', '7d')" />
-          <button class="refresh" @click="$emit('refresh')" />
-        </div>`,
-      },
-      GroupMonitorList: { props: ['items', 'window', 'loading'], template: '<output v-for="item in items" :key="item.group_id">{{ item.name }} {{ window }}</output>' },
+      GroupMonitorList: { props: ['items', 'window', 'loading'], template: '<output v-for="item in items" :key="item.group_id">{{ item.name }}</output>' },
     } },
   })
 }
@@ -62,9 +52,11 @@ describe('UserDashboardChannelStatus', () => {
     mocks.list.mockImplementation(async () => ({ items: [extra, { ...item, group_id: 102, status: 'partial' }] }))
     const wrapper = mountView()
     await flushPromises()
-    expect(wrapper.find('header [aria-expanded]').exists()).toBe(false)
-    expect(wrapper.get('[role="status"]').text()).toBe('channelStatus.summary: 2/1')
-    expect(wrapper.getComponent(GroupMonitorList).props('items')).toHaveLength(2)
+    expect(wrapper.get('header').text()).toBe('channelStatus.title')
+    expect(wrapper.findAll('header button')).toHaveLength(0)
+    const list = wrapper.getComponent(GroupMonitorList)
+    expect(list.props('items')).toHaveLength(2)
+    expect(list.props('window')).toBe('7d')
     expect(mocks.list).toHaveBeenCalledTimes(1)
     expect(mocks.capacity).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(31_000)
@@ -73,68 +65,46 @@ describe('UserDashboardChannelStatus', () => {
     expect(mocks.status).not.toHaveBeenCalled()
   })
 
-  it('retries a failed background poll from the header without detail requests', async () => {
+  it('retries a failed background poll from the list without detail requests', async () => {
     const wrapper = mountView()
     await flushPromises()
     mocks.list.mockRejectedValueOnce(new Error('offline'))
     await vi.advanceTimersByTimeAsync(31_000)
-    expect(wrapper.get('[role="status"]').text()).toBe('channelStatus.loadError')
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('channelStatus.loadError')
     expect(mocks.showError).not.toHaveBeenCalled()
-    await wrapper.get('header button[aria-label="channelStatus.retry"]').trigger('click')
+    await alert.get('button').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role="status"]').text()).toBe('channelStatus.summary: 1/0')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.getComponent(GroupMonitorList).props('items')).toHaveLength(1)
     expect(mocks.capacity).toHaveBeenCalledTimes(3)
     expect(mocks.status).not.toHaveBeenCalled()
   })
 
-  it('does not show a healthy summary or hero while empty, loading, failed, or retrying', async () => {
-    const pending = deferred()
-    mocks.list.mockReturnValueOnce(pending.promise)
-    const wrapper = mountView()
-    const summary = wrapper.get('[role="status"]')
-    expect(wrapper.get('header button').attributes('disabled')).toBeDefined()
-    expect(summary.text()).toBe('common.loading')
-    expect(wrapper.find('.fifteen').exists()).toBe(false)
-    pending.resolve({ items: [item] })
-    await flushPromises()
-    expect(summary.text()).toBe('channelStatus.summary: 1/0')
-    expect(wrapper.get('.fifteen').exists()).toBe(true)
-
+  it('keeps loading, failure and empty states out of the title', async () => {
     mocks.list.mockRejectedValueOnce(new Error('offline'))
-    await wrapper.get('.refresh').trigger('click')
+    const wrapper = mountView()
+    expect(wrapper.get('header').text()).toBe('channelStatus.title')
+    expect(wrapper.getComponent(GroupMonitorList).props('loading')).toBe(true)
     await flushPromises()
-    expect(summary.text()).toBe('channelStatus.loadError')
-    expect(wrapper.find('.fifteen').exists()).toBe(false)
+    expect(wrapper.findComponent(GroupMonitorList).exists()).toBe(false)
     const retry = deferred()
     mocks.list.mockReturnValueOnce(retry.promise)
-    await wrapper.get('header button[aria-label="channelStatus.retry"]').trigger('click')
-    expect(summary.text()).toBe('common.loading')
-    expect(wrapper.find('.fifteen').exists()).toBe(false)
+    await wrapper.get('[role="alert"] button').trigger('click')
+    expect(wrapper.getComponent(GroupMonitorList).props('loading')).toBe(true)
     retry.resolve({ items: [] })
     await flushPromises()
-    expect(summary.text()).toBe('channelStatus.groups.empty')
-    expect(wrapper.find('.fifteen').exists()).toBe(false)
+    const list = wrapper.getComponent(GroupMonitorList)
+    expect(list.props('loading')).toBe(false)
+    expect(list.props('items')).toEqual([])
+    expect(wrapper.get('header').text()).toBe('channelStatus.title')
   })
 
-  it('switches all windows locally and refreshes the read-only list', async () => {
-    mocks.list.mockResolvedValue({ items: [{ ...item, extra_models: [{ model: 'extra' }] }] })
+  it('keeps the group list read-only', async () => {
     const wrapper = mountView()
     await flushPromises()
-    for (const [tab, window] of [['fifteen', '15d'], ['seven', '7d'], ['thirty', '30d']]) {
-      await wrapper.get('.' + tab).trigger('click')
-      expect(wrapper.get('output').text()).toBe(`Monitor ${window}`)
-    }
-    expect(mocks.list).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(61_000)
-    await wrapper.get('.refresh').trigger('click')
-    await flushPromises()
-    expect(mocks.list).toHaveBeenCalledTimes(3)
-    expect(mocks.capacity).toHaveBeenCalledTimes(3)
-    expect(mocks.status).not.toHaveBeenCalled()
     await wrapper.get('output').trigger('click')
     expect(wrapper.findComponent(MonitorDetailDialog).exists()).toBe(false)
-    expect(wrapper.find('li button').exists()).toBe(false)
     expect(mocks.status).not.toHaveBeenCalled()
   })
 
@@ -167,7 +137,7 @@ describe('UserDashboardChannelStatus', () => {
     expect(mocks.capacity).toHaveBeenCalledTimes(2)
   })
 
-  it('aborts superseded list/capacity requests and prevents late refresh after unmount', async () => {
+  it('aborts pending list and capacity refreshes on unmount', async () => {
     const intervalStarted = vi.spyOn(globalThis, 'setInterval')
     const intervalStopped = vi.spyOn(globalThis, 'clearInterval')
     const wrapper = mountView()
@@ -184,14 +154,13 @@ describe('UserDashboardChannelStatus', () => {
       return new Promise(resolve => finish.push(resolve))
     })
     await vi.advanceTimersByTimeAsync(31_000)
-    expect(wrapper.get('output').text()).toBe('Monitor 7d')
-    await wrapper.get('.refresh').trigger('click')
-    expect(listSignals[0].aborted).toBe(true)
-    expect(capacitySignals[0].aborted).toBe(true)
+    expect(wrapper.get('output').text()).toBe('Monitor')
+    expect(listSignals).toHaveLength(1)
+    expect(capacitySignals).toHaveLength(1)
     wrapper.unmount()
     expect(intervalStopped).toHaveBeenCalledWith(intervalStarted.mock.results[0].value)
-    expect(listSignals[1].aborted).toBe(true)
-    expect(capacitySignals[1].aborted).toBe(true)
+    expect(listSignals[0].aborted).toBe(true)
+    expect(capacitySignals[0].aborted).toBe(true)
     finish.forEach(resolve => resolve({ items: [item] }))
     await flushPromises()
     expect(mocks.status).not.toHaveBeenCalled()
