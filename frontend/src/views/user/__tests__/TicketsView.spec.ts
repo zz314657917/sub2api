@@ -366,6 +366,7 @@ describe('user TicketsView', () => {
             action_type: 'group_changed',
             group_id: 2,
             group_name: 'PLUS共享号池',
+            group_rate_changes: [{ group_id: 2, old_rate_multiplier: 0.55, new_rate_multiplier: 0.45 }],
             old_rate_multiplier: 0.06,
             new_rate_multiplier: 0.08,
             old_rpm_limit: 60,
@@ -380,6 +381,7 @@ describe('user TicketsView', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('tickets.metadata.changeDetails')
+    expect(wrapper.text()).toContain('PLUS共享号池 tickets.metadata.groupRate')
     expect(wrapper.text()).toContain('tickets.metadata.rateMultiplier')
     expect(wrapper.text()).toContain('0.06x')
     expect(wrapper.text()).toContain('0.08x')

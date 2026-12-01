@@ -148,6 +148,13 @@ function appendGroupSwitch(rows: DetailRow[], metadata: Metadata) {
   })
 }
 
+function groupOverrideLabel(key: 'groupRate' | 'rpmOverride', item: Metadata, metadata: Metadata) {
+  const id = numberValue(item.group_id)
+  const name = stringValue(item.group_name) || (id != null && id === numberValue(metadata.group_id) ? stringValue(metadata.group_name) : '')
+  if (name) return `${name} ${label(key)}`
+  return id == null ? label(key) : label(`${key}WithId`, { id: formatID(id) })
+}
+
 function appendGroupRateChanges(rows: DetailRow[], metadata: Metadata) {
   for (const item of metadataList(metadata.group_rate_changes)) {
     const groupID = numberValue(item.group_id)
@@ -157,7 +164,7 @@ function appendGroupRateChanges(rows: DetailRow[], metadata: Metadata) {
     if (oldValue == null && newValue == null && !cleared) continue
     rows.push({
       key: `groupRate:${groupID ?? rows.length}`,
-      label: groupID == null ? label('groupRate') : label('groupRateWithId', { id: formatID(groupID) }),
+      label: groupOverrideLabel('groupRate', item, metadata),
       oldValue: oldValue == null ? undefined : formatMultiplier(oldValue),
       newValue: cleared ? label('useDefaultRate') : newValue == null ? label('unchanged') : formatMultiplier(newValue),
     })
@@ -173,7 +180,7 @@ function appendRPMOverrideChanges(rows: DetailRow[], metadata: Metadata) {
     if (oldValue == null && newValue == null && !cleared) continue
     rows.push({
       key: `rpmOverride:${groupID ?? rows.length}`,
-      label: groupID == null ? label('rpmOverride') : label('rpmOverrideWithId', { id: formatID(groupID) }),
+      label: groupOverrideLabel('rpmOverride', item, metadata),
       oldValue: oldValue == null ? undefined : formatLimit(oldValue),
       newValue: cleared ? label('useDefaultLimit') : newValue == null ? label('unchanged') : formatLimit(newValue),
     })

@@ -497,8 +497,8 @@ func buildGroupChangedSystemTicketContent(metadata map[string]any) string {
 	appendFloatChange("计费倍率", "old_rate_multiplier", "new_rate_multiplier", "rate_multiplier")
 	appendFloatChange("图片倍率", "old_image_rate_multiplier", "new_image_rate_multiplier", "image_rate_multiplier")
 	appendIntChange("RPM 限制", "old_rpm_limit", "new_rpm_limit", "rpm_limit")
-	appendGroupRateChanges(&changes, metadata["group_rate_changes"])
-	appendRPMOverrideChanges(&changes, metadata["rpm_override_changes"])
+	appendGroupRateChanges(&changes, metadata["group_rate_changes"], metadata)
+	appendRPMOverrideChanges(&changes, metadata["rpm_override_changes"], metadata)
 	appendAllowedGroupChanges(&changes, metadata["allowed_group_changes"])
 
 	if oldGroupID, hasOldGroupID := ticketInt64Value(metadata["old_group_id"]); hasOldGroupID {
@@ -513,17 +513,27 @@ func buildGroupChangedSystemTicketContent(metadata map[string]any) string {
 	return groupLabel + "已更新：" + strings.Join(changes, "；") + "。"
 }
 
-func appendGroupRateChanges(changes *[]string, raw any) {
+func ticketGroupOverrideLabel(label string, change, metadata map[string]any) string {
+	id := ticketInt64(change["group_id"])
+	if id > 0 && id == ticketInt64(metadata["group_id"]) && strings.TrimSpace(ticketString(metadata["group_name"])) != "" {
+		return label // 正文开头已显示该分组名。
+	}
+	if name := strings.TrimSpace(ticketString(change["group_name"])); name != "" {
+		return fmt.Sprintf("分组「%s」%s", name, label)
+	}
+	if id > 0 {
+		return fmt.Sprintf("分组 #%d %s", id, label)
+	}
+	return label
+}
+
+func appendGroupRateChanges(changes *[]string, raw any, metadata map[string]any) {
 	items := ticketChangeList(raw)
 	sort.Slice(items, func(i, j int) bool {
 		return ticketInt64(items[i]["group_id"]) < ticketInt64(items[j]["group_id"])
 	})
 	for _, change := range items {
-		groupID := ticketInt64(change["group_id"])
-		label := "专属倍率"
-		if groupID > 0 {
-			label = fmt.Sprintf("分组 #%d 专属倍率", groupID)
-		}
+		label := ticketGroupOverrideLabel("专属倍率", change, metadata)
 		oldValue, hasOld := ticketFloat(change["old_rate_multiplier"])
 		newValue, hasNew := ticketFloat(change["new_rate_multiplier"])
 		cleared, _ := ticketBool(change["cleared"])
@@ -540,17 +550,13 @@ func appendGroupRateChanges(changes *[]string, raw any) {
 	}
 }
 
-func appendRPMOverrideChanges(changes *[]string, raw any) {
+func appendRPMOverrideChanges(changes *[]string, raw any, metadata map[string]any) {
 	items := ticketChangeList(raw)
 	sort.Slice(items, func(i, j int) bool {
 		return ticketInt64(items[i]["group_id"]) < ticketInt64(items[j]["group_id"])
 	})
 	for _, change := range items {
-		groupID := ticketInt64(change["group_id"])
-		label := "专属 RPM 限制"
-		if groupID > 0 {
-			label = fmt.Sprintf("分组 #%d 专属 RPM 限制", groupID)
-		}
+		label := ticketGroupOverrideLabel("专属 RPM 限制", change, metadata)
 		oldValue, hasOld := ticketInt(change["old_rpm_override"])
 		newValue, hasNew := ticketInt(change["new_rpm_override"])
 		cleared, _ := ticketBool(change["cleared"])

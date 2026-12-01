@@ -735,20 +735,24 @@ func (s *adminServiceImpl) notifyGroupChangedForUsersBestEffort(ctx context.Cont
 	}
 }
 
-func (s *adminServiceImpl) notifyGroupChangedForUsersWithMetadataBestEffort(ctx context.Context, userIDs []int64, source string, metadataForUser func(userID int64) map[string]any) {
-	if len(userIDs) == 0 {
+func (s *adminServiceImpl) notificationGroupName(ctx context.Context, groupID int64) string {
+	if s.groupRepo != nil {
+		if group, err := s.groupRepo.GetByIDLite(ctx, groupID); err == nil && group != nil {
+			return strings.TrimSpace(group.Name)
+		}
+	}
+	return ""
+}
+
+func (s *adminServiceImpl) notifyGroupOverridesBestEffort(ctx context.Context, groupID int64, source, changeKey string, changesByUser map[int64][]map[string]any) {
+	if len(changesByUser) == 0 || s.systemTicketSvc == nil {
 		return
 	}
-	seen := make(map[int64]struct{}, len(userIDs))
-	for _, userID := range userIDs {
-		if userID <= 0 {
-			continue
-		}
-		if _, ok := seen[userID]; ok {
-			continue
-		}
-		seen[userID] = struct{}{}
-		s.notifyGroupChangedBestEffort(ctx, userID, source, metadataForUser(userID))
+	name := s.notificationGroupName(ctx, groupID)
+	for _, userID := range keysOfChangeMap(changesByUser) {
+		s.notifyGroupChangedBestEffort(ctx, userID, source, map[string]any{
+			"group_id": groupID, "group_name": name, changeKey: changesByUser[userID],
+		})
 	}
 }
 
@@ -993,6 +997,11 @@ func (s *adminServiceImpl) UpdateUser(ctx context.Context, id int64, input *Upda
 	var groupRateChanges []map[string]any
 	if input.GroupRates != nil && s.userGroupRateRepo != nil {
 		groupRateChanges = buildUserGroupRateChangeMetadata(oldGroupRates, input.GroupRates)
+		if s.systemTicketSvc != nil {
+			for _, change := range groupRateChanges {
+				change["group_name"] = s.notificationGroupName(ctx, ticketInt64(change["group_id"]))
+			}
+		}
 	}
 	allowedGroupChanges := buildAllowedGroupChangeMetadata(oldAllowedGroups, user.AllowedGroups)
 	allowedGroupsChanged := input.AllowedGroups != nil && allowedGroupChanges != nil
@@ -3059,13 +3068,7 @@ func (s *adminServiceImpl) BatchSetGroupRateMultipliers(ctx context.Context, gro
 		return err
 	}
 	changesByUser := buildGroupRateMultiplierChanges(groupID, previousRates, entries)
-	userIDs := keysOfChangeMap(changesByUser)
-	s.notifyGroupChangedForUsersWithMetadataBestEffort(ctx, userIDs, "group_rate_multipliers", func(userID int64) map[string]any {
-		return map[string]any{
-			"group_id":           groupID,
-			"group_rate_changes": changesByUser[userID],
-		}
-	})
+	s.notifyGroupOverridesBestEffort(ctx, groupID, "group_rate_multipliers", "group_rate_changes", changesByUser)
 	return nil
 }
 
@@ -3109,13 +3112,7 @@ func (s *adminServiceImpl) BatchSetGroupRPMOverrides(ctx context.Context, groupI
 		s.authCacheInvalidator.InvalidateAuthCacheByGroupID(ctx, groupID)
 	}
 	changesByUser := buildGroupRPMOverrideChanges(groupID, previousOverrides, entries)
-	userIDs := keysOfChangeMap(changesByUser)
-	s.notifyGroupChangedForUsersWithMetadataBestEffort(ctx, userIDs, "group_rpm_overrides", func(userID int64) map[string]any {
-		return map[string]any{
-			"group_id":             groupID,
-			"rpm_override_changes": changesByUser[userID],
-		}
-	})
+	s.notifyGroupOverridesBestEffort(ctx, groupID, "group_rpm_overrides", "rpm_override_changes", changesByUser)
 	return nil
 }
 

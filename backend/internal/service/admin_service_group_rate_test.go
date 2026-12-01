@@ -205,14 +205,14 @@ func TestAdminService_BatchSetGroupRateMultipliers(t *testing.T) {
 				},
 			},
 		}
-		svc := &adminServiceImpl{userGroupRateRepo: repo}
+		svc := &adminServiceImpl{userGroupRateRepo: repo, groupRepo: &groupRepoStubForAdmin{getByID: &Group{ID: 10, Name: "共享号池"}}}
 		svc.SetSystemTicketService(NewSystemTicketService(ticketRepo))
 
 		err := svc.BatchSetGroupRateMultipliers(context.Background(), 10, nil)
 
 		require.NoError(t, err)
 		got := requireSystemTicketNotification(t, ticketRepo, 1, SystemTicketEventGroupChanged, "")
-		require.Contains(t, got.Message.Content, "分组 #10 专属倍率：1.5x -> 使用分组默认倍率")
+		require.Contains(t, got.Message.Content, "分组「共享号池」已更新：专属倍率：1.5x -> 使用分组默认倍率")
 	})
 
 	t.Run("returns nil when repo is nil", func(t *testing.T) {
