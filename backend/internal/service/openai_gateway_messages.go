@@ -577,6 +577,7 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 	c.JSON(http.StatusOK, anthropicResp)
 
 	return &OpenAIForwardResult{
+		APIMartRequestID:              resp.Header.Get("X-Oneapi-Request-Id"),
 		RequestID:                     requestID,
 		ResponseID:                    finalResponse.ID,
 		Usage:                         usage,
@@ -867,6 +868,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	// resultWithUsage builds the final result snapshot.
 	resultWithUsage := func() *OpenAIForwardResult {
 		return &OpenAIForwardResult{
+			APIMartRequestID:              resp.Header.Get("X-Oneapi-Request-Id"),
 			RequestID:                     requestID,
 			ResponseID:                    responseID,
 			Usage:                         usage,

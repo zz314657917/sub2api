@@ -810,12 +810,8 @@
           <div class="flex items-center justify-between gap-6">
             <span class="text-[#6c6a64] dark:text-gray-400">{{ t('usage.pricingRate') }}</span>
             <span class="font-semibold text-[#a9583e] dark:text-[#f0b89e]"
-              >{{ formatMultiplier(pricingRateMultiplier(tooltipData)) }}x</span
+              >{{ pricingRateLabel(tooltipData) }}</span
             >
-          </div>
-          <div v-if="balanceConversionMultiplier(tooltipData) !== 1" class="flex items-center justify-between gap-6">
-            <span class="text-[#6c6a64] dark:text-gray-400">{{ t('usage.balanceConversion') }}</span>
-            <span class="font-semibold text-[#a9583e] dark:text-[#f0b89e]">{{ formatMultiplier(balanceConversionMultiplier(tooltipData)) }}x</span>
           </div>
           <div class="flex items-center justify-between gap-6">
             <span class="text-[#6c6a64] dark:text-gray-400">{{ t('usage.officialReferenceCost') }}</span>
@@ -888,11 +884,7 @@
               </div>
               <div>
                 <div class="text-xs text-gray-500 dark:text-gray-400">{{ t('usage.pricingRate') }}</div>
-                <div class="mt-1 font-medium text-gray-900 dark:text-white">{{ formatMultiplier(pricingRateMultiplier(selectedUsageLog)) }}x</div>
-              </div>
-              <div v-if="balanceConversionMultiplier(selectedUsageLog) !== 1">
-                <div class="text-xs text-gray-500 dark:text-gray-400">{{ t('usage.balanceConversion') }}</div>
-                <div class="mt-1 font-medium text-gray-900 dark:text-white">{{ formatMultiplier(balanceConversionMultiplier(selectedUsageLog)) }}x</div>
+                <div class="mt-1 font-medium text-gray-900 dark:text-white">{{ pricingRateLabel(selectedUsageLog) }}</div>
               </div>
             </div>
           </section>
@@ -1997,8 +1989,6 @@ const exportToCSV = async () => {
       'Cache Read Tokens',
       'Cache Creation Tokens',
       'Pricing Rate Multiplier',
-      'Balance Conversion Multiplier',
-      'Composite Rate Multiplier',
       'Billed Cost',
       'Billing Status',
       'Original Cost',
@@ -2023,8 +2013,6 @@ const exportToCSV = async () => {
         toFiniteNumber(log.cache_read_tokens),
         toFiniteNumber(log.cache_creation_tokens),
         pricingRateMultiplier(log),
-        balanceConversionMultiplier(log),
-        toFiniteNumber(log.rate_multiplier, 1),
         isBillingSettled(log)
           ? formatCostNumberFixed(log.actual_cost, 8)
           : (log.billing_status === 'failed' ? t('usage.billingFailed') : t('usage.billingPending')),
@@ -2078,11 +2066,13 @@ const hideTooltip = () => {
   tooltipData.value = null
 }
 
-const pricingRateMultiplier = (log: Pick<UsageLog, 'rate_multiplier' | 'pricing_rate_multiplier'> | null | undefined): number =>
-  log?.pricing_rate_multiplier ?? log?.rate_multiplier ?? 1
+const pricingRateMultiplier = (log: UsageLog | null | undefined): number | undefined =>
+  log?.pricing_rate_multiplier ?? (log?.image_count ? undefined : log?.rate_multiplier)
 
-const balanceConversionMultiplier = (log: Pick<UsageLog, 'balance_conversion_multiplier'> | null | undefined): number =>
-  log?.balance_conversion_multiplier ?? 1
+const pricingRateLabel = (log: UsageLog | null | undefined): string => {
+  const rate = pricingRateMultiplier(log)
+  return rate === undefined ? '—' : `${formatMultiplier(rate)}x`
+}
 
 // Token tooltip functions
 const showTokenTooltip = (event: MouseEvent, row: UsageLog) => {

@@ -21,6 +21,7 @@ const (
 )
 
 type OpenAIVideoTask struct {
+	APIMartSettlement  *APIMartSettlementIntent `json:"-"`
 	ID                 int64
 	TaskID             string
 	Provider           string
@@ -52,6 +53,7 @@ type OpenAIVideoTask struct {
 }
 
 type OpenAIVideoTaskUpsertInput struct {
+	APIMartSettlement  *APIMartSettlementIntent
 	TaskID             string
 	Provider           string
 	UserID             int64

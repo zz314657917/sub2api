@@ -138,6 +138,18 @@ describe('UpstreamBillingRateCell', () => {
     wrapper.unmount()
   })
 
+  it('keeps APIMart key and account balances separate from the observed usage and never invents a rate', async () => {
+    const wrapper = mount(UpstreamBillingRateCell, { attachTo: document.body, props: { account: makeAccount({ extra: {
+      upstream_billing_probe: { status: 'ok', data: { object: 'apimart.account_billing', key_unlimited: true, account_balance_credits: 0, usage_usd: 0.3 },
+        received_at: '2026-07-13T00:00:00Z', fresh_until: '2026-07-14T00:00:00Z', last_attempt_at: '2026-07-13T00:00:00Z', next_probe_at: '2026-07-13T00:30:00Z' }
+    } }), now: Date.now() } })
+    expect(wrapper.get('[data-testid="upstream-billing-rate"]').text()).toBe('APIMart')
+    await wrapper.get('[data-testid="upstream-billing-details"]').trigger('mouseenter'); await flushPromises()
+    const text = Array.from(document.body.querySelectorAll('[role="tooltip"]')).pop()?.textContent
+    expect(text).toContain('apimartUnlimited'); expect(text).toContain('apimartAccount:0 Credits'); expect(text).toContain('apimartUsage:0.3 USD')
+    wrapper.unmount()
+  })
+
   it('labels an unlimited upstream subscription without rendering a negative balance', async () => {
     const wrapper = mount(UpstreamBillingRateCell, {
       attachTo: document.body,

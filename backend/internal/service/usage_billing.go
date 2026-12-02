@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -19,7 +20,9 @@ var ErrUsageBillingCommandInvalid = errors.New("usage billing command is invalid
 
 // UsageBillingCommand describes one billable request that must be applied at most once.
 type UsageBillingCommand struct {
-	UsageLogID int64
+	APIMartSettlement *APIMartSettlementIntent `json:",omitempty"`
+	APIMartPayer      string                   `json:",omitempty"`
+	UsageLogID        int64
 	// FinalizeUsageLog controls whether Apply may close the usage log/outbox.
 	// Composite trial settlement keeps this false until its overage and trial
 	// consumption steps have both completed.
@@ -129,6 +132,10 @@ func buildUsageBillingFingerprint(c *UsageBillingCommand) string {
 		c.AccountQuotaCost,
 		c.AccountShareOwnerUserID,
 	)
+	if c.APIMartSettlement != nil {
+		snapshot, _ := json.Marshal(c.APIMartSettlement)
+		raw += fmt.Sprintf("|apimart:%d:%s:%s", valueOrZero(c.GroupID), c.APIMartPayer, snapshot)
+	}
 	if payloadHash := strings.TrimSpace(c.RequestPayloadHash); payloadHash != "" {
 		raw += "|" + payloadHash
 	}

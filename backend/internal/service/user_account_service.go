@@ -283,7 +283,7 @@ func isUserUploadedAPIKeyCredentialKey(key string) bool {
 	normalized = strings.ReplaceAll(normalized, "-", "_")
 	normalized = strings.ReplaceAll(normalized, " ", "_")
 	switch normalized {
-	case "api_key", "apikey", "x_api_key", "xapikey":
+	case "api_key", "apikey", "x_api_key", "xapikey", apimartVideoMultiplierKey:
 		return true
 	default:
 		return false

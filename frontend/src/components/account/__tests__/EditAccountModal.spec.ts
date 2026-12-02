@@ -747,6 +747,21 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.openai_capabilities).toEqual(expected)
   })
 
+  it.each([['2.5', 2.5], ['', null]])('saves and clears the optional APIMart video multiplier: %s', async (input, expected) => {
+    const account = buildAccount()
+    account.credentials.base_url = 'https://api.apimart.ai/v1'
+    account.credentials.apimart_video_cost_multiplier = 1.75
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const field = wrapper.get<HTMLInputElement>('[data-testid="apimart-video-multiplier"]')
+    expect(field.element.value).toBe('1.75')
+    await field.setValue(input)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.apimart_video_cost_multiplier).toEqual(expected)
+    wrapper.unmount()
+  })
+
   it('disables V2 without changing Ark or other stored extras', async () => {
     const account = buildAccount()
     account.extra = { ...account.extra, globalaiopc_v2_enabled: true, keep_me: true }

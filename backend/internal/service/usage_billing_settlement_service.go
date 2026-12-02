@@ -18,7 +18,8 @@ const (
 )
 
 // UsageBillingSettlementService replays only local, durable billing commands.
-// It never contacts an upstream provider.
+// Its local replay loop never contacts a provider. The independently scheduled
+// APIMart worker shares lifecycle only, and handles new, explicitly bound intents.
 type UsageBillingSettlementService struct {
 	billingRepo          UsageBillingRepository
 	outbox               UsageBillingSettlementRepository
@@ -31,6 +32,8 @@ type UsageBillingSettlementService struct {
 	affiliateService     *AffiliateService
 	balanceNotifyService *BalanceNotifyService
 	timingWheel          *TimingWheelService
+	apimart              *apimartActualWorker
+	apimartCancel        context.CancelFunc
 	running              int32
 	stopped              int32
 	activeMu             sync.Mutex
@@ -70,6 +73,7 @@ func ProvideUsageBillingSettlementService(
 	authCacheInvalidator APIKeyAuthCacheInvalidator,
 	affiliateService *AffiliateService,
 	balanceNotifyService *BalanceNotifyService,
+	upstream HTTPUpstream,
 ) *UsageBillingSettlementService {
 	svc := NewUsageBillingSettlementService(billingRepo, usageLogRepo, timingWheel, welfare, billingCache, deferred)
 	svc.userRepo = userRepo
@@ -77,6 +81,9 @@ func ProvideUsageBillingSettlementService(
 	svc.authCacheInvalidator = authCacheInvalidator
 	svc.affiliateService = affiliateService
 	svc.balanceNotifyService = balanceNotifyService
+	if store, ok := billingRepo.(APIMartSettlementStore); ok && upstream != nil {
+		svc.apimart = &apimartActualWorker{store: store, client: NewAPIMartBillingClient(upstream), accounts: accountRepo, cache: billingCache, auth: authCacheInvalidator}
+	}
 	svc.Start()
 	return svc
 }
@@ -90,6 +97,13 @@ func (s *UsageBillingSettlementService) Start() {
 		if s.isStopped() {
 			return
 		}
+		s.activeMu.Lock()
+		if s.apimart != nil && !s.isStopped() {
+			ctx, cancel := context.WithCancel(context.Background())
+			s.apimartCancel = cancel
+			go s.apimart.run(ctx)
+		}
+		s.activeMu.Unlock()
 		s.scheduleNextRun()
 		go s.RunOnce()
 	})
@@ -102,6 +116,9 @@ func (s *UsageBillingSettlementService) Stop() {
 	s.stopOnce.Do(func() {
 		atomic.StoreInt32(&s.stopped, 1)
 		s.activeMu.Lock()
+		if s.apimartCancel != nil {
+			s.apimartCancel()
+		}
 		if s.activeCancel != nil {
 			s.activeCancel()
 		}

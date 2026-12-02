@@ -1186,7 +1186,8 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	}
 
 	return &ForwardResult{
-		RequestID: requestID,
+		APIMartRequestID: resp.Header.Get("X-Oneapi-Request-Id"),
+		RequestID:        requestID,
 
 		Usage:                         *usage,
 		Model:                         originalModel,
@@ -1744,7 +1745,8 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	}
 
 	return &ForwardResult{
-		RequestID: requestID,
+		APIMartRequestID: resp.Header.Get("X-Oneapi-Request-Id"),
+		RequestID:        requestID,
 
 		Usage:                         *usage,
 		Model:                         originalModel,

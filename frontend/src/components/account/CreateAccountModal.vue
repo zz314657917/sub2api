@@ -1232,6 +1232,11 @@
             :placeholder="apiKeyBaseUrlPlaceholder"
           />
           <p v-if="baseUrlHint" class="input-hint">{{ baseUrlHint }}</p>
+          <label v-if="form.platform === 'openai' && !globalAIOPCV2Enabled && isAPIMartBillingURL(apiKeyBaseUrl)" class="mt-3 block">
+            <span class="input-label">{{ t('admin.accounts.upstreamBilling.videoMultiplier') }}</span>
+            <input v-model="apimartVideoMultiplier" type="number" step="any" class="input" data-testid="apimart-video-multiplier" />
+            <span class="input-hint">{{ t('admin.accounts.upstreamBilling.videoMultiplierHint') }}</span>
+          </label>
           <CnBaseUrlPresets
             v-if="isCNPlatform"
             class="mt-2"
@@ -3582,7 +3587,7 @@ import AccountTimeAvailabilityWindow from '@/components/account/AccountTimeAvail
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import ShareDisplayCard from '@/components/account/ShareDisplayCard.vue'
 import CnBaseUrlPresets from '@/components/account/CnBaseUrlPresets.vue'
-import { applyInterceptWarmup, defaultCNBaseUrl, defaultOpenAIEndpoints, hasExplicitV2BaseURL, normalizeOpenAIEndpointCapabilities, writeOpenAIEndpointCapabilities, type CnAccountMode, type CnApiProtocol } from '@/components/account/credentialsBuilder'
+import { isAPIMartBillingURL, writeAPIMartVideoMultiplier, applyInterceptWarmup, defaultCNBaseUrl, defaultOpenAIEndpoints, hasExplicitV2BaseURL, normalizeOpenAIEndpointCapabilities, writeOpenAIEndpointCapabilities, type CnAccountMode, type CnApiProtocol } from '@/components/account/credentialsBuilder'
 import { formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import { VERTEX_LOCATION_OPTIONS } from '@/constants/account'
@@ -3712,6 +3717,7 @@ const step = ref(1)
 const submitting = ref(false)
 const accountCategory = ref<'oauth-based' | 'apikey' | 'bedrock' | 'service_account'>('oauth-based') // UI selection for account category
 const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-token'
+const apimartVideoMultiplier = ref<string | number>('')
 const apiKeyBaseUrl = ref('https://api.anthropic.com')
 const apiKeyValue = ref('')
 const accountMode = ref<CnAccountMode>('payg')
@@ -4692,6 +4698,7 @@ const resetForm = () => {
   form.expires_at = null
   accountCategory.value = 'oauth-based'
   addMethod.value = 'oauth'
+  apimartVideoMultiplier.value = ''
   apiKeyBaseUrl.value = 'https://api.anthropic.com'
   apiKeyValue.value = ''
   accountMode.value = 'payg'
@@ -5235,6 +5242,10 @@ const handleSubmit = async () => {
   const credentials: Record<string, unknown> = {
     base_url: apiKeyBaseUrl.value.trim() || apiKeyBaseUrlPlaceholder.value,
     api_key: apiKeyValue.value.trim()
+  }
+  if (!writeAPIMartVideoMultiplier(credentials, apimartVideoMultiplier.value, form.platform === 'openai' && !globalAIOPCV2Enabled.value && isAPIMartBillingURL(apiKeyBaseUrl.value))) {
+    appStore.showError(t('admin.accounts.upstreamBilling.videoMultiplierInvalid'))
+    return
   }
   if (form.platform === 'gemini' && isOfficialGeminiBaseUrl(apiKeyBaseUrl.value)) {
     credentials.tier_id = geminiTierAIStudio.value

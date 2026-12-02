@@ -194,9 +194,21 @@ type AccountWithConcurrency struct {
 
 const accountListGroupUngroupedQueryValue = "ungrouped"
 
+// Only the admin account detail/list may include upstream reconciliation amounts.
+func adminAccountDTO(account *service.Account) *dto.Account {
+	out := dto.AccountFromService(account)
+	if out != nil {
+		out.Extra = account.Extra
+		if v, ok := account.Credentials["apimart_video_cost_multiplier"]; ok && service.IsAPIMartBillingAccount(account) && account.OwnerUserID == nil {
+			out.Credentials["apimart_video_cost_multiplier"] = v
+		}
+	}
+	return out
+}
+
 func (h *AccountHandler) buildAccountResponseWithRuntime(ctx context.Context, account *service.Account) AccountWithConcurrency {
 	item := AccountWithConcurrency{
-		Account:            dto.AccountFromService(account),
+		Account:            adminAccountDTO(account),
 		CurrentConcurrency: 0,
 	}
 	if account == nil {
@@ -382,7 +394,7 @@ func (h *AccountHandler) List(c *gin.Context) {
 	for i := range accounts {
 		acc := &accounts[i]
 		item := AccountWithConcurrency{
-			Account:            dto.AccountFromService(acc),
+			Account:            adminAccountDTO(acc),
 			CurrentConcurrency: concurrencyCounts[acc.ID],
 		}
 

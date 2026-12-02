@@ -884,10 +884,22 @@ describe('user UsageView', () => {
     const setupState = (wrapper.vm as any).$?.setupState
     setupState.tooltipData = baseUsageLog({ rate_multiplier: 8.4, pricing_rate_multiplier: 1, balance_conversion_multiplier: 8.4 })
     setupState.tooltipVisible = true
+    setupState.selectedUsageLog = setupState.tooltipData
+    setupState.detailsVisible = true
     await nextTick()
     expect(wrapper.text()).toContain('Pricing rate')
-    expect(wrapper.text()).toContain('Balance conversion')
-    expect(wrapper.text()).toContain('8.40x')
+    expect(wrapper.text()).not.toContain('Balance conversion')
+    expect(wrapper.text()).not.toMatch(/8\.40?x/)
+  })
+
+  it('does not fall back to a stored composite on a legacy image row', async () => {
+    const wrapper = await mountUsageView([baseUsageLog({ image_count: 1, rate_multiplier: 16.8 })])
+    expect(wrapper.get('.table-cell[data-column="group"]').text()).not.toContain('16.8')
+    const state = (wrapper.vm as any).$?.setupState
+    state.tooltipData = baseUsageLog({ image_count: 1, rate_multiplier: 16.8 })
+    state.tooltipVisible = true
+    await nextTick()
+    expect(wrapper.text()).not.toContain('16.8')
   })
 
   it('shows original and billed cost in the cost column', async () => {
@@ -1435,7 +1447,7 @@ describe('user UsageView', () => {
     }
   )
 
-  it('exports pricing, balance conversion, and composite multipliers', async () => {
+  it('exports only the customer pricing multiplier even with a legacy payload', async () => {
     const wrapper = await mountUsageView([baseUsageLog({
       rate_multiplier: 8.4,
       pricing_rate_multiplier: 1,
@@ -1450,8 +1462,10 @@ describe('user UsageView', () => {
       const values = parseSimpleCsvLine(dataLine)
       const row = Object.fromEntries(headers.map((header, index) => [header, values[index]]))
       expect(row['Pricing Rate Multiplier']).toBe('1')
-      expect(row['Balance Conversion Multiplier']).toBe('8.4')
-      expect(row['Composite Rate Multiplier']).toBe('8.4')
+      expect(headers).not.toContain('Balance Conversion Multiplier')
+      expect(headers).not.toContain('Composite Rate Multiplier')
+      expect(values).toHaveLength(headers.length)
+      expect(values).not.toContain('8.4')
     } finally {
       csvExport.restore()
     }

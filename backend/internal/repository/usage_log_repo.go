@@ -28,7 +28,12 @@ import (
 	gocache "github.com/patrickmn/go-cache"
 )
 
-const usageLogSelectColumns = "id, user_id, api_key_id, account_id, request_id, model, requested_model, upstream_model, upstream_response_model, upstream_model_mismatch, group_id, subscription_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_creation_5m_tokens, cache_creation_1h_tokens, image_output_tokens, image_output_cost, image_input_tokens, image_input_cost, input_cost, output_cost, cache_creation_cost, cache_read_cost, total_cost, actual_cost, rate_multiplier, long_context_billing_applied, account_rate_multiplier, billing_type, request_type, stream, openai_ws_mode, duration_ms, first_token_ms, user_agent, ip_address, session_id, native_compaction_v2, image_count, image_size, image_input_size, image_output_size, image_size_source, image_size_breakdown, service_tier, reasoning_effort, inbound_endpoint, upstream_endpoint, cache_ttl_overridden, channel_id, model_mapping_chain, billing_tier, billing_mode, account_stats_cost, media_type, created_at, billing_status, billing_error"
+const usageLogSelectColumns = "id, user_id, api_key_id, account_id, request_id, model, requested_model, upstream_model, upstream_response_model, upstream_model_mismatch, group_id, subscription_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_creation_5m_tokens, cache_creation_1h_tokens, image_output_tokens, image_output_cost, image_input_tokens, image_input_cost, input_cost, output_cost, cache_creation_cost, cache_read_cost, total_cost, actual_cost, rate_multiplier, long_context_billing_applied, account_rate_multiplier, billing_type, request_type, stream, openai_ws_mode, duration_ms, first_token_ms, user_agent, ip_address, session_id, native_compaction_v2, image_count, image_size, image_input_size, image_output_size, image_size_source, image_size_breakdown, service_tier, reasoning_effort, inbound_endpoint, upstream_endpoint, cache_ttl_overridden, channel_id, model_mapping_chain, billing_tier, billing_mode, account_stats_cost, media_type, created_at, " + usageLogDisplayBillingStatus + ", billing_error"
+
+// The original receipt may already be applied while its final price is pending.
+// Keep the wallet/outbox state and charged-cost aggregates untouched; expose only
+// the effective status on the usage read path, never private upstream evidence.
+const usageLogDisplayBillingStatus = `CASE WHEN billing_status='applied' AND EXISTS (SELECT 1 FROM apimart_actual_settlements a WHERE (a.usage_log_id=usage_logs.id OR (a.kind='video' AND a.local_request_id=usage_logs.request_id)) AND a.user_id=usage_logs.user_id AND a.api_key_id=usage_logs.api_key_id AND a.account_id=usage_logs.account_id AND a.status='pending') THEN 'pending' ELSE billing_status END AS billing_status`
 
 // usageLogInsertArgTypes must stay in the same order as:
 //  1. prepareUsageLogInsert().args
@@ -456,6 +461,8 @@ func (r *usageLogRepository) CreatePendingPayloadWithOwnership(ctx context.Conte
 			lease_until = NOW() + (30 * INTERVAL '1 second'),
 			last_error = NULL, updated_at = NOW()
 		WHERE usage_billing_settlement_outbox.status IN ('pending', 'failed')
+		  AND (NOT (usage_billing_settlement_outbox.payload->'primary' ? 'APIMartSettlement' OR EXCLUDED.payload->'primary' ? 'APIMartSettlement')
+		       OR usage_billing_settlement_outbox.payload->'primary'->>'RequestFingerprint' = EXCLUDED.payload->'primary'->>'RequestFingerprint')
 	`, log.ID, payload.Primary.RequestID, payload.Primary.APIKeyID, payloadBytes)
 	if err != nil {
 		return false, false, err
@@ -2318,6 +2325,16 @@ func (r *usageLogRepository) GetByID(ctx context.Context, id int64) (log *servic
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err
+	}
+	if log.ImageCount > 0 && log.AccountID > 0 && r.client != nil {
+		if err = rows.Close(); err != nil {
+			return nil, err
+		}
+		accounts, err := r.loadAccounts(ctx, []int64{log.AccountID})
+		if err != nil {
+			return nil, err
+		}
+		log.Account = accounts[log.AccountID]
 	}
 	return log, nil
 }

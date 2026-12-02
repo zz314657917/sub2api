@@ -497,9 +497,10 @@ type ClaudeUsage struct {
 
 // ForwardResult 转发结果
 type ForwardResult struct {
-	RequestID string
-	Usage     ClaudeUsage
-	Model     string
+	APIMartRequestID string // upstream X-Oneapi-Request-Id, not the usage idempotency key
+	RequestID        string
+	Usage            ClaudeUsage
+	Model            string
 	// UpstreamModel is the actual upstream model after mapping.
 	// Prefer empty when it is identical to Model; persistence normalizes equal values away as no-op mappings.
 	UpstreamModel                 string
@@ -5290,6 +5291,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	}
 
 	return &ForwardResult{
+		APIMartRequestID:              resp.Header.Get("X-Oneapi-Request-Id"),
 		RequestID:                     resp.Header.Get("x-request-id"),
 		Usage:                         *usage,
 		Model:                         originalModel, // 使用原始模型用于计费和日志
@@ -5537,6 +5539,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 	}
 
 	return &ForwardResult{
+		APIMartRequestID:              resp.Header.Get("X-Oneapi-Request-Id"),
 		RequestID:                     resp.Header.Get("x-request-id"),
 		Usage:                         *usage,
 		Model:                         input.OriginalModel,
@@ -8725,6 +8728,7 @@ type usageLogBestEffortWriter interface {
 
 // postUsageBillingParams 统一扣费所需的参数
 type postUsageBillingParams struct {
+	APIMartSettlement     *APIMartSettlementIntent
 	Cost                  *CostBreakdown
 	User                  *User
 	APIKey                *APIKey
@@ -8940,6 +8944,19 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 		RequestPayloadHash: strings.TrimSpace(p.RequestPayloadHash),
 		FinalizeUsageLog:   !p.DeferSettlementFinalize,
 	}
+	if p.APIMartSettlement != nil {
+		cmd.APIMartSettlement = p.APIMartSettlement
+		switch {
+		case p.isNewUserTrialBilling():
+			cmd.APIMartPayer = "trial"
+		case p.shouldSkipSelfOwnedPrivateBilling():
+			cmd.APIMartPayer = "exempt"
+		case p.IsSubscriptionBill:
+			cmd.APIMartPayer = "subscription"
+		default:
+			cmd.APIMartPayer = "wallet"
+		}
+	}
 	if p.APIKey.GroupID != nil {
 		groupID := *p.APIKey.GroupID
 		cmd.GroupID = &groupID
@@ -9048,6 +9065,7 @@ func buildUsageBillingSettlementPayload(requestID string, usageLog *UsageLog, p 
 		return payload, nil
 	}
 	overageParams := *p
+	overageParams.APIMartSettlement = nil // only the original request owns provider evidence
 	overageParams.Cost = overageCost
 	overageParams.NewUserTrial = nil
 	overageParams.SkipUsageCounters = true
@@ -9087,6 +9105,9 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 		return false, ErrUsageBillingRequestIDRequired
 	}
 	if repo == nil {
+		if p.APIMartSettlement != nil {
+			return false, ErrBillingServiceUnavailable
+		}
 		if err := postUsageBilling(ctx, p, deps); err != nil {
 			return false, err
 		}
@@ -9146,6 +9167,7 @@ func applyUsageBillingWithNewUserTrialOverage(ctx context.Context, requestID str
 	overageCost := newUserTrialOverageCost(p.Cost, trialAmount)
 	if overageCost != nil && overageCost.ActualCost > 0 {
 		overageParams := *p
+		overageParams.APIMartSettlement = nil
 		overageParams.Cost = overageCost
 		overageParams.NewUserTrial = nil
 		overageParams.SkipUsageCounters = true
@@ -9803,6 +9825,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		DeferSettlementFinalize:      trialSession != nil,
 		PrepaidBalanceCost:           prepaidBalanceCost,
 	}
+	billingParams.APIMartSettlement = s.apimartNativeUsageIntent(ctx, input, billingModel, cost, usageLog.RateMultiplier)
 	owned, err := persistUsageLogForBilling(ctx, s.usageLogRepo, usageLog, requestID, billingParams)
 	if err != nil {
 		return fmt.Errorf("persist pending usage billing: %w", err)

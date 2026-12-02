@@ -554,6 +554,7 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 	c.JSON(http.StatusOK, chatResp)
 
 	return &OpenAIForwardResult{
+		APIMartRequestID:              resp.Header.Get("X-Oneapi-Request-Id"),
 		RequestID:                     requestID,
 		Usage:                         usage,
 		Model:                         originalModel,
@@ -639,6 +640,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 
 	resultWithUsage := func() *OpenAIForwardResult {
 		return &OpenAIForwardResult{
+			APIMartRequestID:              resp.Header.Get("X-Oneapi-Request-Id"),
 			RequestID:                     requestID,
 			Usage:                         usage,
 			Model:                         originalModel,

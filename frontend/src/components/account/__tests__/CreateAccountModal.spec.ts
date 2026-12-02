@@ -171,6 +171,23 @@ describe('CreateAccountModal OpenAI billing default', () => {
     }))
   })
 
+  it.each([['', undefined], ['2', 2]])('only enables APIMart video cost pricing when explicitly set: %s', async (input, expected) => {
+    const wrapper = mountModal()
+    await selectOpenAI(wrapper)
+    await wrapper.findAll('[data-tour="account-form-type"] button')[1].trigger('click')
+    expect(wrapper.find('[data-testid="apimart-video-multiplier"]').exists()).toBe(false)
+    await wrapper.get('input[placeholder="https://api.openai.com"]').setValue('https://api.apimart.ai/v1')
+    const field = wrapper.get<HTMLInputElement>('[data-testid="apimart-video-multiplier"]')
+    expect(field.element.value).toBe('')
+    await field.setValue(input)
+    await wrapper.get('[data-tour="account-form-name"]').setValue('APIMart')
+    await wrapper.get('input[type="password"]').setValue('fixture-only')
+    await wrapper.get('#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccount.mock.calls[0]?.[0].credentials.apimart_video_cost_multiplier).toBe(expected)
+    wrapper.unmount()
+  })
+
   it('enables standard V2 explicitly without enabling Ark', async () => {
     const wrapper = mountModal()
     await selectOpenAI(wrapper)

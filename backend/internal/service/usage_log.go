@@ -241,6 +241,25 @@ func (u *UsageLog) SyncRequestTypeAndLegacyFields() {
 	u.Stream, u.OpenAIWSMode = ApplyLegacyRequestFields(requestType, u.Stream, u.OpenAIWSMode)
 }
 
+// CustomerUsageRateMultiplier omits an image rate when only a composite was
+// recorded and the account that determined its conversion can no longer be verified.
+func CustomerUsageRateMultiplier(log *UsageLog) *float64 {
+	if log == nil {
+		return nil
+	}
+	if log.ImageCount > 0 && (log.Account == nil || log.Account.UpdatedAt.After(log.CreatedAt)) {
+		modelOnly := *log
+		modelOnly.Account = nil
+		pricing, conversion := UsageRateMultiplierBreakdown(&modelOnly)
+		if conversion == 1 {
+			return nil
+		}
+		return &pricing
+	}
+	pricing, _ := UsageRateMultiplierBreakdown(log)
+	return &pricing
+}
+
 // UsageRateMultiplierBreakdown projects the persisted composite multiplier into
 // its configured pricing and APIMart balance-conversion components. Account
 // detection deliberately uses the account associated with this query result;

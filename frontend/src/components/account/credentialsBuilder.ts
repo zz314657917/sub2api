@@ -19,6 +19,22 @@ export function hasExplicitV2BaseURL(raw: string): boolean {
   } catch { return false }
 }
 
+export function isAPIMartBillingURL(raw: string): boolean {
+  return /^https:\/\/api\.apimart\.ai(?::443)?(?:\/v1)?\/?$/i.test(raw.trim())
+}
+
+export function writeAPIMartVideoMultiplier(creds: Record<string, unknown>, raw: string | number, eligible: boolean): boolean {
+  const key = 'apimart_video_cost_multiplier'
+  if (!eligible || String(raw).trim() === '') {
+    if (key in creds) creds[key] = null
+    return true
+  }
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value <= 0 || value >= 1e12) return false
+  creds[key] = value
+  return true
+}
+
 function endpointName(value: string) { return value.trim().toLowerCase() }
 
 export function readOpenAIEndpointCapabilities(raw: unknown): OpenAIEndpointCapability[] {

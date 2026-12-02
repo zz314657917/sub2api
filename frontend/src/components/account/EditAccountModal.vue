@@ -74,6 +74,11 @@
             :placeholder="editBaseUrlPlaceholder"
           />
           <p v-if="baseUrlHint" class="input-hint">{{ baseUrlHint }}</p>
+          <label v-if="account?.owner_user_id == null && account?.platform === 'openai' && !globalAIOPCV2Enabled && isAPIMartBillingURL(editBaseUrl)" class="mt-3 block">
+            <span class="input-label">{{ t('admin.accounts.upstreamBilling.videoMultiplier') }}</span>
+            <input v-model="apimartVideoMultiplier" type="number" step="any" class="input" data-testid="apimart-video-multiplier" />
+            <span class="input-hint">{{ t('admin.accounts.upstreamBilling.videoMultiplierHint') }}</span>
+          </label>
           <CnBaseUrlPresets
             v-if="isCNApiKeyAccount"
             class="mt-2"
@@ -2708,7 +2713,7 @@ import AccountTimeAvailabilityWindow from '@/components/account/AccountTimeAvail
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import ShareDisplayCard from '@/components/account/ShareDisplayCard.vue'
 import CnBaseUrlPresets from '@/components/account/CnBaseUrlPresets.vue'
-import { applyInterceptWarmup, defaultCNBaseUrl, defaultOpenAIEndpoints, hasExplicitV2BaseURL, normalizeOpenAIEndpointCapabilities, readOpenAIEndpointCapabilities, writeOpenAIEndpointCapabilities, type CnAccountMode, type CnApiProtocol } from '@/components/account/credentialsBuilder'
+import { isAPIMartBillingURL, writeAPIMartVideoMultiplier, applyInterceptWarmup, defaultCNBaseUrl, defaultOpenAIEndpoints, hasExplicitV2BaseURL, normalizeOpenAIEndpointCapabilities, readOpenAIEndpointCapabilities, writeOpenAIEndpointCapabilities, type CnAccountMode, type CnApiProtocol } from '@/components/account/credentialsBuilder'
 import { formatDateTime, formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import { normalizeTimeInputValue } from '@/utils/peak-rate'
@@ -2774,6 +2779,7 @@ interface TempUnschedRuleForm {
 
 // State
 const submitting = ref(false)
+const apimartVideoMultiplier = ref<string | number>('')
 const editBaseUrl = ref('https://api.anthropic.com')
 const editApiKey = ref('')
 const editAccountMode = ref<CnAccountMode>('payg')
@@ -3723,6 +3729,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   if (newAccount.type === 'apikey' && newAccount.credentials) {
     const credentials = newAccount.credentials as Record<string, unknown>
     editBaseUrl.value = (credentials.base_url as string) || defaultBaseUrl.value
+    apimartVideoMultiplier.value = typeof credentials.apimart_video_cost_multiplier === 'number' ? credentials.apimart_video_cost_multiplier : ''
 
     // Load model mappings and detect mode
     loadModelRestrictionFromMapping(credentials.model_mapping as Record<string, unknown> | undefined)
@@ -4335,6 +4342,10 @@ const handleSubmit = async () => {
       const newCredentials: Record<string, unknown> = {
         ...currentCredentials,
         base_url: newBaseUrl
+      }
+      if (!writeAPIMartVideoMultiplier(newCredentials, apimartVideoMultiplier.value, props.account.owner_user_id == null && props.account.platform === 'openai' && !globalAIOPCV2Enabled.value && isAPIMartBillingURL(newBaseUrl))) {
+        appStore.showError(t('admin.accounts.upstreamBilling.videoMultiplierInvalid'))
+        return
       }
       if (isCNApiKeyAccount.value) {
         newCredentials.account_mode = editAccountMode.value

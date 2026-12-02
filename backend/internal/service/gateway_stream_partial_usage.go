@@ -39,6 +39,7 @@ func partialStreamUsageResult(ctx context.Context, c *gin.Context, resp *http.Re
 		return nil
 	}
 	return &ForwardResult{
+		APIMartRequestID:              resp.Header.Get("X-Oneapi-Request-Id"),
 		RequestID:                     resp.Header.Get("x-request-id"),
 		Usage:                         *stream.usage,
 		Model:                         model,

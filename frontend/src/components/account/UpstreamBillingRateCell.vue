@@ -13,7 +13,14 @@
             </span>
           </template>
           <div class="space-y-1">
-            <template v-if="hasEffectiveRate && data">
+            <template v-if="apimart">
+              <p>{{ t('admin.accounts.upstreamBilling.apimartKey', { value: apimartKeyBalance }) }} · {{ formatDate(apimart.key_observed_at) }}</p>
+              <p>{{ t('admin.accounts.upstreamBilling.apimartAccount', { value: credits(apimart.account_balance_credits) }) }} · {{ formatDate(apimart.account_observed_at) }}</p>
+              <p>{{ t('admin.accounts.upstreamBilling.apimartUsage', { value: usd(apimart.usage_usd) }) }}</p>
+              <p v-if="apimart.usage_start && apimart.usage_end">{{ apimart.usage_start }} – {{ apimart.usage_end }}</p>
+              <p>{{ t('admin.accounts.upstreamBilling.updatedAt', { value: formatDate(snapshot?.received_at) }) }}</p>
+            </template>
+            <template v-else-if="hasEffectiveRate && data">
               <p>{{ t('admin.accounts.upstreamBilling.groupRate', { value: data.group_rate_multiplier }) }}</p>
               <p v-if="data.user_rate_multiplier != null">
                 {{ t('admin.accounts.upstreamBilling.userRate', { value: data.user_rate_multiplier }) }}
@@ -87,12 +94,14 @@
         {{ upstreamBalanceInlineText }}
       </span>
     </div>
+    <button v-if="hasAPIMartAccount" type="button" class="text-xs text-blue-600 hover:underline" @click="showAudit = true">{{ t('admin.accounts.upstreamBilling.apimartAudit') }}</button>
+    <APIMartAuditDialog v-if="hasAPIMartAccount && showAudit" :account-id="account.id" @close="showAudit = false" />
     <button
       type="button"
       class="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-blue-600 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
       :disabled="probing"
-      :aria-label="t('admin.accounts.upstreamBilling.manualProbe')"
-      :title="t('admin.accounts.upstreamBilling.manualProbe')"
+      :aria-label="t(apimart ? 'admin.accounts.upstreamBilling.apimartRefresh' : 'admin.accounts.upstreamBilling.manualProbe')"
+      :title="t(apimart ? 'admin.accounts.upstreamBilling.apimartRefresh' : 'admin.accounts.upstreamBilling.manualProbe')"
       data-testid="upstream-billing-probe"
       @click="$emit('probe')"
     >
@@ -103,7 +112,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import APIMartAuditDialog from './APIMartAuditDialog.vue'
 import { useI18n } from 'vue-i18n'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -128,7 +138,19 @@ const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000
 // 探测资格已放宽到全部 API-key 平台（上游是 sub2api 即可应答）。
 const eligible = computed(() => props.account.type === 'apikey')
 const snapshot = computed<UpstreamBillingProbeSnapshot | undefined>(() => props.account.extra?.upstream_billing_probe)
-const data = computed(() => snapshot.value?.data)
+const data = computed(() => snapshot.value?.data?.object === 'sub2api.key_billing' ? snapshot.value.data : undefined)
+const apimart = computed(() => snapshot.value?.data?.object === 'apimart.account_billing' ? snapshot.value.data : undefined)
+const usd = (value?: number) => typeof value === 'number' && Number.isFinite(value) ? `${value.toLocaleString(undefined, { maximumFractionDigits: 8 })} USD` : '—'
+const credits = (value?: number) => typeof value === 'number' && Number.isFinite(value) ? `${value.toLocaleString(undefined, { maximumFractionDigits: 8 })} Credits` : '—'
+const apimartKeyBalance = computed(() => apimart.value?.key_unlimited ? t('admin.accounts.upstreamBilling.apimartUnlimited') : credits(apimart.value?.key_balance_credits))
+const showAudit = ref(false)
+const hasAPIMartAccount = computed(() => {
+  if (apimart.value) return true
+  try {
+    const u = new URL(String(props.account.credentials?.base_url ?? ''))
+    return eligible.value && u.origin === 'https://api.apimart.ai' && !u.username && !u.password && !u.search && !u.hash && ['', '/', '/v1', '/v1/'].includes(u.pathname)
+  } catch { return false }
+})
 const upstreamBalance = computed(() => data.value?.upstream_balance)
 const probeEnabled = computed(() => props.account.extra?.upstream_billing_probe_enabled === true)
 const nextProbeAt = computed(() => {
@@ -262,7 +284,7 @@ const statusClass = computed(() => {
   return ''
 })
 const hasEffectiveRate = computed(() => effectiveRate.value !== '-')
-const primaryValue = computed(() => hasEffectiveRate.value ? effectiveRate.value : statusLabel.value || '-')
+const primaryValue = computed(() => apimart.value ? statusLabel.value || 'APIMart' : hasEffectiveRate.value ? effectiveRate.value : statusLabel.value || '-')
 const formatDate = (value?: string) => value
   ? new Date(value).toLocaleString(undefined, {
       month: '2-digit',

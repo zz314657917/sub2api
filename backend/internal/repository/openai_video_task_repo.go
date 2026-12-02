@@ -96,8 +96,20 @@ func (r *openAIVideoTaskRepository) UpsertSubmitted(ctx context.Context, input *
 		// not overwrite the creation-time model, account, or billing state.
 		conflictClause = `ON CONFLICT (provider, task_id) DO NOTHING`
 	}
+	var dest openAIVideoTaskQuerier = r.db
+	var actualTx *sql.Tx
+	if input.APIMartSettlement != nil {
+		var err error
+		actualTx, err = r.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer actualTx.Rollback()
+		dest = actualTx
+		conflictClause = `ON CONFLICT (provider,task_id) DO NOTHING`
+	}
 	query += " " + conflictClause + " RETURNING " + openAIVideoTaskColumns
-	task, err := scanOpenAIVideoTaskRow(ctx, r.db, query,
+	task, err := scanOpenAIVideoTask(ctx, dest, query,
 		strings.TrimSpace(input.TaskID),
 		provider,
 		input.UserID,
@@ -120,6 +132,14 @@ func (r *openAIVideoTaskRepository) UpsertSubmitted(ctx context.Context, input *
 		openAIVideoTaskNullableTrimmedStringArg(input.RequestPayloadHash),
 		openAIVideoTaskNullableJSONBytesArg(input.SubmitResponse),
 	)
+	if actualTx != nil && err == nil {
+		if err := registerAPIMartVideo(ctx, actualTx, task, input); err != nil {
+			return nil, err
+		}
+		if err := actualTx.Commit(); err != nil {
+			return nil, err
+		}
+	}
 	if provider == service.OpenAIVideoTaskProviderArk && errors.Is(err, sql.ErrNoRows) {
 		return nil, service.ErrSeedanceTaskConflict
 	}
@@ -210,8 +230,13 @@ func (r *openAIVideoTaskRepository) BindSubmitted(ctx context.Context, placehold
 			request_payload_hash = $19,
 			submit_response = $20,
 			updated_at = NOW()
-		WHERE provider = $1 AND task_id = $2
-		RETURNING ` + openAIVideoTaskColumns
+		WHERE provider = $1 AND task_id = $2`
+	if input.APIMartSettlement != nil {
+		// The placeholder belongs to the original reservation. A later callback
+		// cannot rewrite its payer, group or upstream account.
+		query += ` AND user_id=$4 AND api_key_id=$5 AND group_id IS NOT DISTINCT FROM $6 AND account_id=$7 AND billing_status='reserved'`
+	}
+	query += ` RETURNING ` + openAIVideoTaskColumns
 	task, err := scanOpenAIVideoTaskTx(ctx, tx, query,
 		provider,
 		placeholderTaskID,
@@ -237,6 +262,11 @@ func (r *openAIVideoTaskRepository) BindSubmitted(ctx context.Context, placehold
 	if err != nil {
 		return nil, err
 	}
+	if input.APIMartSettlement != nil {
+		if err := registerAPIMartVideo(ctx, tx, task, input); err != nil {
+			return nil, err
+		}
+	}
 	if err := rebindWelfareVoucherDeductions(ctx, tx, input.UserID, welfareVoucherOperationOpenAIVideo, placeholderTaskID, strings.TrimSpace(input.TaskID)); err != nil {
 		return nil, err
 	}
@@ -256,7 +286,27 @@ func (r *openAIVideoTaskRepository) GetByTaskID(ctx context.Context, provider st
 		return nil, sql.ErrNoRows
 	}
 	query := `SELECT ` + openAIVideoTaskColumns + ` FROM openai_video_tasks WHERE provider = $1 AND task_id = $2`
-	return scanOpenAIVideoTaskRow(ctx, r.db, query, normalizeVideoTaskProvider(provider), taskID)
+	t, err := scanOpenAIVideoTaskRow(ctx, r.db, query, normalizeVideoTaskProvider(provider), taskID)
+	if err != nil || t.Provider != service.OpenAIVideoTaskProviderOpenAI {
+		return t, err
+	}
+	var raw []byte
+	err = r.db.QueryRowContext(ctx, `SELECT intent FROM apimart_actual_settlements WHERE api_key_id=$1 AND local_request_id=$2 AND kind='video' AND account_id=$3 AND user_id=$4 AND group_id IS NOT DISTINCT FROM $5 AND intent->>'Policy'='cost_multiplier'`, t.APIKeyID, "video_task:"+taskID, t.AccountID, t.UserID, t.GroupID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var i service.APIMartSettlementIntent
+	if err = json.Unmarshal(raw, &i); err != nil {
+		return nil, err
+	}
+	if !i.Valid() || i.Kind != "video" || len(i.TaskIDs) != 1 || i.TaskIDs[0] != taskID {
+		return nil, service.ErrUsageBillingCommandInvalid
+	}
+	t.APIMartSettlement = &i
+	return t, nil
 }
 
 func (r *openAIVideoTaskRepository) UpdateStatus(ctx context.Context, input *service.OpenAIVideoTaskStatusUpdate) (*service.OpenAIVideoTask, error) {

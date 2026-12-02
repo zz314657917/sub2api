@@ -230,10 +230,14 @@ type OpenAIUsage struct {
 
 // OpenAIForwardResult represents the result of forwarding
 type OpenAIForwardResult struct {
-	RequestID  string
-	ResponseID string
-	Usage      OpenAIUsage
-	Model      string // 原始模型（用于响应和日志显示）
+	// Provider correlation keys are distinct from local billing IDs and OpenAI response IDs.
+	APIMartRequestID     string
+	APIMartTaskIDs       []string
+	APIMartTaskActualUSD map[string]float64
+	RequestID            string
+	ResponseID           string
+	Usage                OpenAIUsage
+	Model                string // 原始模型（用于响应和日志显示）
 	// BillingModel is the model used for cost calculation.
 	// When non-empty, CalculateCost uses this instead of Model.
 	// This is set by the Anthropic Messages conversion path where
@@ -3941,6 +3945,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		serviceTier := extractOpenAIServiceTier(reqBody)
 
 		forwardResult := &OpenAIForwardResult{
+			APIMartRequestID:              resp.Header.Get("X-Oneapi-Request-Id"),
 			RequestID:                     resp.Header.Get("x-request-id"),
 			ResponseID:                    responseID,
 			Usage:                         *usage,
@@ -4336,6 +4341,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	}
 
 	forwardResult := &OpenAIForwardResult{
+		APIMartRequestID:              resp.Header.Get("X-Oneapi-Request-Id"),
 		RequestID:                     resp.Header.Get("x-request-id"),
 		ResponseID:                    responseID,
 		Usage:                         *usage,
@@ -8690,6 +8696,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		PrepaidBalanceCost:           prepaidBalanceCost,
 		RequireBalanceCheck:          input.RequireBalanceCheck,
 		Platform:                     quotaPlatform,
+		APIMartSettlement:            s.apimartUsageIntent(ctx, input, billingModels, cost, usageLog.RateMultiplier),
 	}
 	owned, err := persistUsageLogForBilling(ctx, s.usageLogRepo, usageLog, requestID, billingParams)
 	if err != nil {

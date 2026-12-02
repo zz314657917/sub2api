@@ -32,6 +32,30 @@ import (
 	"go.uber.org/zap"
 )
 
+// LookupStudioImageReceipt is a read-only bridge operation; it never schedules an account.
+func (h *OpenAIGatewayHandler) LookupStudioImageReceipt(c *gin.Context) {
+	ctx := c.Request.Context()
+	if !service.IsStudioBridgeGatewayContext(ctx) {
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	}
+	var req struct {
+		Task    string `json:"task_id"`
+		Receipt string `json:"receipt"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	if c.ShouldBindJSON(&req) != nil {
+		c.AbortWithStatus(http.StatusBadRequest)
+		return
+	}
+	result, err := h.gatewayService.LookupStudioImageCost(ctx, c.GetHeader("X-Sub2API-Studio-User-ID"), c.GetHeader("X-Sub2API-Group-ID"), req.Task, req.Receipt)
+	if err != nil {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 type openAIWSTurnAPIKeyLookup interface {
 	GetByKey(context.Context, string) (*service.APIKey, error)
 }

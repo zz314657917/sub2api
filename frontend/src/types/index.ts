@@ -1141,9 +1141,21 @@ export interface UpstreamBillingBalance {
 
 export type UpstreamBillingProbeStatus = 'ok' | 'unsupported' | 'failed'
 
+export interface APIMartBillingSnapshot {
+  object: 'apimart.account_billing'
+  key_balance_credits?: number
+  key_unlimited?: boolean
+  key_observed_at?: string
+  account_balance_credits?: number
+  account_observed_at?: string
+  usage_usd?: number
+  usage_start?: string
+  usage_end?: string
+}
+
 export interface UpstreamBillingProbeSnapshot {
   status: UpstreamBillingProbeStatus
-  data?: UpstreamBillingData
+  data?: UpstreamBillingData | APIMartBillingSnapshot
   received_at?: string
   fresh_until?: string
   last_attempt_at: string
@@ -1979,9 +1991,8 @@ export interface UsageLog {
   actual_cost: number
   billing_status: 'pending' | 'failed' | 'applied'
   billing_error?: string | null
-  rate_multiplier: number
+  rate_multiplier?: number
   pricing_rate_multiplier?: number
-  balance_conversion_multiplier?: number
   long_context_billing_applied: boolean
   billing_type: number
 
@@ -2027,6 +2038,7 @@ export interface UsageLogAccountSummary {
 }
 
 export interface AdminUsageLog extends UsageLog {
+  balance_conversion_multiplier?: number
   upstream_model?: string | null
   upstream_response_model?: string | null
   upstream_model_mismatch?: boolean | null

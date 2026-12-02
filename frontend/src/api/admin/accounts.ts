@@ -65,6 +65,15 @@ export async function list(
   return data
 }
 
+export interface APIMartAuditRow {
+  id: number; kind: string; status: string; reason: string; created_at: string
+  original_amount: number; adjustment: number | null; upstream_usd: number | null
+}
+export async function listAPIMartActuals(id: number, beforeId = 0): Promise<APIMartAuditRow[]> {
+  const { data } = await apiClient.get<APIMartAuditRow[]>(`/admin/accounts/${id}/apimart-actuals`, { params: { before_id: beforeId } })
+  return data || []
+}
+
 export interface AccountListWithEtagResult {
   notModified: boolean
   etag: string | null

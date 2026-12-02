@@ -67,6 +67,16 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 		_ = ledgerInserted // The request dedup row is authoritative for applying effects.
 	}
 
+	if cmd.MediaType == "video" && strings.HasPrefix(cmd.RequestID, "video_task:") && cmd.UsageLogID > 0 {
+		if err := bindAPIMartVideoPayment(ctx, tx, cmd); err != nil {
+			return nil, err
+		}
+	}
+	if cmd.APIMartSettlement != nil {
+		if err := registerAPIMartUsage(ctx, tx, cmd); err != nil {
+			return nil, err
+		}
+	}
 	result := &service.UsageBillingApplyResult{Applied: true}
 	if err := r.applyUsageBillingEffects(ctx, tx, cmd, result); err != nil {
 		return nil, err

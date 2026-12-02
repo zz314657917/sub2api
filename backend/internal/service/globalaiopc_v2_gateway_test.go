@@ -51,6 +51,8 @@ func (l *v2LifecycleLedger) Observe(_ context.Context, _ int64, _ int64, _ strin
 
 func TestGlobalAIOPCV2LocalMockRestartPoll(t *testing.T) {
 	var posts, gets atomic.Int32
+	// Same model as the APIMart video regression: the native GlobalAIOPC ledger
+	// must still consume exactly its own terminal amount after a worker restart.
 	const model = "kling-v3-omni"
 	body := `{"model":"` + model + `","prompt":"synthetic"}`
 	mock := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +84,7 @@ func TestGlobalAIOPCV2LocalMockRestartPoll(t *testing.T) {
 	a := v2CatalogTestAccount()
 	a.Credentials["base_url"] = mock.URL
 	s := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: localV2HTTP{client: mock.Client()}}
+	require.Nil(t, apimartVideoIntent(ctx, &OpenAIVideoTaskRecordInput{Account: a, Result: &OpenAIForwardResult{Model: model, UpstreamModel: model, VideoTaskID: "mcp-1"}}, .56))
 	resp, e := s.CreateGlobalAIOPCV2Task(ctx, a, []byte(body))
 	require.NoError(t, e)
 	id, e := GlobalAIOPCV2CreatedID(resp.Body)

@@ -565,7 +565,8 @@ func TestOpenAIGatewayServiceVideoTaskSettlement_FailedTaskInvalidatesBalanceCac
 }
 
 type openAIVideoTaskMemoryRepo struct {
-	tasks map[string]*OpenAIVideoTask
+	lastSubmitIntent *APIMartSettlementIntent
+	tasks            map[string]*OpenAIVideoTask
 }
 
 func newOpenAIVideoTaskMemoryRepo() *openAIVideoTaskMemoryRepo {
@@ -573,6 +574,7 @@ func newOpenAIVideoTaskMemoryRepo() *openAIVideoTaskMemoryRepo {
 }
 
 func (r *openAIVideoTaskMemoryRepo) UpsertSubmitted(_ context.Context, input *OpenAIVideoTaskUpsertInput) (*OpenAIVideoTask, error) {
+	r.lastSubmitIntent = input.APIMartSettlement
 	task := &OpenAIVideoTask{
 		ID:                 int64(len(r.tasks) + 1),
 		TaskID:             input.TaskID,

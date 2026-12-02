@@ -3,6 +3,7 @@ package dto
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
@@ -235,19 +236,43 @@ func TestUsageLogFromServiceMultiplierBreakdown(t *testing.T) {
 
 	userDTO := UsageLogFromService(log)
 	adminDTO := UsageLogFromServiceAdmin(log)
-	for _, got := range []*UsageLog{userDTO, &adminDTO.UsageLog} {
-		require.InDelta(t, 16.8, got.RateMultiplier, 1e-12)
-		require.InDelta(t, 2, got.PricingRateMultiplier, 1e-12)
-		require.InDelta(t, 8.4, got.BalanceConversionMultiplier, 1e-12)
-	}
+	require.Equal(t, 2.0, *userDTO.RateMultiplier)
+	require.Equal(t, 2.0, *userDTO.PricingRateMultiplier)
+	body, err := json.Marshal(userDTO)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), `"balance_conversion_multiplier"`)
+	require.InDelta(t, 16.8, *adminDTO.RateMultiplier, 1e-12)
+	require.InDelta(t, 2, *adminDTO.PricingRateMultiplier, 1e-12)
+	require.InDelta(t, 8.4, adminDTO.BalanceConversionMultiplier, 1e-12)
 }
 
 func TestUsageLogFromServiceMultiplierBreakdownFallsBackForOrdinaryUsage(t *testing.T) {
 	t.Parallel()
 
 	got := UsageLogFromService(&service.UsageLog{Model: "gpt-5.6", RateMultiplier: 1.25})
-	require.InDelta(t, 1.25, got.PricingRateMultiplier, 1e-12)
-	require.InDelta(t, 1, got.BalanceConversionMultiplier, 1e-12)
+	require.Equal(t, 1.25, *got.PricingRateMultiplier)
+	require.Equal(t, 1.25, *got.RateMultiplier)
+}
+
+func TestUsageLogFromServiceImageRateRequiresKnownConversion(t *testing.T) {
+	t.Parallel()
+	at := time.Now()
+	log := &service.UsageLog{AccountID: 7, Model: "gpt-image-2", ImageCount: 1, RateMultiplier: 16.8, ActualCost: .42, CreatedAt: at}
+	assertHidden := func() {
+		body, err := json.Marshal(UsageLogFromService(log))
+		require.NoError(t, err)
+		require.NotContains(t, string(body), `"rate_multiplier"`)
+		require.NotContains(t, string(body), `"pricing_rate_multiplier"`)
+		require.Contains(t, string(body), `"actual_cost":0.42`)
+	}
+	assertHidden()
+	log.Account = &service.Account{Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Credentials: map[string]any{"base_url": "https://api.apimart.ai/v1"}, UpdatedAt: at.Add(-time.Hour)}
+	got := UsageLogFromService(log)
+	require.Equal(t, 2.0, *got.RateMultiplier)
+	require.Equal(t, 2.0, *got.PricingRateMultiplier)
+	log.Account.UpdatedAt = at.Add(time.Hour)
+	log.Account.Credentials = nil
+	assertHidden()
 }
 
 func TestUsageLogFromServiceBillingErrorIsAdminOnly(t *testing.T) {

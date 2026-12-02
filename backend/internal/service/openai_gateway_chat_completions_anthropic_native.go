@@ -285,6 +285,7 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 	}
 
 	return &OpenAIForwardResult{
+		APIMartRequestID:              resp.Header.Get("X-Oneapi-Request-Id"),
 		RequestID:                     requestID,
 		Usage:                         claudeUsageToOpenAIUsage(&usage),
 		Model:                         originalModel,
@@ -342,6 +343,7 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 
 	resultWithUsage := func() *OpenAIForwardResult {
 		return &OpenAIForwardResult{
+			APIMartRequestID:              resp.Header.Get("X-Oneapi-Request-Id"),
 			RequestID:                     requestID,
 			Usage:                         claudeUsageToOpenAIUsage(&usage),
 			Model:                         originalModel,

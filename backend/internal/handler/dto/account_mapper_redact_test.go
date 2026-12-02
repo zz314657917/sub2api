@@ -58,6 +58,15 @@ func TestAccountFromServiceShallow_RedactsSensitiveCredentials(t *testing.T) {
 	require.Equal(t, "rt-secret", src.Credentials["refresh_token"])
 }
 
+func TestAccountFromServiceHidesAPIMartAdminReport(t *testing.T) {
+	a := &service.Account{Extra: map[string]any{service.UpstreamBillingProbeExtraKey: map[string]any{"data": map[string]any{"object": "apimart.account_billing", "usage_usd": 1}}, "preserved": 1}}
+	for _, result := range []*Account{AccountFromService(a), AccountFromServiceShallow(a)} {
+		require.NotContains(t, result.Extra, service.UpstreamBillingProbeExtraKey)
+		require.Equal(t, 1, result.Extra["preserved"])
+	}
+	require.Contains(t, a.Extra, service.UpstreamBillingProbeExtraKey)
+}
+
 func TestAccountFromServiceShallow_NilCredentialsOmitsStatus(t *testing.T) {
 	src := &service.Account{ID: 1, Name: "n", Platform: "anthropic", Type: "oauth"}
 	got := AccountFromServiceShallow(src)

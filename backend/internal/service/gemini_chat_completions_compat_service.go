@@ -310,7 +310,8 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 	}
 
 	return &ForwardResult{
-		RequestID: requestID,
+		APIMartRequestID: resp.Header.Get("X-Oneapi-Request-Id"),
+		RequestID:        requestID,
 
 		Usage:                         *usage,
 		Model:                         originalModel,

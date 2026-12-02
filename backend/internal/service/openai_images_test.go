@@ -2021,7 +2021,7 @@ func TestOpenAIGatewayServiceForwardImages_APIMartMidjourneyUploadsAndPayload(t 
 	require.Equal(t, "https://upload.example/ref.png", gjson.GetBytes(submitBody, "image_urls.0").String())
 	require.False(t, gjson.GetBytes(submitBody, "resolution").Exists())
 	require.False(t, gjson.GetBytes(submitBody, "official_fallback").Exists())
-	require.InDelta(t, 0.036, gjson.GetBytes(rec.Body.Bytes(), "cost").Float(), 1e-12)
+	require.False(t, gjson.GetBytes(rec.Body.Bytes(), "cost").Exists())
 }
 
 func TestOpenAIGatewayServiceForwardImages_APIMartMidjourneyDropsUnsupportedStop(t *testing.T) {
@@ -2105,7 +2105,7 @@ func TestOpenAIGatewayServiceForwardImages_APIMartGrokImagineGenerationPayload(t
 	require.False(t, gjson.GetBytes(submitBody, "background").Exists())
 	require.False(t, gjson.GetBytes(submitBody, "resolution").Exists())
 	require.False(t, gjson.GetBytes(submitBody, "image_urls").Exists())
-	require.InDelta(t, 0.024, gjson.GetBytes(rec.Body.Bytes(), "cost").Float(), 1e-12)
+	require.False(t, gjson.GetBytes(rec.Body.Bytes(), "cost").Exists())
 }
 
 func TestOpenAIGatewayServiceForwardImages_APIMartGrokImagineEditUploadsAndPayload(t *testing.T) {
@@ -2263,12 +2263,12 @@ func TestOpenAIGatewayServiceForwardImages_APIMartOfficialCarriesExactOutputSize
 	require.InDelta(t, 0.1126, result.CostOverride.TotalCost, 1e-12)
 	require.Equal(t, 0.0, result.CostOverride.ActualCost)
 	require.Equal(t, string(BillingModeImage), result.CostOverride.BillingMode)
-	require.InDelta(t, 1.126, gjson.GetBytes(rec.Body.Bytes(), "credits_cost").Float(), 1e-12)
-	require.InDelta(t, 0.1126, gjson.GetBytes(rec.Body.Bytes(), "cost").Float(), 1e-12)
+	require.False(t, gjson.GetBytes(rec.Body.Bytes(), "credits_cost").Exists())
+	require.False(t, gjson.GetBytes(rec.Body.Bytes(), "cost").Exists())
 	require.Equal(t, http.StatusOK, rec.Code)
 }
 
-func TestOpenAIGatewayServiceForwardImages_APIMartRejectsMissingCreditsCostForAnyModel(t *testing.T) {
+func TestOpenAIGatewayServiceForwardImages_APIMartDefersMissingCreditsByTaskID(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	body := []byte(`{"model":"midjourney","prompt":"draw poster"}`)
 	req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewReader(body))
@@ -2297,8 +2297,10 @@ func TestOpenAIGatewayServiceForwardImages_APIMartRejectsMissingCreditsCostForAn
 	}
 
 	result, err := svc.ForwardImages(context.Background(), c, account, body, parsed, "")
-	require.Nil(t, result)
-	require.EqualError(t, err, "apimart image task completed without credits_cost")
+	require.NoError(t, err)
+	require.Equal(t, []string{"task_missing_credits"}, result.APIMartTaskIDs)
+	require.Nil(t, result.CostOverride) // ambiguous cost is not credits_cost
+	require.Equal(t, 1, result.ImageCount)
 }
 
 func TestExtractAPIMartImageResults_IgnoresTaskCostWithoutCreditsCost(t *testing.T) {

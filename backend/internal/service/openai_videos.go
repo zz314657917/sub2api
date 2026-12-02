@@ -35,6 +35,7 @@ type openAIVideoTaskAccountRef struct {
 type OpenAIVideoTaskRecordInput struct {
 	// Quote is required for a native Ark create and ignored by other providers.
 	Quote              *SeedanceQuote
+	Subscription       *UserSubscription // authenticated at create; never inferred from a later poll
 	Result             *OpenAIForwardResult
 	APIKey             *APIKey
 	User               *User
@@ -184,6 +185,14 @@ func (s *OpenAIGatewayService) EstimateOpenAIVideoCost(ctx context.Context, apiK
 	if fields.BillingModelSource == BillingModelSourceUpstream && account != nil {
 		billingModel = normalizeOpenAIModelForUpstream(account, billingModel)
 	}
+	// Use the exact wire model selected by the video forwarder, not a retail alias.
+	if rate, configured := apimartAdminVideoCostMultiplier(account); configured && !IsStudioBridgeGatewayContext(ctx) {
+		wireModel := normalizeOpenAIModelForUpstream(account, resolveOpenAIForwardModel(account, originalModel, ""))
+		if apimartActualsEligible(account, wireModel, fields, billingModel, originalModel) {
+			cost, err := s.estimateAPIMartVideoQuote(ctx, account, wireModel, body, rate)
+			return cost, billingModel, err
+		}
+	}
 	multiplier := 1.0
 	if s.cfg != nil {
 		multiplier = s.cfg.Default.RateMultiplier
@@ -245,6 +254,49 @@ func (s *OpenAIGatewayService) EstimateOpenAIVideoCost(ctx context.Context, apiK
 		return nil, billingModel, fmt.Errorf("%w for model: %s", ErrOpenAIVideoPricingUnavailable, billingModel)
 	}
 	return cost, billingModel, nil
+}
+
+// estimateAPIMartVideoQuote prices admission only. Neither a total nor a unit price from
+// this endpoint can populate settlement evidence; that must come from a consume record.
+func (s *OpenAIGatewayService) estimateAPIMartVideoQuote(ctx context.Context, a *Account, wireModel string, body []byte, rate float64) (*CostBreakdown, error) {
+	unavailable := fmt.Errorf("%w: APIMart video quote unavailable", ErrOpenAIVideoPricingUnavailable)
+	q := APIMartPriceQuery{Model: wireModel, Resolution: videoJSONString(body, "resolution"), Size: videoJSONString(body, "size"), Quality: videoJSONString(body, "quality"), N: 1}
+	for _, field := range []struct {
+		keys  []string
+		value *int
+		max   int
+	}{{[]string{"duration", "duration_seconds", "seconds"}, &q.Duration, 3600}, {[]string{"n", "num_videos", "count"}, &q.N, 100}} {
+		for _, k := range field.keys {
+			if raw := gjson.GetBytes(body, k); raw.Exists() {
+				n, err := strconv.Atoi(raw.String())
+				if err != nil || n <= 0 || n > field.max {
+					return nil, unavailable
+				}
+				*field.value = n
+				break
+			}
+		}
+	}
+	p, err := NewAPIMartBillingClient(s.httpUpstream).ModelPrice(ctx, a, q)
+	if err != nil || p == nil || p.Model != wireModel || (p.Unit != "per_call" && p.Unit != "per_second") {
+		return nil, unavailable
+	}
+	var usd float64
+	switch {
+	case p.TotalUSD != nil:
+		usd = *p.TotalUSD
+	case p.UnitPriceUSD != nil && p.Unit == "per_call":
+		usd = *p.UnitPriceUSD * float64(q.N)
+	case p.UnitPriceUSD != nil && q.Duration > 0:
+		usd = *p.UnitPriceUSD * float64(q.Duration*q.N)
+	default:
+		return nil, unavailable
+	}
+	sale := usd * rate
+	if !validAPIMartMoney(usd) || !validAPIMartMoney(sale) || sale <= 0 {
+		return nil, unavailable
+	}
+	return &CostBreakdown{TotalCost: usd, ActualCost: sale, BillingMode: string(BillingModeVideo), apimartVideoAdmissionRate: &rate}, nil
 }
 
 func (s *OpenAIGatewayService) ReserveOpenAIVideoTaskBalance(ctx context.Context, input *OpenAIVideoTaskReserveInput) (*OpenAIVideoTask, *CostBreakdown, error) {
@@ -332,6 +384,7 @@ func (s *OpenAIGatewayService) RecordOpenAIVideoTaskSubmitted(ctx context.Contex
 		ReservedCost:       reservedCost,
 		RequestPayloadHash: input.RequestPayloadHash,
 		SubmitResponse:     input.Result.ResponseBody,
+		APIMartSettlement:  apimartVideoIntent(ctx, input, estimatedCost),
 	})
 	if err != nil {
 		return err
@@ -378,6 +431,7 @@ func (s *OpenAIGatewayService) BindReservedOpenAIVideoTask(ctx context.Context, 
 		ReservedCost:       reservedCost,
 		RequestPayloadHash: input.RequestPayloadHash,
 		SubmitResponse:     input.Result.ResponseBody,
+		APIMartSettlement:  apimartVideoIntent(ctx, input, estimatedCost),
 	})
 	if err != nil {
 		return nil, err
@@ -488,6 +542,20 @@ func (s *OpenAIGatewayService) SettleOpenAIVideoTaskIfTerminal(ctx context.Conte
 	}
 	prepaidCost := normalizeNonNegativeFloat(task.ReservedCost)
 	var costOverride *CostBreakdown
+	if intent := task.APIMartSettlement; intent != nil && intent.Policy == "cost_multiplier" && intent.ExplicitVideoMultiplier != nil {
+		if apiKey.ID != task.APIKeyID || user.ID != task.UserID || account.ID != task.AccountID || apiKey.GroupID == nil || task.GroupID == nil || *apiKey.GroupID != *task.GroupID {
+			return errors.New("original video billing identity unavailable")
+		}
+		if prepaidCost == 0 {
+			if intent.VideoSubscriptionID == nil || input.Subscription == nil || input.Subscription.ID != *intent.VideoSubscriptionID || input.Subscription.UserID != task.UserID || input.Subscription.GroupID != *task.GroupID || apiKey.Group == nil || !apiKey.Group.IsSubscriptionType() {
+				return errors.New("original video subscription unavailable")
+			}
+			// Original usage is provisional until the ledger verifies provider consumption.
+			costOverride = &CostBreakdown{TotalCost: task.EstimatedCost, ActualCost: task.EstimatedCost, BillingMode: string(BillingModeVideo)}
+		} else if input.Subscription != nil {
+			return errors.New("original video wallet payer changed")
+		}
+	}
 	if prepaidCost > 0 {
 		result.BillingModel = firstNonEmptyString(task.BillingModel, result.BillingModel)
 		costOverride = &CostBreakdown{

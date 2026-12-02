@@ -91,6 +91,26 @@ func (h *AccountHandler) ProbeUpstreamBilling(c *gin.Context) {
 	response.Success(c, service.UpstreamBillingProbeResult{AccountID: accountID, Snapshot: snapshot})
 }
 
+// ListAPIMartActuals reads local audit entries only; it neither probes nor settles.
+func (h *AccountHandler) ListAPIMartActuals(c *gin.Context) {
+	if h.upstreamBillingProbe == nil {
+		response.ErrorFrom(c, service.ErrUpstreamBillingProbeUnavailable)
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	before, cursorErr := strconv.ParseInt(c.DefaultQuery("before_id", "0"), 10, 64)
+	if err != nil || id <= 0 || cursorErr != nil || before < 0 {
+		response.BadRequest(c, "Invalid account ID or cursor")
+		return
+	}
+	rows, err := h.upstreamBillingProbe.ListAPIMartActuals(c.Request.Context(), id, before, 20)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, rows)
+}
+
 func (h *AccountHandler) ProbeUpstreamBillingBatch(c *gin.Context) {
 	if h.upstreamBillingProbe == nil {
 		response.ErrorFrom(c, service.ErrUpstreamBillingProbeUnavailable)

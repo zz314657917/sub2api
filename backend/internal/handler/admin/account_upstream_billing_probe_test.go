@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,14 @@ func setupUpstreamBillingProbeRouter() *gin.Engine {
 	router.POST("/admin/accounts/upstream-billing-probe/batch", handler.ProbeUpstreamBillingBatch)
 	router.PUT("/admin/accounts/:id/upstream-billing-probe", handler.SetUpstreamBillingProbeEnabled)
 	return router
+}
+
+func TestAPIMartVideoMultiplierOnlyVisibleInAdminAccountDTO(t *testing.T) {
+	a := &service.Account{Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Credentials: map[string]any{"base_url": "https://api.apimart.ai", "api_key": "fixture", "apimart_video_cost_multiplier": 2.5}}
+	admin := adminAccountDTO(a)
+	require.Equal(t, 2.5, admin.Credentials["apimart_video_cost_multiplier"])
+	require.NotContains(t, admin.Credentials, "api_key")
+	require.NotContains(t, dto.AccountFromService(a).Credentials, "apimart_video_cost_multiplier")
 }
 
 func TestAccountHandlerGetUpstreamBillingProbeSettingsReturnsDefaults(t *testing.T) {

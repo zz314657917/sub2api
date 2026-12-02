@@ -2,6 +2,7 @@
 package dto
 
 import (
+	"maps"
 	"strconv"
 	"time"
 
@@ -242,11 +243,31 @@ func groupFromServiceBase(g *service.Group) Group {
 	}
 }
 
+func isAPIMartAdminReport(snapshot any) bool {
+	switch v := snapshot.(type) {
+	case map[string]any:
+		data, _ := v["data"].(map[string]any)
+		return data["object"] == "apimart.account_billing"
+	case *service.UpstreamBillingProbeSnapshot:
+		return v != nil && v.Data["object"] == "apimart.account_billing"
+	case service.UpstreamBillingProbeSnapshot:
+		return v.Data["object"] == "apimart.account_billing"
+	}
+	return false
+}
+
 func AccountFromServiceShallow(a *service.Account) *Account {
 	if a == nil {
 		return nil
 	}
+	extra := a.Extra
+	if snapshot, ok := extra[service.UpstreamBillingProbeExtraKey]; ok && (service.IsAPIMartBillingAccount(a) || isAPIMartAdminReport(snapshot)) {
+		// Shared DTOs (including nested account groups) must not expose provider costs.
+		extra = maps.Clone(extra)
+		delete(extra, service.UpstreamBillingProbeExtraKey)
+	}
 	redactedCreds, credsStatus := RedactCredentials(a.Credentials)
+	delete(redactedCreds, "apimart_video_cost_multiplier")
 	out := &Account{
 		ID:                      a.ID,
 		Name:                    a.Name,
@@ -255,7 +276,7 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		Type:                    a.Type,
 		Credentials:             redactedCreds,
 		CredentialsStatus:       credsStatus,
-		Extra:                   a.Extra,
+		Extra:                   extra,
 		OwnerUserID:             a.OwnerUserID,
 		ShareMode:               a.ShareMode,
 		ShareStatus:             a.ShareStatus,
@@ -651,7 +672,7 @@ func AccountSummaryFromService(a *service.Account) *AccountSummary {
 	}
 }
 
-func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
+func usageLogFromServiceUser(l *service.UsageLog, pricingRateMultiplier *float64) UsageLog {
 	// 普通用户 DTO：严禁包含管理员字段（例如 account_rate_multiplier、ip_address、account）。
 	requestType := l.EffectiveRequestType()
 	stream, openAIWSMode := service.ApplyLegacyRequestFields(requestType, l.Stream, l.OpenAIWSMode)
@@ -659,64 +680,62 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 	if requestedModel == "" {
 		requestedModel = l.Model
 	}
-	pricingRateMultiplier, balanceConversionMultiplier := service.UsageRateMultiplierBreakdown(l)
 	return UsageLog{
-		ID:                          l.ID,
-		UserID:                      l.UserID,
-		APIKeyID:                    l.APIKeyID,
-		AccountID:                   l.AccountID,
-		RequestID:                   l.RequestID,
-		Model:                       requestedModel,
-		ServiceTier:                 l.ServiceTier,
-		ReasoningEffort:             l.ReasoningEffort,
-		InboundEndpoint:             l.InboundEndpoint,
-		UpstreamEndpoint:            l.UpstreamEndpoint,
-		GroupID:                     l.GroupID,
-		SubscriptionID:              l.SubscriptionID,
-		InputTokens:                 l.InputTokens,
-		OutputTokens:                l.OutputTokens,
-		CacheCreationTokens:         l.CacheCreationTokens,
-		CacheReadTokens:             l.CacheReadTokens,
-		CacheCreation5mTokens:       l.CacheCreation5mTokens,
-		CacheCreation1hTokens:       l.CacheCreation1hTokens,
-		InputCost:                   l.InputCost,
-		OutputCost:                  l.OutputCost,
-		CacheCreationCost:           l.CacheCreationCost,
-		CacheReadCost:               l.CacheReadCost,
-		TotalCost:                   l.TotalCost,
-		ActualCost:                  l.ActualCost,
-		BillingStatus:               l.BillingStatus,
-		RateMultiplier:              l.RateMultiplier,
-		PricingRateMultiplier:       pricingRateMultiplier,
-		BalanceConversionMultiplier: balanceConversionMultiplier,
-		LongContextBillingApplied:   l.LongContextBillingApplied,
-		BillingType:                 l.BillingType,
-		RequestType:                 requestType.String(),
-		Stream:                      stream,
-		OpenAIWSMode:                openAIWSMode,
-		NativeCompactionV2:          l.NativeCompactionV2,
-		DurationMs:                  l.DurationMs,
-		FirstTokenMs:                l.FirstTokenMs,
-		ImageCount:                  l.ImageCount,
-		ImageSize:                   l.ImageSize,
-		ImageInputSize:              l.ImageInputSize,
-		ImageOutputSize:             l.ImageOutputSize,
-		ImageInputTokens:            l.ImageInputTokens,
-		ImageInputCost:              l.ImageInputCost,
-		ImageOutputTokens:           l.ImageOutputTokens,
-		ImageOutputCost:             l.ImageOutputCost,
-		ImageSizeSource:             l.ImageSizeSource,
-		ImageSizeBreakdown:          l.ImageSizeBreakdown,
-		MediaType:                   l.MediaType,
-		UserAgent:                   l.UserAgent,
-		SessionID:                   l.SessionID,
-		CacheTTLOverridden:          l.CacheTTLOverridden,
-		BillingMode:                 l.BillingMode,
-		CreatedAt:                   l.CreatedAt,
-		User:                        UserFromServiceShallow(l.User),
-		APIKey:                      APIKeyFromService(l.APIKey),
-		Group:                       GroupFromServiceShallow(l.Group),
-		Subscription:                UserSubscriptionFromService(l.Subscription),
+		ID:                        l.ID,
+		UserID:                    l.UserID,
+		APIKeyID:                  l.APIKeyID,
+		AccountID:                 l.AccountID,
+		RequestID:                 l.RequestID,
+		Model:                     requestedModel,
+		ServiceTier:               l.ServiceTier,
+		ReasoningEffort:           l.ReasoningEffort,
+		InboundEndpoint:           l.InboundEndpoint,
+		UpstreamEndpoint:          l.UpstreamEndpoint,
+		GroupID:                   l.GroupID,
+		SubscriptionID:            l.SubscriptionID,
+		InputTokens:               l.InputTokens,
+		OutputTokens:              l.OutputTokens,
+		CacheCreationTokens:       l.CacheCreationTokens,
+		CacheReadTokens:           l.CacheReadTokens,
+		CacheCreation5mTokens:     l.CacheCreation5mTokens,
+		CacheCreation1hTokens:     l.CacheCreation1hTokens,
+		InputCost:                 l.InputCost,
+		OutputCost:                l.OutputCost,
+		CacheCreationCost:         l.CacheCreationCost,
+		CacheReadCost:             l.CacheReadCost,
+		TotalCost:                 l.TotalCost,
+		ActualCost:                l.ActualCost,
+		BillingStatus:             l.BillingStatus,
+		RateMultiplier:            pricingRateMultiplier,
+		PricingRateMultiplier:     pricingRateMultiplier,
+		LongContextBillingApplied: l.LongContextBillingApplied,
+		BillingType:               l.BillingType,
+		RequestType:               requestType.String(),
+		Stream:                    stream,
+		OpenAIWSMode:              openAIWSMode,
+		NativeCompactionV2:        l.NativeCompactionV2,
+		DurationMs:                l.DurationMs,
+		FirstTokenMs:              l.FirstTokenMs,
+		ImageCount:                l.ImageCount,
+		ImageSize:                 l.ImageSize,
+		ImageInputSize:            l.ImageInputSize,
+		ImageOutputSize:           l.ImageOutputSize,
+		ImageInputTokens:          l.ImageInputTokens,
+		ImageInputCost:            l.ImageInputCost,
+		ImageOutputTokens:         l.ImageOutputTokens,
+		ImageOutputCost:           l.ImageOutputCost,
+		ImageSizeSource:           l.ImageSizeSource,
+		ImageSizeBreakdown:        l.ImageSizeBreakdown,
+		MediaType:                 l.MediaType,
+		UserAgent:                 l.UserAgent,
+		SessionID:                 l.SessionID,
+		CacheTTLOverridden:        l.CacheTTLOverridden,
+		BillingMode:               l.BillingMode,
+		CreatedAt:                 l.CreatedAt,
+		User:                      UserFromServiceShallow(l.User),
+		APIKey:                    APIKeyFromService(l.APIKey),
+		Group:                     GroupFromServiceShallow(l.Group),
+		Subscription:              UserSubscriptionFromService(l.Subscription),
 	}
 }
 
@@ -726,7 +745,7 @@ func UsageLogFromService(l *service.UsageLog) *UsageLog {
 	if l == nil {
 		return nil
 	}
-	u := usageLogFromServiceUser(l)
+	u := usageLogFromServiceUser(l, service.CustomerUsageRateMultiplier(l))
 	return &u
 }
 
@@ -736,20 +755,23 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 	if l == nil {
 		return nil
 	}
-	usage := usageLogFromServiceUser(l)
+	pricingRate, conversion := service.UsageRateMultiplierBreakdown(l)
+	usage := usageLogFromServiceUser(l, &pricingRate)
+	usage.RateMultiplier = &l.RateMultiplier
 	usage.BillingError = l.BillingError
 	return &AdminUsageLog{
-		UsageLog:              usage,
-		UpstreamModel:         l.UpstreamModel,
-		UpstreamResponseModel: l.UpstreamResponseModel,
-		UpstreamModelMismatch: l.UpstreamModelMismatch,
-		ChannelID:             l.ChannelID,
-		ModelMappingChain:     l.ModelMappingChain,
-		BillingTier:           l.BillingTier,
-		AccountRateMultiplier: l.AccountRateMultiplier,
-		AccountStatsCost:      l.AccountStatsCost,
-		IPAddress:             l.IPAddress,
-		Account:               AccountSummaryFromService(l.Account),
+		UsageLog:                    usage,
+		BalanceConversionMultiplier: conversion,
+		UpstreamModel:               l.UpstreamModel,
+		UpstreamResponseModel:       l.UpstreamResponseModel,
+		UpstreamModelMismatch:       l.UpstreamModelMismatch,
+		ChannelID:                   l.ChannelID,
+		ModelMappingChain:           l.ModelMappingChain,
+		BillingTier:                 l.BillingTier,
+		AccountRateMultiplier:       l.AccountRateMultiplier,
+		AccountStatsCost:            l.AccountStatsCost,
+		IPAddress:                   l.IPAddress,
+		Account:                     AccountSummaryFromService(l.Account),
 	}
 }
 

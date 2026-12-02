@@ -146,8 +146,9 @@ type UsageTokens struct {
 
 // CostBreakdown 费用明细
 type CostBreakdown struct {
-	InputCost                 float64 // 文本输入费用（不含图片输入）
-	ImageInputCost            float64 // 图片输入 token 费用
+	apimartVideoAdmissionRate *float64 // private snapshot, set only by verified video admission quote
+	InputCost                 float64  // 文本输入费用（不含图片输入）
+	ImageInputCost            float64  // 图片输入 token 费用
 	OutputCost                float64
 	ImageOutputCost           float64
 	CacheCreationCost         float64

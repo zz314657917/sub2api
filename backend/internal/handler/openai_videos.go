@@ -287,6 +287,7 @@ func (h *OpenAIGatewayHandler) Videos(c *gin.Context) {
 			return
 		}
 		recordInput := &service.OpenAIVideoTaskRecordInput{
+			Subscription:       subscription,
 			Result:             result,
 			APIKey:             apiKey,
 			User:               apiKey.User,

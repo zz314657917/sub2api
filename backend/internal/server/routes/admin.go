@@ -466,6 +466,7 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.POST("/batch-share-status", h.Admin.Account.BulkSetShareStatus)
 		accounts.GET("/:id", h.Admin.Account.GetByID)
 		accounts.PUT("/:id", h.Admin.Account.Update)
+		accounts.GET("/:id/apimart-actuals", h.Admin.Account.ListAPIMartActuals)
 		accounts.PUT("/:id/upstream-billing-probe", h.Admin.Account.SetUpstreamBillingProbeEnabled)
 		accounts.POST("/:id/upstream-billing-probe", h.Admin.Account.ProbeUpstreamBilling)
 		accounts.DELETE("/:id", h.Admin.Account.Delete)
