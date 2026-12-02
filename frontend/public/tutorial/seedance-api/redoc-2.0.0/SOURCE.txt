@@ -1,0 +1,11 @@
+Redoc Community Edition 2.0.0 — MIT
+Source: https://registry.npmjs.org/redoc/-/redoc-2.0.0.tgz
+npm integrity: sha512-rU8iLdAkT89ywOkYk66Mr+IofqaMASlRvTew0dJvopCORMIPUcPMxjlJbJNC6wsn2vvMnpUFLQ/0ISDWn9BWag==
+
+Upstream package paths: LICENSE and bundles/{redoc.standalone.js,redoc.standalone.js.LICENSE.txt,0a6ad30060afff00cb34.worker.js.LICENSE.txt}.
+The standalone uses its packaged worker code; the associated license notice is retained.
+Upstream standalone SHA-256: c7f107f5259486ec29f726db25e31a46a563b09f5209fd90c0371677e576d311
+Local standalone SHA-256: 00c36448ea546cbf653212c91c50ef240f4505f79dd657b3ce7f470ca2fecacd
+
+The only local change is replacing the attribution image URL https://cdn.redoc.ly/redoc/logo-mini.svg with /tutorial/seedance-api/redoc-2.0.0/logo-mini.svg. Reproduce by substituting the one exact URL in the official standalone file without reformatting. The attribution link is unchanged.
+logo-mini.svg is the official Redocly attribution image from the above URL (SHA-256 1dab4315f8de2177b2b2726b29e84a26314c69cd27d692228947c0058793d5a7).

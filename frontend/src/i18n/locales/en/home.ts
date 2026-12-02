@@ -8,6 +8,7 @@ export default {
     login: 'Login',
     navHome: 'Home',
     navTutorial: 'Tutorial',
+    navApiDocs: 'API Docs',
     navModels: 'Model Plaza',
     navContact: 'Contact',
     getStarted: 'Get Started',

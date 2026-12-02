@@ -101,20 +101,24 @@ const isHomeRoute = computed(() => route.path === '/home' || route.path === '/')
 const showDashboardButton = computed(() => isAuthenticated.value && !isHomeRoute.value)
 
 const navItems = computed<Array<{ to: string; label: string; activePaths: string[] }>>(() => {
-  const items = [
-    { to: '/home', label: t('home.navHome'), activePaths: ['/home', '/'] },
-    { to: '/tutorial', label: t('home.navTutorial'), activePaths: ['/tutorial'] }
-  ]
+  const items = [{ to: '/home', label: t('home.navHome'), activePaths: ['/home', '/'] }]
   if (
     appStore.cachedPublicSettings?.model_plaza_enabled === true &&
     (!appStore.backendModeEnabled || authStore.isAdmin)
   ) {
     items.push({ to: '/models', label: t('home.navModels'), activePaths: ['/models'] })
   }
+  items.push(
+    { to: '/tutorial', label: t('home.navTutorial'), activePaths: ['/tutorial'] },
+    { to: '/tutorial/seedance-video/api', label: t('home.navApiDocs'), activePaths: ['/tutorial/seedance-video/api', '/tutorial/seedance-video/api-reference'] }
+  )
   return items
 })
 
-function isNavItemActive(item: { activePaths: string[] }): boolean {
+function isNavItemActive(item: { to: string; activePaths: string[] }): boolean {
+  if (route.name === 'SeedanceApiReference' || route.name === 'ModelApiReference') {
+    return item.to === '/tutorial/seedance-video/api'
+  }
   return item.activePaths.some((path) => route.path === path || (path !== '/' && route.path.startsWith(`${path}/`)))
 }
 </script>

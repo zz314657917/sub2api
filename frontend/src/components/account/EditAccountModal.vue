@@ -1713,6 +1713,11 @@
             </label>
           </div>
           <p class="input-hint">{{ t('admin.accounts.openai.endpointCapabilitiesDesc') }}</p>
+          <label v-if="account?.platform === 'openai' && account.owner_user_id == null" class="mt-3 flex items-center gap-2 text-sm font-medium">
+            <input v-model="globalAIOPCV2Enabled" type="checkbox" data-testid="globalaiopc-v2-enabled" />
+            启用 GlobalAIOPC 标准 V2 视频接口
+          </label>
+          <p v-if="account?.platform === 'openai' && account.owner_user_id == null" class="input-hint">使用此账号的 V2 上游地址与 API Key。账号开关不代替 SKU 开售确认，也不改变 Ark 开关。</p>
         </div>
       </div>
 
@@ -2687,7 +2692,7 @@ import { extractApiErrorMessage } from '@/utils/apiError'
 import { useAuthStore } from '@/stores/auth'
 import { adminAPI } from '@/api/admin'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
-import type { Account, Proxy, AdminGroup, GroupPlatform, CheckMixedChannelResponse, OpenAICompactMode, OpenAIResponsesMode, AccountCapability } from '@/types'
+import type { Account, Proxy, AdminGroup, GroupPlatform, CheckMixedChannelResponse, OpenAICompactMode, OpenAIResponsesMode, OpenAIEndpointCapability, AccountCapability } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
@@ -2703,7 +2708,7 @@ import AccountTimeAvailabilityWindow from '@/components/account/AccountTimeAvail
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import ShareDisplayCard from '@/components/account/ShareDisplayCard.vue'
 import CnBaseUrlPresets from '@/components/account/CnBaseUrlPresets.vue'
-import { applyInterceptWarmup, defaultCNBaseUrl, type CnAccountMode, type CnApiProtocol } from '@/components/account/credentialsBuilder'
+import { applyInterceptWarmup, defaultCNBaseUrl, defaultOpenAIEndpoints, hasExplicitV2BaseURL, normalizeOpenAIEndpointCapabilities, readOpenAIEndpointCapabilities, writeOpenAIEndpointCapabilities, type CnAccountMode, type CnApiProtocol } from '@/components/account/credentialsBuilder'
 import { formatDateTime, formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import { normalizeTimeInputValue } from '@/utils/peak-rate'
@@ -2897,12 +2902,12 @@ const openaiPassthroughEnabled = ref(false)
 const openaiPassthroughModelFilterEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([])
 const openAILongContextBillingEnabled = ref(false)
+const globalAIOPCV2Enabled = ref(false)
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
 const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
-type OpenAIEndpointCapability = 'chat_completions' | 'embeddings'
-const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>(['chat_completions', 'embeddings'])
+const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>([...defaultOpenAIEndpoints])
 const accountSupportedCapabilities = ref<AccountCapability[]>([])
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
@@ -2988,7 +2993,8 @@ function applySupportedCapabilitiesToExtra(updatePayload: Record<string, unknown
     {}
   const newExtra: Record<string, unknown> = { ...currentExtra }
   if (accountSupportedCapabilities.value.length > 0) {
-    newExtra.supported_capabilities = [...accountSupportedCapabilities.value]
+    newExtra.supported_capabilities = (props.account?.owner_user_id == null && newExtra.globalaiopc_v2_enabled === true)
+      ? [...new Set([...accountSupportedCapabilities.value, 'video'])] : [...accountSupportedCapabilities.value]
   } else {
     delete newExtra.supported_capabilities
   }
@@ -3250,37 +3256,12 @@ const openAITextEndpointCapabilityLabel = computed(() => {
 })
 const openAIEndpointCapabilityOptions = computed<{ value: OpenAIEndpointCapability; label: string }[]>(() => [
   { value: 'chat_completions', label: openAITextEndpointCapabilityLabel.value },
-  { value: 'embeddings', label: t('admin.accounts.openai.capabilityEmbeddings') }
+  { value: 'embeddings', label: t('admin.accounts.openai.capabilityEmbeddings') },
+  { value: 'seedance', label: 'Seedance (Ark)' }
 ])
 const openAITextGenerationCapabilityEnabled = computed(() =>
   openAIEndpointCapabilities.value.includes('chat_completions')
 )
-
-const normalizeOpenAIEndpointCapabilities = (values: OpenAIEndpointCapability[]) => {
-  const allowed: OpenAIEndpointCapability[] = ['chat_completions', 'embeddings']
-  const selected = allowed.filter((value) => values.includes(value))
-  return selected.length > 0 ? selected : allowed
-}
-
-const readOpenAIEndpointCapabilities = (credentials?: Record<string, unknown>): OpenAIEndpointCapability[] => {
-  const raw = credentials?.openai_capabilities
-  if (Array.isArray(raw)) {
-    return normalizeOpenAIEndpointCapabilities(
-      raw.filter((value): value is OpenAIEndpointCapability =>
-        value === 'chat_completions' || value === 'embeddings'
-      )
-    )
-  }
-  if (raw !== null && typeof raw === 'object') {
-    const capabilityMap = raw as Record<string, unknown>
-    return normalizeOpenAIEndpointCapabilities(
-      openAIEndpointCapabilityOptions.value
-        .map((option) => option.value)
-        .filter((value) => capabilityMap[value] === true)
-    )
-  }
-  return ['chat_completions', 'embeddings']
-}
 
 const toggleOpenAIEndpointCapability = (capability: OpenAIEndpointCapability, event?: Event) => {
   if (openAIEndpointCapabilities.value.includes(capability)) {
@@ -3303,14 +3284,6 @@ const toggleOpenAIEndpointCapability = (capability: OpenAIEndpointCapability, ev
   ])
 }
 
-const applyOpenAIEndpointCapabilities = (credentials: Record<string, unknown>) => {
-  const capabilities = normalizeOpenAIEndpointCapabilities(openAIEndpointCapabilities.value)
-  if (capabilities.length === 2) {
-    delete credentials.openai_capabilities
-    return
-  }
-  credentials.openai_capabilities = capabilities
-}
 const normalizeOpenAIResponsesMode = (mode: unknown): OpenAIResponsesMode => {
   if (mode === 'force_responses' || mode === 'force_chat_completions') {
     return mode
@@ -3540,12 +3513,13 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   openaiPassthroughModelFilterEnabled.value = false
   openAICompactMode.value = 'auto'
   openAIResponsesMode.value = 'auto'
-  openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
+  openAIEndpointCapabilities.value = [...defaultOpenAIEndpoints]
   openAICompactModelMappings.value = []
   openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   codexCLIOnlyEnabled.value = false
   openAILongContextBillingEnabled.value = false
+  globalAIOPCV2Enabled.value = newAccount.platform === 'openai' && newAccount.type === 'apikey' && extra?.globalaiopc_v2_enabled === true
   codexFingerprintMode.value = 'off'
   openAIQuotaAutoPause5hThreshold.value = null
   openAIQuotaAutoPause7dThreshold.value = null
@@ -3570,9 +3544,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     openAICompactMode.value = (extra?.openai_compact_mode as OpenAICompactMode) || 'auto'
     if (newAccount.type === 'apikey') {
       openAIResponsesMode.value = normalizeOpenAIResponsesMode(extra?.openai_responses_mode)
-      openAIEndpointCapabilities.value = readOpenAIEndpointCapabilities(
-        newAccount.credentials as Record<string, unknown> | undefined
-      )
+      openAIEndpointCapabilities.value = readOpenAIEndpointCapabilities(newAccount.credentials?.openai_capabilities)
       if (!openAITextGenerationCapabilityEnabled.value) {
         openAIResponsesMode.value = 'auto'
       }
@@ -4352,6 +4324,10 @@ const handleSubmit = async () => {
     // For apikey type, handle credentials update
     if (props.account.type === 'apikey') {
       const currentCredentials = (props.account.credentials as Record<string, unknown>) || {}
+      if (props.account.platform === 'openai' && props.account.owner_user_id == null && globalAIOPCV2Enabled.value && !hasExplicitV2BaseURL(editBaseUrl.value)) {
+        appStore.showError('请显式填写此账号的 GlobalAIOPC V2 上游地址，不能使用 OpenAI 默认地址。')
+        return
+      }
       const newBaseUrl = editBaseUrl.value.trim() || defaultBaseUrl.value
       const shouldApplyModelMapping = !isOpenAIModelRestrictionDisabled.value
 
@@ -4400,7 +4376,7 @@ const handleSubmit = async () => {
         } else {
           delete newCredentials.compact_model_mapping
         }
-        applyOpenAIEndpointCapabilities(newCredentials)
+        writeOpenAIEndpointCapabilities(newCredentials, openAIEndpointCapabilities.value)
       }
 
       // Add pool mode if enabled
@@ -4779,6 +4755,10 @@ const handleSubmit = async () => {
         newExtra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value
         newExtra.openai_oauth_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value)
       } else if (props.account.type === 'apikey') {
+        if (props.account.owner_user_id != null) delete newExtra.globalaiopc_v2_enabled
+        else if (globalAIOPCV2Enabled.value || currentExtra.globalaiopc_v2_enabled === true) {
+          newExtra.globalaiopc_v2_enabled = globalAIOPCV2Enabled.value
+        }
         newExtra.openai_apikey_responses_websockets_v2_mode = openaiAPIKeyResponsesWebSocketV2Mode.value
         newExtra.openai_apikey_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiAPIKeyResponsesWebSocketV2Mode.value)
       }

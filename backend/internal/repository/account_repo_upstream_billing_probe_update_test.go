@@ -83,8 +83,8 @@ func TestLockAndMergeAccountProbeExtraUsesCurrentDatabaseSnapshot(t *testing.T) 
 
 			mock.ExpectQuery(`(?s)`+regexp.QuoteMeta("SELECT")+`.*`+regexp.QuoteMeta("FOR NO KEY UPDATE")).
 				WithArgs(int64(27), service.PlatformOpenAI, service.AccountTypeAPIKey, `{"api_key":"sk-test"}`, nil).
-				WillReturnRows(sqlmock.NewRows([]string{"identity_unchanged", "enabled", "rate_sync_enabled", "snapshot"}).
-					AddRow(tt.identityUnchanged, tt.databaseEnabled, nil, tt.databaseSnapshot))
+				WillReturnRows(sqlmock.NewRows([]string{"identity_unchanged", "enabled", "rate_sync_enabled", "snapshot", "video_pricing"}).
+					AddRow(tt.identityUnchanged, tt.databaseEnabled, nil, tt.databaseSnapshot, []byte(`{"globalaiopc_v2_rule_x":"latest"}`)))
 
 			account := &service.Account{
 				ID:          27,
@@ -101,6 +101,11 @@ func TestLockAndMergeAccountProbeExtraUsesCurrentDatabaseSnapshot(t *testing.T) 
 				require.Equal(t, tt.wantSnapshot, got[service.UpstreamBillingProbeExtraKey])
 			}
 			require.Equal(t, tt.wantEnabled, got[service.UpstreamBillingProbeEnabledExtraKey])
+			if tt.identityUnchanged {
+				require.Equal(t, "latest", got["globalaiopc_v2_rule_x"])
+			} else {
+				require.NotContains(t, got, "globalaiopc_v2_rule_x")
+			}
 			require.NoError(t, mock.ExpectationsWereMet())
 		})
 	}
@@ -115,8 +120,8 @@ func TestLockAndMergeAccountProbeExtraRejectsManualRateUsingCurrentDatabaseState
 
 	mock.ExpectQuery(`(?s)`+regexp.QuoteMeta("SELECT")+`.*`+regexp.QuoteMeta("FOR NO KEY UPDATE")).
 		WithArgs(int64(27), service.PlatformOpenAI, service.AccountTypeAPIKey, `{"api_key":"sk-test"}`, nil).
-		WillReturnRows(sqlmock.NewRows([]string{"identity_unchanged", "enabled", "rate_sync_enabled", "snapshot"}).
-			AddRow(true, []byte(`true`), []byte(`true`), nil))
+		WillReturnRows(sqlmock.NewRows([]string{"identity_unchanged", "enabled", "rate_sync_enabled", "snapshot", "video_pricing"}).
+			AddRow(true, []byte(`true`), []byte(`true`), nil, nil))
 
 	manualRate := 1.25
 	account := &service.Account{
@@ -170,8 +175,8 @@ func TestLockAndMergeAccountProbeExtraAllowsManualRateWhenSyncIsExplicitlyDisabl
 
 			mock.ExpectQuery(`(?s)`+regexp.QuoteMeta("SELECT")+`.*`+regexp.QuoteMeta("FOR NO KEY UPDATE")).
 				WithArgs(int64(27), service.PlatformOpenAI, service.AccountTypeAPIKey, `{"api_key":"sk-test"}`, nil).
-				WillReturnRows(sqlmock.NewRows([]string{"identity_unchanged", "enabled", "rate_sync_enabled", "snapshot"}).
-					AddRow(true, []byte(`true`), []byte(`true`), []byte(`{"status":"ok"}`)))
+				WillReturnRows(sqlmock.NewRows([]string{"identity_unchanged", "enabled", "rate_sync_enabled", "snapshot", "video_pricing"}).
+					AddRow(true, []byte(`true`), []byte(`true`), []byte(`{"status":"ok"}`), nil))
 
 			manualRate := 1.25
 			account := &service.Account{
@@ -246,6 +251,13 @@ func TestUpdateExtraNilProbeRemovesKeyInsteadOfWritingJSONNull(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestGlobalAIOPCV2CatalogBulkPatchIgnoresStalePricing(t *testing.T) {
+	repo := newAccountRepositoryWithSQL(nil, &recordingSQLExecutor{}, nil)
+	rows, err := repo.BulkUpdate(context.Background(), []int64{27}, service.AccountBulkUpdate{Extra: map[string]any{service.GlobalAIOPCV2CatalogExtraKey: "stale", service.GlobalAIOPCV2RulePrefix + "abc": map[string]any{"confirmed": true}}})
+	require.NoError(t, err)
+	require.Zero(t, rows, "generic bulk patch with only reserved keys must not write")
 }
 
 func TestBulkUpdateNilProbeRemovesKeyInsteadOfWritingJSONNull(t *testing.T) {
@@ -334,8 +346,8 @@ func TestUpdateWithAccountBillingSettingsRollsBackWhenOutboxFails(t *testing.T) 
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)`+regexp.QuoteMeta("SELECT")+`.*`+regexp.QuoteMeta("FOR NO KEY UPDATE")).
 		WithArgs(int64(27), service.PlatformOpenAI, service.AccountTypeAPIKey, `{"api_key":"sk-test"}`, nil).
-		WillReturnRows(sqlmock.NewRows([]string{"identity_unchanged", "enabled", "rate_sync_enabled", "snapshot"}).
-			AddRow(true, []byte(`true`), []byte(`true`), []byte(`{"status":"ok"}`)))
+		WillReturnRows(sqlmock.NewRows([]string{"identity_unchanged", "enabled", "rate_sync_enabled", "snapshot", "video_pricing"}).
+			AddRow(true, []byte(`true`), []byte(`true`), []byte(`{"status":"ok"}`), nil))
 	mock.ExpectExec(`(?s)UPDATE .*accounts.*SET.*WHERE .*id.*`).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`(?s)SELECT .* FROM "accounts" WHERE "id" = \$1`).
@@ -392,8 +404,8 @@ func TestAccountRepositoryUpdatePreservesRateMultiplier(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)`+regexp.QuoteMeta("SELECT")+`.*`+regexp.QuoteMeta("FOR NO KEY UPDATE")).
 		WithArgs(int64(27), service.PlatformOpenAI, service.AccountTypeAPIKey, `{"api_key":"sk-test"}`, nil).
-		WillReturnRows(sqlmock.NewRows([]string{"identity_unchanged", "enabled", "rate_sync_enabled", "snapshot"}).
-			AddRow(true, []byte(`true`), []byte(`true`), []byte(`{"status":"ok"}`)))
+		WillReturnRows(sqlmock.NewRows([]string{"identity_unchanged", "enabled", "rate_sync_enabled", "snapshot", "video_pricing"}).
+			AddRow(true, []byte(`true`), []byte(`true`), []byte(`{"status":"ok"}`), nil))
 	mock.ExpectExec("UPDATE_ACCOUNT_WITHOUT_RATE_MULTIPLIER").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`(?s)SELECT .* FROM "accounts" WHERE "id" = \$1`).
@@ -561,6 +573,6 @@ func updatedAccountRows(id int64, extra string) *sqlmock.Rows {
 		[]byte(`{"api_key":"sk-test"}`), []byte(extra), nil,
 		service.AccountShareModePrivate, service.AccountShareStatusNotShared, nil, 1, nil, 1, 1.0,
 		service.StatusActive, nil, nil, nil, false, true, nil, nil, nil, nil, nil,
-		nil, nil, nil,
+		nil, nil, nil, nil, service.QuotaDimensionGlobal,
 	)
 }

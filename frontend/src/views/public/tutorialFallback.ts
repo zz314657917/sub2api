@@ -1,5 +1,6 @@
 import type { TutorialPage } from '@/types'
 import { codexTutorialConfig } from './tutorialQuickstart'
+import seedanceVideoGuide from './seedanceVideoTutorial.md?raw'
 
 const timestamp = '2026-05-21T00:00:00Z'
 
@@ -527,5 +528,18 @@ Codex CLI 或 Claude Code 安装后，先新开终端，再用 \`codex --version
 - 通用 OpenAI 兼容客户端：如果客户端要求 \`/v1\`，填写 \`https://ai.3zapi.com/v1\`，并让协议模式与所选端点匹配。
 - Claude Code（Anthropic Messages）：填写 \`https://ai.3zapi.com\`，不加 \`/v1\`，不要选 OpenAI 协议。
 `.trim()
+  },
+  {
+    id: 11,
+    slug: 'seedance-video',
+    title: 'Seedance 视频生成：创建任务与获取视频',
+    description: '用本站密钥提交视频任务。官方满血版与按秒特价版使用不同接口。',
+    category: '使用指南',
+    sort_order: 95,
+    status: 'published',
+    created_at: timestamp,
+    updated_at: timestamp,
+    published_at: timestamp,
+    content_md: seedanceVideoGuide.trim()
   }
 ]

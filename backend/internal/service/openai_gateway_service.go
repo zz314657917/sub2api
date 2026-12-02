@@ -8306,6 +8306,8 @@ type OpenAIRecordUsageInput struct {
 	RequestPayloadHash   string
 	RequestStartedAt     time.Time
 	RequestIDOverride    string
+	seedanceTokenBilling bool           // Historical native Ark tasks require token pricing.
+	seedanceQuote        *SeedanceQuote // Validated and bound to the persisted Ark task by SettleSeedanceTask.
 	MediaType            string
 	BillingTierOverride  string
 	RequestCountOverride int
@@ -8371,6 +8373,23 @@ func (s *OpenAIGatewayService) RecordCyberPolicyUsageLog(ctx context.Context, in
 	}
 }
 
+// openAIUsageMultipliers samples customer pricing at the captured request time.
+// Per-request and image pricing do not include the token peak factor.
+func (s *OpenAIGatewayService) openAIUsageMultipliers(ctx context.Context, apiKey *APIKey, user *User) (token, perRequest, image float64) {
+	base := 1.0
+	if s.cfg != nil {
+		base = s.cfg.Default.RateMultiplier
+	}
+	if apiKey.GroupID != nil && apiKey.Group != nil {
+		base = s.getUserGroupRateMultiplier(ctx, user.ID, *apiKey.GroupID, apiKey.Group.RateMultiplier)
+	}
+	if s.membershipService != nil {
+		base = s.membershipService.ApplyRateMultiplier(ctx, user.ID, base)
+	}
+	token, image = computePeakAwareMultipliers(apiKey, base, requestPricingTime(ctx))
+	return token, base, image
+}
+
 // RecordUsage records usage and deducts balance
 func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRecordUsageInput) error {
 	if input == nil {
@@ -8416,21 +8435,12 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		ImageOutputTokens:    result.Usage.ImageOutputTokens,
 	}
 
-	// Get rate multiplier
-	multiplier := 1.0
-	if s.cfg != nil {
-		multiplier = s.cfg.Default.RateMultiplier
+	var multiplier, perRequestMultiplier, imageMultiplier float64
+	if q := input.seedanceQuote; q != nil {
+		multiplier = q.RateMultiplier
+	} else {
+		multiplier, perRequestMultiplier, imageMultiplier = s.openAIUsageMultipliers(ctx, apiKey, user)
 	}
-	if apiKey.GroupID != nil && apiKey.Group != nil {
-		multiplier = s.getUserGroupRateMultiplier(ctx, user.ID, *apiKey.GroupID, apiKey.Group.RateMultiplier)
-	}
-	if s.membershipService != nil {
-		multiplier = s.membershipService.ApplyRateMultiplier(ctx, user.ID, multiplier)
-	}
-	perRequestMultiplier := multiplier
-	// token 倍率叠加分时因子（token 计费含图片 token，图片按次倍率不受影响）。分时因子按请求开始时刻计算，
-	// 不并入上面的 Resolve，以免污染 user:group 倍率缓存。
-	multiplier, imageMultiplier := computePeakAwareMultipliers(apiKey, multiplier, requestPricingTime(ctx))
 
 	var cost *CostBreakdown
 	var err error
@@ -8452,7 +8462,9 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		result.UpstreamModel,
 		result.Model,
 	)
-	billingModels = s.filterCNProviderBillingModelCandidates(ctx, account, apiKey, billingModels)
+	if input.seedanceQuote == nil {
+		billingModels = s.filterCNProviderBillingModelCandidates(ctx, account, apiKey, billingModels)
+	}
 	if result.ImageCount > 0 {
 		imageMultiplier = apimartImageUsageMultiplierForModels(account, billingModels, imageMultiplier)
 	}
@@ -8465,7 +8477,17 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	if previewOnlyImage {
 		previewImageBillingMode = s.openAIImagePreviewBillingMode(ctx, apiKey, billingModels)
 	}
-	if previewImageBillingMode == string(BillingModeImage) || previewImageBillingMode == string(BillingModePerRequest) {
+	if q := input.seedanceQuote; q != nil {
+		cost, err = frozenSeedanceCost(q, tokens.OutputTokens)
+		if err != nil {
+			return err
+		}
+	} else if input.seedanceTokenBilling {
+		cost, err = s.seedanceTokenCost(ctx, apiKey, billingModels, tokens, multiplier)
+		if err != nil {
+			return err
+		}
+	} else if previewImageBillingMode == string(BillingModeImage) || previewImageBillingMode == string(BillingModePerRequest) {
 		// An image endpoint may produce progress/preview events without completing
 		// an image. Per-image/per-request estimates (including a result override)
 		// are not a completed-image charge. Keep the measured usage row, but make

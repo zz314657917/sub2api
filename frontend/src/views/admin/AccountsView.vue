@@ -124,6 +124,10 @@
                         {{ t('admin.accounts.toolActions') }}
                       </div>
                     </div>
+                    <RouterLink v-if="!isSharedAccountsPage" to="/admin/globalaiopc-v2" class="account-tools-menu-item">
+                      <span class="account-tools-menu-icon bg-primary-50 text-primary-600"><Icon name="grid" size="sm" /></span>
+                      <span>GlobalAIOPC V2 视频定价与对账</span>
+                    </RouterLink>
                     <button class="account-tools-menu-item" @click="openErrorPassthrough">
                       <span class="account-tools-menu-icon bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-300">
                         <Icon name="shield" size="sm" />

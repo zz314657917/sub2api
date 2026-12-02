@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 )
@@ -165,8 +166,87 @@ func (r *ModelPricingResolver) resolveConfiguredPricing(config *ChannelModelPric
 	return resolved
 }
 
+type seedancePricingGroupKey struct{}
+
+// The authentication snapshot does not carry group ModelPricing. Even an empty
+// snapshot from a cache hit is not evidence that the group has no overrides.
+// Resolve the current authoritative row before considering channel fallback.
+func loadSeedancePricingGroup(ctx context.Context, channels *ChannelService, group *Group) (*Group, error) {
+	if group == nil || !group.IsActive() || group.Platform != PlatformOpenAI {
+		return nil, fmt.Errorf("Seedance pricing requires an active OpenAI group")
+	}
+	if cached, _ := ctx.Value(seedancePricingGroupKey{}).(*Group); cached != nil && cached.ID == group.ID {
+		return cached, nil
+	}
+	if channels == nil || channels.groupRepo == nil {
+		return group, nil
+	}
+	loaded, err := channels.groupRepo.GetByIDLite(ctx, group.ID)
+	if err != nil {
+		return nil, fmt.Errorf("load Seedance group pricing: %w", err)
+	}
+	if loaded == nil || loaded.ID != group.ID || !loaded.IsActive() || loaded.Platform != PlatformOpenAI {
+		return nil, fmt.Errorf("Seedance pricing group is unavailable")
+	}
+	return loaded, nil
+}
+
+// resolveSeedancePricing deliberately does not use regular model lookup: its
+// wildcard, interval and provider-default fallbacks cannot price an Ark SKU.
+func (r *ModelPricingResolver) resolveSeedancePricing(ctx context.Context, group *Group, sku string) (float64, string, error) {
+	group, err := loadSeedancePricingGroup(ctx, r.channelService, group)
+	if err != nil {
+		return 0, "", err
+	}
+	if price, found, err := exactSeedanceOutputPrice(group.ModelPricing, sku, true); found || err != nil {
+		return price, PricingSourceGroup, err
+	}
+	if r.channelService != nil {
+		channel, err := r.channelService.GetChannelForGroup(ctx, group.ID)
+		if err != nil {
+			return 0, "", fmt.Errorf("load Seedance pricing channel: %w", err)
+		}
+		if channel != nil {
+			if price, found, err := exactSeedanceOutputPrice(channel.ModelPricing, sku, false); found || err != nil {
+				return price, PricingSourceChannel, err
+			}
+		}
+	}
+	return 0, "", fmt.Errorf("no exact Seedance output price for %s", sku)
+}
+
+func exactSeedanceOutputPrice(entries []ChannelModelPricing, sku string, groupEntry bool) (float64, bool, error) {
+	var matched *ChannelModelPricing
+	for i := range entries {
+		entry := &entries[i]
+		if !groupEntry && entry.Platform != PlatformOpenAI {
+			continue
+		}
+		for _, model := range entry.Models {
+			if normalizeChannelPricingModelName(model) != sku {
+				continue
+			}
+			if matched != nil {
+				return 0, true, fmt.Errorf("multiple exact Seedance prices for %s", sku)
+			}
+			matched = entry
+		}
+	}
+	if matched == nil {
+		return 0, false, nil
+	}
+	if (matched.Platform != PlatformOpenAI && matched.Platform != "") ||
+		(matched.BillingMode != BillingModeToken && matched.BillingMode != "") ||
+		len(matched.Intervals) != 0 || matched.OutputPrice == nil || !validSeedanceAmount(*matched.OutputPrice) {
+		return 0, true, fmt.Errorf("Seedance SKU %s requires a flat, explicit token output price", sku)
+	}
+	// The existing group/channel editors convert display prices per million to
+	// site balance units per token when writing OutputPrice. Do not convert twice.
+	return *matched.OutputPrice, true, nil
+}
+
 func matchGroupModelPricing(group *Group, model string) *ChannelModelPricing {
-	if group == nil {
+	if group == nil || isSeedancePricingKey(model) {
 		return nil
 	}
 	model = normalizeChannelPricingModelName(model)

@@ -144,6 +144,7 @@ func snapshotOpenAIWSBillingAPIKey(conn, pricing *service.APIKey) *service.APIKe
 
 // OpenAIGatewayHandler handles OpenAI API gateway requests
 type OpenAIGatewayHandler struct {
+	v2Ledger                 service.GlobalAIOPCV2Ledger
 	gatewayService           *service.OpenAIGatewayService
 	billingCacheService      *service.BillingCacheService
 	welfareService           *service.WelfareService

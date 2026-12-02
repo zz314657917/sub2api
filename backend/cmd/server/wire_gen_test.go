@@ -89,6 +89,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // cnProviderBalanceCheck
 		&service.UsageBillingSettlementService{},
 		nil, // Gemini cache recovery was not started by this test
+		nil, // V2 poller not started
 	)
 
 	require.NotPanics(t, func() {

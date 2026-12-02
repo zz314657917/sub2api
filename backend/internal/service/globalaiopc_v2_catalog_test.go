@@ -1,0 +1,250 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/stretchr/testify/require"
+)
+
+func v2CatalogTestAccount() *Account {
+	return &Account{ID: 21, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"base_url": "https://mock.example/kyyReactApiServer/v2", "api_key": "fake-local"}, Extra: map[string]any{GlobalAIOPCV2EnabledExtraKey: true}}
+}
+func v2MockResponse(code int, body string) *http.Response {
+	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body))}
+}
+func TestGlobalAIOPCV2CatalogPaginationMatchingAndRules(t *testing.T) {
+	a := v2CatalogTestAccount()
+	row := func(sku, alias, unit, display string) map[string]any {
+		return map[string]any{"billingSkuKey": sku, "modelType": "VIDEO", "modelAlias": alias, "priceDisplay": display, "billingType": unit, "configured": true, "price": map[string]any{"status": 1, "unitPrice": 3, "inputTokenPrice": 59.5, "outputTokenPrice": 59.5}}
+	}
+	child := func(key, name string, rows ...map[string]any) map[string]any {
+		return map[string]any{"modelKey": key, "modelName": name, "billingSkus": rows}
+	}
+	group := func(kind string, models ...map[string]any) map[string]any {
+		return map[string]any{"serviceType": kind, "models": models}
+	}
+	page := func(n int, groups ...map[string]any) *http.Response {
+		v, _ := json.Marshal(map[string]any{"code": 0, "data": map[string]any{"current": n, "pages": 2, "total": 3, "records": groups}})
+		return v2MockResponse(200, string(v))
+	}
+	responses := []*http.Response{page(1, group("video_gen", map[string]any{"modelKey": "Future-MixedCase", "children": []any{child("sub1", "无参考视频", row("s480", "480p", "TIME_TOKEN_BASED", "8.5折"), row("s720", "720p", "TIME_TOKEN_BASED", "8.5折")), child("sub2", "有参考视频", row("sref", "720p", "TIME_BASED", "3积分"))}})), page(2, group("voice_clone", child("Audio", "声音", row("no", "", "CALL_BASED", "1积分"))), group("video_gen", child("Future-Call", "按次", row("scall", "", "CALL_BASED", "3积分"))))}
+	upstream := &queuedHTTPUpstreamStub{responses: responses, onCall: func(req *http.Request, s *queuedHTTPUpstreamStub) {
+		require.Equal(t, http.MethodPost, req.Method)
+		require.Equal(t, "/kyyReactApiServer"+v2PriceTreePath, req.URL.Path)
+		require.Equal(t, "Bearer fake-local", req.Header.Get("Authorization"))
+		require.True(t, HTTPUpstreamRedirectsDisabled(req.Context()))
+		var params map[string]any
+		require.NoError(t, json.Unmarshal(s.requestBodies[len(s.requestBodies)-1], &params))
+		require.Equal(t, "video_gen", params["modelType"])
+		require.Equal(t, float64(s.callCount), params["page"])
+		require.Equal(t, float64(1), params["status"])
+	}}
+	svc := &AccountTestService{httpUpstream: upstream, cfg: &config.Config{}}
+	skus, e := svc.FetchGlobalAIOPCV2Catalog(context.Background(), a)
+	require.NoError(t, e)
+	require.Len(t, skus, 4)
+	require.Equal(t, 2, upstream.callCount)
+	for k, v := range NewGlobalAIOPCV2CatalogUpdate(a, skus) {
+		a.Extra[k] = v
+	}
+	for _, s := range skus {
+		r := GlobalAIOPCV2Rule{SKU: s.SKU, SKURevision: s.Revision, Mode: "cost_multiplier", CreditRate: "0.10000001", MaxCredits: "10", CostMultiplier: "2", Confirmed: true}
+		if s.OfficialDiscountEligible {
+			r.Mode = "official_discount"
+			r.CostMultiplier = ""
+			r.CustomerDiscount = "0.9"
+			r.PurchaseDiscount = "0.85"
+		}
+		update, e := NewGlobalAIOPCV2RuleUpdate(a, r)
+		require.NoError(t, e)
+		for k, v := range update {
+			a.Extra[k] = v
+		}
+	}
+	for _, tc := range []struct{ request, sku, amount string }{{`{"model":"Future-MixedCase","resolution":"720p"}`, "s720", "0.10588236"}, {`{"model":"Future-MixedCase","resolution":"720p","reference_images":["a"],"reference_videos":["b"]}`, "sref", "0.20000002"}, {`{"model":"Future-Call"}`, "scall", "0.20000002"}} {
+		p, e := QuoteGlobalAIOPCV2(a, []byte(tc.request))
+		require.NoError(t, e)
+		require.Equal(t, tc.sku, p.SKU)
+		require.True(t, p.MatchesAccount(a))
+		actual, e := p.Charge("1")
+		require.NoError(t, e)
+		require.Equal(t, tc.amount, actual)
+		zero, e := p.Charge("0")
+		require.NoError(t, e)
+		require.Equal(t, "0.00000000", zero)
+		_, e = p.Charge("10.01")
+		require.Error(t, e)
+	}
+	for _, bad := range []string{`{"model":"Future-MixedCase"}`, `{"model":"Future-MixedCase","resolution":"4k"}`, `{"model":"future-mixedcase"}`, `{"model":"Audio"}`, `{"model":"Future-Call","model":"Future-Call"}`, `{"model":"Future-MixedCase","reference_videos":"bad"}`} {
+		_, e := QuoteGlobalAIOPCV2(a, []byte(bad))
+		require.Error(t, e, bad)
+	}
+	p, e := QuoteGlobalAIOPCV2(a, []byte(`{"model":"Future-Call"}`))
+	require.NoError(t, e)
+	skus[2].Revision = "updated"
+	for k, v := range NewGlobalAIOPCV2CatalogUpdate(a, skus) {
+		a.Extra[k] = v
+	}
+	_, e = QuoteGlobalAIOPCV2(a, []byte(`{"model":"Future-Call"}`))
+	require.Error(t, e)
+	a.Credentials["api_key"] = "fake-rotated"
+	require.False(t, p.MatchesAccount(a))
+	c, e := ReadGlobalAIOPCV2Catalog(a)
+	require.NoError(t, e)
+	require.Empty(t, c.SKUs)
+}
+func TestGlobalAIOPCV2SeedanceSpecialNewSnapshots(t *testing.T) {
+	for _, model := range []string{"sd_2.0_special", "sd_2.0_fast_special", "sd_2.0_mini_special", "sd_2.5_flash_special", "sd_2.5_special_v1", "sd_2.5_ORelay_special"} {
+		t.Run(model, func(t *testing.T) {
+			a := v2CatalogTestAccount()
+			sku := GlobalAIOPCV2SKU{SKU: "s", ModelKey: model, BillingUnit: "TIME_BASED", Resolution: "720p", UnitPrice: "9", Revision: "v1", Configured: true}
+			for k, v := range NewGlobalAIOPCV2CatalogUpdate(a, []GlobalAIOPCV2SKU{sku}) {
+				a.Extra[k] = v
+			}
+			body, err := json.Marshal(map[string]string{"model": model, "resolution": "720p"})
+			require.NoError(t, err)
+			_, err = QuoteGlobalAIOPCV2(a, body)
+			require.Error(t, err, "newly synced SKU must not go on sale")
+			legacy := GlobalAIOPCV2Rule{SKU: "s", SKURevision: "v1", Mode: "cost_multiplier", CreditRate: "0.2", CostMultiplier: "2", MaxCredits: "10", Confirmed: true}
+			old, err := legacy.snapshot(a, sku)
+			require.NoError(t, err)
+			a.Extra[v2RuleKey(sku.SKU)] = legacy // stored before the policy change
+			p, err := QuoteGlobalAIOPCV2(a, body)
+			require.NoError(t, err)
+			catalog, err := ReadGlobalAIOPCV2Catalog(a)
+			require.NoError(t, err)
+			rule := catalog.Rules[sku.SKU]
+			require.Equal(t, "1.3", catalog.SKUs[0].FixedCostMultiplier)
+			require.Equal(t, p.CostMultiplier, rule.CostMultiplier)
+			_, err = NewGlobalAIOPCV2RuleUpdate(a, legacy)
+			require.Error(t, err, "admin writes must not appear to change fixed pricing")
+			_, err = NewGlobalAIOPCV2RuleUpdate(a, rule)
+			require.NoError(t, err)
+			for _, tc := range []struct {
+				p             GlobalAIOPCV2PriceSnapshot
+				credits, want string
+			}{{old, "1.4", "0.56000000"}, {p, "1.4", "1.82000000"}, {p, "10", "13.00000000"}, {p, "0", "0.00000000"}} {
+				got, err := tc.p.Charge(tc.credits)
+				require.NoError(t, err)
+				require.Equal(t, tc.want, got)
+			}
+			_, err = p.Charge("10.00000001")
+			require.Error(t, err)
+			for _, change := range []func(*GlobalAIOPCV2Rule){func(r *GlobalAIOPCV2Rule) { r.Confirmed = false }, func(r *GlobalAIOPCV2Rule) { r.SKURevision = "old" }, func(r *GlobalAIOPCV2Rule) { r.MaxCredits = "0" }} {
+				r := legacy
+				change(&r)
+				a.Extra[v2RuleKey(sku.SKU)] = r
+				_, err = QuoteGlobalAIOPCV2(a, body)
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
+func TestGlobalAIOPCV2CatalogTokenRateAndExplicitResolution(t *testing.T) {
+	a := v2CatalogTestAccount()
+	row := v2TreeSKU{Configured: true, BillingType: "TIME_TOKEN_BASED", BillingSKUKey: "token-rate", ModelAlias: "768p", Price: v2TreePrice{Status: 1, InputTokenPrice: "12.25", OutputTokenPrice: "25"}}
+	model := v2TreeModel{ModelKey: "SingleSpec", BillingSKUs: []v2TreeSKU{row}}
+	var skus []GlobalAIOPCV2SKU
+	require.NoError(t, v2WalkModel(v2AccountIdentity(a), model, model, nil, map[string]bool{}, &skus, 0))
+	require.Len(t, skus, 1)
+	require.True(t, skus[0].Configured)
+	require.Empty(t, skus[0].UnitPrice)
+	for k, v := range NewGlobalAIOPCV2CatalogUpdate(a, skus) {
+		a.Extra[k] = v
+	}
+	r := GlobalAIOPCV2Rule{SKU: row.BillingSKUKey, SKURevision: skus[0].Revision, Mode: "cost_multiplier", CreditRate: "1", MaxCredits: "10", CostMultiplier: "1", Confirmed: true}
+	update, err := NewGlobalAIOPCV2RuleUpdate(a, r)
+	require.NoError(t, err)
+	for k, v := range update {
+		a.Extra[k] = v
+	}
+	_, err = QuoteGlobalAIOPCV2(a, []byte(`{"model":"SingleSpec"}`))
+	require.ErrorContains(t, err, "resolution required")
+	_, err = QuoteGlobalAIOPCV2(a, []byte(`{"model":"SingleSpec","resolution":"768p"}`))
+	require.NoError(t, err)
+	row.Price.UnitPrice = "3"
+	row.Price.OutputTokenPrice = ""
+	require.False(t, v2UsableTreePrice(row), "per-second precharge alone is not a final token price")
+	row.Price.OutputTokenPrice = "-2"
+	require.False(t, v2UsableTreePrice(row))
+	row.Price.OutputTokenPrice = "3"
+	row.Price.UnitPrice = "-1"
+	require.False(t, v2UsableTreePrice(row))
+}
+
+func TestGlobalAIOPCV2CatalogRejectsIncompletePages(t *testing.T) {
+	for _, body := range []string{`{"code":401}`, `{"code":0,"data":{"current":2,"pages":2,"records":[]}}`, `{"code":0,"data":{"current":1,"pages":2,"total":2,"records":[]}}`, `{"code":0,"data":{"current":1,"pages":1,"total":5,"records":[]}}`} {
+		s := &AccountTestService{cfg: &config.Config{}, httpUpstream: &queuedHTTPUpstreamStub{responses: []*http.Response{v2MockResponse(200, body)}}}
+		rows, e := s.FetchGlobalAIOPCV2Catalog(context.Background(), v2CatalogTestAccount())
+		require.Error(t, e)
+		require.Nil(t, rows)
+	}
+}
+func TestGlobalAIOPCV2WireAndOptIn(t *testing.T) {
+	a := v2CatalogTestAccount()
+	up := &queuedHTTPUpstreamStub{responses: []*http.Response{v2MockResponse(201, `{"id":"x"}`), v2MockResponse(403, `{"error":"denied"}`)}, onCall: func(r *http.Request, s *queuedHTTPUpstreamStub) {
+		if s.callCount == 1 {
+			require.Equal(t, http.MethodPost, r.Method)
+			require.Equal(t, "/kyyReactApiServer"+v2TaskPath, r.URL.Path)
+		} else {
+			require.Equal(t, http.MethodGet, r.Method)
+			require.Equal(t, "/kyyReactApiServer"+v2TaskPath+"/x", r.URL.Path)
+		}
+	}}
+	s := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: up}
+	ctx := context.Background()
+	body := []byte(`{ "model":"new-model", "future":1 }`)
+	r, e := s.CreateGlobalAIOPCV2Task(ctx, a, body)
+	require.NoError(t, e)
+	require.Equal(t, 201, r.StatusCode)
+	require.Equal(t, body, up.requestBodies[0])
+	_, e = s.GetGlobalAIOPCV2Task(ctx, a, "../x")
+	require.Error(t, e)
+	r, e = s.GetGlobalAIOPCV2Task(ctx, a, "x")
+	require.NoError(t, e)
+	require.Equal(t, 403, r.StatusCode)
+	require.JSONEq(t, `{"error":"denied"}`, string(r.Body))
+	require.Equal(t, 2, up.callCount)
+	for _, change := range []func(*Account){func(a *Account) { a.Extra = nil }, func(a *Account) { a.OwnerUserID = new(int64) }, func(a *Account) { a.Type = AccountTypeOAuth }, func(a *Account) { a.Extra[GlobalAIOPCV2EnabledExtraKey] = "true" }, func(a *Account) { a.Platform = PlatformGrok }} {
+		a := v2CatalogTestAccount()
+		change(a)
+		require.False(t, a.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityGlobalAIOPCV2))
+		_, e := s.CreateGlobalAIOPCV2Task(ctx, a, body)
+		require.Error(t, e)
+		_, e = ReadGlobalAIOPCV2Catalog(a)
+		require.Error(t, e)
+	}
+	require.Equal(t, 2, up.callCount)
+	up.onCall = nil
+	up.errors = []error{nil, nil, errors.New("transport")}
+	_, e = s.CreateGlobalAIOPCV2Task(ctx, a, body)
+	require.Error(t, e)
+	require.Equal(t, 3, up.callCount)
+}
+func TestGlobalAIOPCV2RejectsInvalidPriceInputs(t *testing.T) {
+	base := GlobalAIOPCV2PriceSnapshot{Mode: "cost_multiplier", CreditRate: "0.01", MaxCredits: "5", CostMultiplier: "1", Confirmed: true}
+	for _, v := range []string{"", "-1", "1e1", "0.000000001", "5.1", "NaN", "1000000000000"} {
+		_, e := base.Charge(v)
+		require.Error(t, e)
+	}
+	for _, mutate := range []func(*GlobalAIOPCV2PriceSnapshot){func(p *GlobalAIOPCV2PriceSnapshot) { p.MaxCredits = "0" }, func(p *GlobalAIOPCV2PriceSnapshot) { p.CostMultiplier = "0" }, func(p *GlobalAIOPCV2PriceSnapshot) { p.CreditRate = "-1" }, func(p *GlobalAIOPCV2PriceSnapshot) { p.Confirmed = false }, func(p *GlobalAIOPCV2PriceSnapshot) {
+		p.Mode = "official_discount"
+		p.PurchaseDiscount = "0"
+		p.CustomerDiscount = "1.1"
+	}} {
+		p := base
+		mutate(&p)
+		_, e := p.ReserveAmount()
+		require.Error(t, e)
+	}
+	_, e := base.Charge("0.00000001")
+	require.Error(t, e)
+}

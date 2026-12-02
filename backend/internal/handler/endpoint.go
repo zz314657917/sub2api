@@ -26,6 +26,7 @@ const (
 	EndpointMidjourneyGenerations = "/v1/midjourney/generations"
 	EndpointVideosGenerations     = "/v1/videos/generations"
 	EndpointTasks                 = "/v1/tasks"
+	EndpointSeedanceTasks         = "/api/v3/contents/generations/tasks"
 	EndpointGeminiModels          = "/v1beta/models"
 	EndpointGeminiCachedContents  = "/v1beta/cachedContents"
 )
@@ -76,6 +77,10 @@ const (
 func NormalizeInboundEndpoint(path string) string {
 	path = strings.TrimSpace(path)
 	switch {
+	case service.IsGlobalAIOPCV2TasksPath(path):
+		return service.GlobalAIOPCV2TasksPath
+	case service.IsSeedanceTasksPath(path):
+		return EndpointSeedanceTasks
 	case strings.Contains(path, EndpointEmbeddings):
 		return EndpointEmbeddings
 	case strings.Contains(path, EndpointChatCompletions):
@@ -178,7 +183,7 @@ func DeriveUpstreamEndpoint(inbound, rawRequestPath, platform string) string {
 	case service.PlatformOpenAI:
 		if inbound == EndpointEmbeddings || inbound == EndpointImagesGenerations || inbound == EndpointImagesEdits ||
 			inbound == EndpointMidjourneyGenerations ||
-			inbound == EndpointVideosGenerations || inbound == EndpointTasks {
+			inbound == EndpointVideosGenerations || inbound == EndpointTasks || inbound == EndpointSeedanceTasks || inbound == service.GlobalAIOPCV2TasksPath {
 			return inbound
 		}
 		// OpenAI forwards everything to the Responses API.

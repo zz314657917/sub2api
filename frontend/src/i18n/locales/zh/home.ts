@@ -8,6 +8,7 @@ export default {
     login: '登录',
     navHome: '首页',
     navTutorial: '教程',
+    navApiDocs: 'API文档',
     navModels: '模型广场',
     navContact: '联系客服',
     getStarted: '立即开始',

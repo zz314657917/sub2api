@@ -420,7 +420,13 @@
                     <span>{{ activePage.category || '教程' }}</span>
                     <span>{{ articleProgressLabel }}</span>
                   </div>
-                  <h1>{{ activePage.title }}</h1>
+                  <div v-if="activePage.slug === 'seedance-video'" class="flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <h1>{{ activePage.title }}</h1>
+                    <router-link :to="{ name: 'SeedanceApiReference' }" class="guide-action-link text-sm" data-testid="seedance-api-reference-link">
+                      API 参考
+                    </router-link>
+                  </div>
+                  <h1 v-else>{{ activePage.title }}</h1>
                   <p>{{ activePage.description }}</p>
                 </div>
                 <button type="button" class="tutorial-refresh" :disabled="loading" @click="refreshPages">
@@ -628,8 +634,10 @@ const helperDownloadUrl = `${import.meta.env.BASE_URL}downloads/chatgpt-config-w
 const quickstartTerminal = ref<QuickstartTerminal>('cmd')
 const quickstartErrors = computed(() => quickstartConfig.value.errors)
 
+const hiddenDirectorySlugs = new Set(['minepilotqa', 'openclaw', 'hermes-agent'])
 const orderedPages = computed(() => {
-  return [...summaries.value].sort((a, b) => {
+  const visiblePages = summaries.value.filter((page) => !hiddenDirectorySlugs.has(page.slug))
+  return visiblePages.sort((a, b) => {
     if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order
     if (a.category !== b.category) return a.category.localeCompare(b.category, 'zh-Hans-CN')
     return a.id - b.id

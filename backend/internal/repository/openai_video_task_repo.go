@@ -61,8 +61,8 @@ func (r *openAIVideoTaskRepository) UpsertSubmitted(ctx context.Context, input *
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
 			$11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, NOW(), NOW()
-		)
-		ON CONFLICT (provider, task_id) DO UPDATE SET
+		)`
+	conflictClause := `ON CONFLICT (provider, task_id) DO UPDATE SET
 			user_id = EXCLUDED.user_id,
 			api_key_id = EXCLUDED.api_key_id,
 			group_id = EXCLUDED.group_id,
@@ -86,9 +86,18 @@ func (r *openAIVideoTaskRepository) UpsertSubmitted(ctx context.Context, input *
 			END,
 			request_payload_hash = EXCLUDED.request_payload_hash,
 			submit_response = EXCLUDED.submit_response,
-			updated_at = NOW()
-		RETURNING ` + openAIVideoTaskColumns
-	return scanOpenAIVideoTaskRow(ctx, r.db, query,
+			updated_at = NOW()`
+	if provider == service.OpenAIVideoTaskProviderArk {
+		// Never turn a missing/bad new Ark quote into SQL NULL (legacy pricing).
+		if !json.Valid(input.SubmitResponse) || !strings.HasPrefix(strings.TrimSpace(string(input.SubmitResponse)), "{") {
+			return nil, errors.New("ark task insert requires a quote JSON object")
+		}
+		// The first successful insert owns this task. Even an identical replay must
+		// not overwrite the creation-time model, account, or billing state.
+		conflictClause = `ON CONFLICT (provider, task_id) DO NOTHING`
+	}
+	query += " " + conflictClause + " RETURNING " + openAIVideoTaskColumns
+	task, err := scanOpenAIVideoTaskRow(ctx, r.db, query,
 		strings.TrimSpace(input.TaskID),
 		provider,
 		input.UserID,
@@ -111,6 +120,10 @@ func (r *openAIVideoTaskRepository) UpsertSubmitted(ctx context.Context, input *
 		openAIVideoTaskNullableTrimmedStringArg(input.RequestPayloadHash),
 		openAIVideoTaskNullableJSONBytesArg(input.SubmitResponse),
 	)
+	if provider == service.OpenAIVideoTaskProviderArk && errors.Is(err, sql.ErrNoRows) {
+		return nil, service.ErrSeedanceTaskConflict
+	}
+	return task, err
 }
 
 func (r *openAIVideoTaskRepository) ReserveBalance(ctx context.Context, input *service.OpenAIVideoTaskUpsertInput) (*service.OpenAIVideoTask, error) {
@@ -119,6 +132,9 @@ func (r *openAIVideoTaskRepository) ReserveBalance(ctx context.Context, input *s
 	}
 	if input == nil || strings.TrimSpace(input.TaskID) == "" {
 		return nil, errors.New("openai video task_id is required")
+	}
+	if normalizeVideoTaskProvider(input.Provider) == service.OpenAIVideoTaskProviderArk {
+		return nil, errors.New("ark tasks cannot reserve balance")
 	}
 	amount := normalizeNonNegativeCost(input.ReservedCost)
 	if amount <= 0 {
@@ -154,6 +170,9 @@ func (r *openAIVideoTaskRepository) BindSubmitted(ctx context.Context, placehold
 	placeholderTaskID = strings.TrimSpace(placeholderTaskID)
 	if input == nil || placeholderTaskID == "" || strings.TrimSpace(input.TaskID) == "" {
 		return nil, errors.New("openai video task_id is required")
+	}
+	if normalizeVideoTaskProvider(input.Provider) == service.OpenAIVideoTaskProviderArk {
+		return nil, service.ErrSeedanceTaskConflict
 	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -247,6 +266,9 @@ func (r *openAIVideoTaskRepository) UpdateStatus(ctx context.Context, input *ser
 	if input == nil || strings.TrimSpace(input.TaskID) == "" {
 		return nil, errors.New("openai video task_id is required")
 	}
+	if normalizeVideoTaskProvider(input.Provider) == service.OpenAIVideoTaskProviderArk {
+		return r.observeSeedanceTerminal(ctx, input)
+	}
 	status := openAIVideoTaskNullableTrimmedStringArg(input.Status)
 	billingStatus := openAIVideoTaskNullableTrimmedStringArg(input.BillingStatus)
 	query := `
@@ -271,6 +293,33 @@ func (r *openAIVideoTaskRepository) UpdateStatus(ctx context.Context, input *ser
 		openAIVideoTaskNullableTimeArg(input.CompletedAt),
 		openAIVideoTaskNullableTimeArg(input.BilledAt),
 	)
+}
+
+// observeSeedanceTerminal freezes the first terminal observation, including its
+// measured tokens, before concurrent pollers can enter the settlement outbox.
+func (r *openAIVideoTaskRepository) observeSeedanceTerminal(ctx context.Context, in *service.OpenAIVideoTaskStatusUpdate) (*service.OpenAIVideoTask, error) {
+	const provider = service.OpenAIVideoTaskProviderArk
+	var task *service.OpenAIVideoTask
+	var err error
+	if in.SettlementRequestID != "" {
+		// RecordUsage also returns nil when another worker owns a pending outbox
+		// lease. Only an actually applied log may advance the video marker.
+		task, err = scanOpenAIVideoTaskRow(ctx, r.db, `UPDATE openai_video_tasks t SET
+			billing_status = 'charged', billed_at = NOW(), updated_at = NOW(),
+			usage_log_id = (SELECT l.id FROM usage_logs l WHERE l.api_key_id=t.api_key_id AND l.request_id=$3 AND l.billing_status='applied')
+			WHERE t.provider=$1 AND t.task_id=$2 AND t.status='succeeded' AND t.billing_status='pending'
+			AND EXISTS (SELECT 1 FROM usage_logs l WHERE l.api_key_id=t.api_key_id AND l.request_id=$3 AND l.billing_status='applied')
+			RETURNING `+openAIVideoTaskColumns, provider, in.TaskID, in.SettlementRequestID)
+	} else {
+		task, err = scanOpenAIVideoTaskRow(ctx, r.db, `UPDATE openai_video_tasks SET
+			status=$3, last_status_response=$4, billing_status=$5, completed_at=NOW(), updated_at=NOW()
+			WHERE provider=$1 AND task_id=$2 AND completed_at IS NULL
+			RETURNING `+openAIVideoTaskColumns, provider, in.TaskID, in.Status, openAIVideoTaskNullableJSONBytesArg(in.LastStatusResponse), in.BillingStatus)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return r.GetByTaskID(ctx, provider, in.TaskID)
+	}
+	return task, err
 }
 
 func (r *openAIVideoTaskRepository) RefundReserved(ctx context.Context, provider string, taskID string) (*service.OpenAIVideoTask, error) {

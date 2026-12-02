@@ -24,6 +24,12 @@ func init() {
 	gin.SetMode(gin.TestMode)
 }
 
+func TestGlobalAIOPCV2EmbeddedBypass(t *testing.T) {
+	require.True(t, shouldBypassEmbeddedFrontend("/v2/model-center/tasks"))
+	require.True(t, shouldBypassEmbeddedFrontend("/v2/model-center/tasks/mcp-123"))
+	require.False(t, shouldBypassEmbeddedFrontend("/v2/model-center/tasks-guide"))
+}
+
 func TestInjectSiteTitle(t *testing.T) {
 	t.Run("replaces_title_with_site_name", func(t *testing.T) {
 		html := []byte(`<html><head><title>Sub2API - AI API Gateway</title></head><body></body></html>`)
@@ -447,6 +453,10 @@ func TestFrontendServer_Middleware(t *testing.T) {
 			"/responses",
 			"/responses/compact",
 			"/midjourney/generations",
+			"/v3/contents/generations/tasks",
+			"/v3/contents/generations/tasks/ark-id",
+			"/contents/generations/tasks",
+			"/contents/generations/tasks/ark-id",
 		}
 
 		for _, path := range apiPaths {
@@ -756,6 +766,10 @@ func TestServeEmbeddedFrontend(t *testing.T) {
 			"/responses",
 			"/responses/compact",
 			"/midjourney/generations",
+			"/v3/contents/generations/tasks",
+			"/v3/contents/generations/tasks/ark-id",
+			"/contents/generations/tasks",
+			"/contents/generations/tasks/ark-id",
 		}
 
 		for _, path := range apiPaths {

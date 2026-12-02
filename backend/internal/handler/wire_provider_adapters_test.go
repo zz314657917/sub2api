@@ -11,7 +11,7 @@ func TestWireProviderOpenAIGatewayHandlerPreservesOpsAndCoordinator(t *testing.T
 	opsService := &service.OpsService{}
 	coordinator := &securityaudit.Coordinator{}
 
-	h := ProvideOpenAIGatewayHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil, coordinator, opsService)
+	h := ProvideOpenAIGatewayHandler(nil, nil, nil, nil, nil, nil, nil, nil, nil, coordinator, opsService, nil)
 
 	if h == nil {
 		t.Fatal("provider returned nil handler")

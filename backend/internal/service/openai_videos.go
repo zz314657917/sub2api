@@ -33,6 +33,8 @@ type openAIVideoTaskAccountRef struct {
 }
 
 type OpenAIVideoTaskRecordInput struct {
+	// Quote is required for a native Ark create and ignored by other providers.
+	Quote              *SeedanceQuote
 	Result             *OpenAIForwardResult
 	APIKey             *APIKey
 	User               *User
@@ -1028,7 +1030,7 @@ func writeOpenAIVideosError(c *gin.Context, statusCode int, errType, message str
 
 func IsVideoGenerationIntent(endpoint, requestedModel string, body []byte) bool {
 	endpoint = strings.ToLower(strings.TrimSpace(endpoint))
-	if strings.Contains(endpoint, "/videos/") {
+	if strings.Contains(endpoint, "/videos/") || IsSeedanceTasksPath(endpoint) || IsGlobalAIOPCV2TasksPath(endpoint) {
 		return true
 	}
 	model := strings.ToLower(strings.TrimSpace(requestedModel))

@@ -263,6 +263,23 @@ func RegisterGatewayRoutes(
 		})
 	}
 
+	r.GET(middleware.VideoRetailPricesPath, gin.HandlerFunc(apiKeyAuth), h.OpenAIGateway.VideoRetailPrices)
+	r.GET(middleware.VideoRetailReceiptPath, gin.HandlerFunc(apiKeyAuth), h.OpenAIGateway.VideoRetailReceipt)
+
+	// GlobalAIOPC V2 exposes only create and individual task lookup. No list,
+	// deletion, provider account API, or implicit alternate path.
+	v2Tasks := r.Group(service.GlobalAIOPCV2TasksPath, bodyLimit, clientRequestID, endpointNorm, gin.HandlerFunc(apiKeyAuth), requireGroupAnthropic)
+	v2Tasks.POST("", h.OpenAIGateway.GlobalAIOPCV2Tasks)
+	v2Tasks.GET("/:task_id", h.OpenAIGateway.GlobalAIOPCV2Tasks)
+
+	// Ark native async API. Never expose the upstream account's task list.
+	for _, prefix := range []string{"/api/v3", "/v3", "/v1", ""} {
+		tasks := r.Group(prefix+"/contents/generations/tasks", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gatewayAuth, requireGroupAnthropic)
+		tasks.POST("", h.OpenAIGateway.SeedanceTasks)
+		tasks.GET("/:task_id", h.OpenAIGateway.SeedanceTasks)
+		tasks.DELETE("/:task_id", h.OpenAIGateway.SeedanceTasks)
+	}
+
 	// Gemini 原生 API 兼容层（Gemini SDK/CLI 直连）
 	gemini := r.Group("/v1beta")
 	gemini.Use(bodyLimit)

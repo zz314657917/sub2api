@@ -10,6 +10,7 @@ var ErrOpenAIVideoPricingUnavailable = errors.New("openai video pricing unavaila
 
 const (
 	OpenAIVideoTaskProviderOpenAI = "openai"
+	OpenAIVideoTaskProviderArk    = "ark"
 
 	OpenAIVideoTaskBillingPending           = "pending"
 	OpenAIVideoTaskBillingReserved          = "reserved"
@@ -73,14 +74,16 @@ type OpenAIVideoTaskUpsertInput struct {
 }
 
 type OpenAIVideoTaskStatusUpdate struct {
-	TaskID             string
-	Provider           string
-	Status             string
-	BillingStatus      string
-	UsageLogID         *int64
-	LastStatusResponse []byte
-	CompletedAt        *time.Time
-	BilledAt           *time.Time
+	// SettlementRequestID links an Ark task only to a durably applied usage log.
+	SettlementRequestID string
+	TaskID              string
+	Provider            string
+	Status              string
+	BillingStatus       string
+	UsageLogID          *int64
+	LastStatusResponse  []byte
+	CompletedAt         *time.Time
+	BilledAt            *time.Time
 }
 
 type OpenAIVideoTaskRepository interface {

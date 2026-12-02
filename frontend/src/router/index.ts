@@ -15,6 +15,7 @@ import { getSetupStatus } from '@/api/setup'
 import { resolveCompletedSetupRedirectPath } from './setupRedirect'
 import { resolveDocumentTitle } from './title'
 import { hasLeaderboardAccountAge } from '@/utils/leaderboardAccess'
+import { modelApiPath } from '@/views/public/modelApiCatalog'
 
 if (typeof window !== 'undefined' && 'scrollRestoration' in window.history) {
   window.history.scrollRestoration = 'manual'
@@ -60,6 +61,23 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: false,
       title: 'Tutorial'
     }
+  },
+  {
+    path: '/api-reference',
+    redirect: { name: 'SeedanceApiReference' }
+  },
+  {
+    path: `${modelApiPath}/:docKey?`,
+    name: 'ModelApiReference',
+    component: () => import('@/views/public/SeedanceApiReference.vue'),
+    meta: { requiresAuth: false, title: '模型 API 参考' }
+  },
+  {
+    path: '/tutorial/seedance-video/api/:operationId?',
+    alias: '/tutorial/seedance-video/api-reference/:operationId?',
+    name: 'SeedanceApiReference',
+    component: () => import('@/views/public/SeedanceApiReference.vue'),
+    meta: { requiresAuth: false, title: 'Seedance API 参考' }
   },
   {
     path: '/tutorial/:slug',
@@ -604,6 +622,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/globalaiopc-v2',
+    name: 'AdminGlobalAIOPCVideo',
+    component: () => import('@/views/admin/GlobalAIOPCVideoView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'GlobalAIOPC V2 视频' }
+  },
+  {
     path: '/admin/channels/monitor',
     name: 'AdminChannelMonitor',
     component: () => import('@/views/admin/ChannelMonitorView.vue'),
@@ -1022,7 +1046,7 @@ router.beforeEach(async (to, _from, next) => {
   const requiresAuth = to.meta.requiresAuth !== false // Default to true
   const requiresAdmin = to.meta.requiresAdmin === true
 
-  if (to.name === 'ModelPlaza') {
+  if (to.name === 'ModelPlaza' || to.name === 'ModelApiReference') {
     if (!appStore.publicSettingsLoaded) {
       try {
         await appStore.fetchPublicSettings()

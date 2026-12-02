@@ -139,6 +139,7 @@ function createTutorialRouter(): Router {
     routes: [
       { path: '/tutorial', name: 'Tutorial', component: routeComponent },
       { path: '/tutorial/:slug', name: 'TutorialPage', component: routeComponent },
+      { path: '/tutorial/seedance-video/api', name: 'SeedanceApiReference', component: routeComponent },
       { path: '/keys', name: 'Keys', component: routeComponent },
       { path: '/models', name: 'Models', component: routeComponent },
     ],
@@ -473,6 +474,29 @@ describe('TutorialView reading flow', () => {
       .find((label) => label.attributes('title') === 'Gemini 3 Pro Image Preview 图像生成')
     expect(mobileLabel?.text()).toBe('Gemini 3 Pro')
     expect(wrapper.find('.tutorial-article h1').text()).toBe('Gemini 3 Pro Image Preview 图像生成')
+  })
+
+  it('does not expose the Seedance API link in unrelated tutorials', async () => {
+    const { wrapper } = await mountTutorial('/tutorial/getting-started')
+    expect(wrapper.find('[data-testid="seedance-api-reference-link"]').exists()).toBe(false)
+  })
+
+  it('renders both Seedance task protocols and retail reads in the fallback guide', async () => {
+    listMock.mockResolvedValueOnce([])
+    const { wrapper } = await mountTutorial('/tutorial/seedance-video')
+    expect(wrapper.get('[data-testid="seedance-api-reference-link"]').attributes('href'))
+      .toBe('/tutorial/seedance-video/api')
+    const article = wrapper.get('.tutorial-article').text()
+    for (const detail of [
+      'doubao-seedance-2-0-fast-260128', '/api/v3/contents/generations/tasks', 'content.video_url',
+      '/v2/model-center/tasks', 'Idempotency-Key', '/v1/sub2api/video/prices',
+      '/v1/sub2api/video/3zapi/tasks/$TASK_ID/receipt', '/v1/sub2api/video/3zapi_v2/tasks/$TASK_ID/receipt',
+      '"provider":"3zapi"', 'sd_2.5_flash_special',
+      '"billing_unit":null', '"actual_cost":null', '"actual_cost":"2.34"', '不代表免费', '不会补单',
+    ]) {
+      expect(article).toContain(detail)
+    }
+    expect(article).not.toMatch(/\bark\b|globalaiopc/i)
   })
 
   it('separates detail loading, retryable error, and 404 states', async () => {

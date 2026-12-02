@@ -36,6 +36,23 @@
         <OpenAIImageSizeTiersField v-model="openAIImageSizeTiers" :disabled="!enableOpenAIImageSizeTiers" />
       </div>
 
+      <fieldset v-if="allOpenAIAPIKey" class="space-y-2">
+        <legend class="input-label">
+          <label class="flex items-center gap-2">
+            <input id="bulk-edit-openai-endpoint-capabilities-enabled" v-model="enableOpenAIEndpoints" type="checkbox" />
+            {{ t('admin.accounts.openai.endpointCapabilities') }}
+          </label>
+        </legend>
+        <div class="flex flex-wrap gap-3">
+          <label v-for="option in openAIEndpointOptions" :key="option.value" class="flex items-center gap-2 text-sm">
+            <input v-model="openAIEndpoints" :value="option.value" type="checkbox"
+              :data-testid="`bulk-edit-openai-endpoint-capability-${option.value}`"
+              :disabled="!enableOpenAIEndpoints || (openAIEndpoints.length === 1 && openAIEndpoints.includes(option.value))" />
+            {{ option.label }}
+          </label>
+        </div>
+      </fieldset>
+
       <!-- OpenAI passthrough -->
       <div
         v-if="allOpenAIPassthroughCapable"
@@ -1319,7 +1336,8 @@ import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
-import type { Proxy as ProxyConfig, AdminGroup, AccountPlatform, AccountType, OpenAICompactMode, AccountCapability } from '@/types'
+import type { Proxy as ProxyConfig, AdminGroup, AccountPlatform, AccountType, OpenAICompactMode, AccountCapability, OpenAIEndpointCapability } from '@/types'
+import { defaultOpenAIEndpoints, normalizeOpenAIEndpointCapabilities, isDefaultOpenAIEndpoints } from './credentialsBuilder'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
@@ -1457,6 +1475,14 @@ const enableRateMultiplier = ref(false)
 const enableStatus = ref(false)
 const enableGroups = ref(false)
 const enableOpenAIPassthrough = ref(false)
+const enableOpenAIEndpoints = ref(false)
+const openAIEndpoints = ref<OpenAIEndpointCapability[]>([...defaultOpenAIEndpoints])
+const openAIEndpointOptions = computed<{ value: OpenAIEndpointCapability; label: string }[]>(() => [
+  { value: 'chat_completions', label: t('admin.accounts.openai.capabilityTextAuto') },
+  { value: 'embeddings', label: t('admin.accounts.openai.capabilityEmbeddings') },
+  { value: 'seedance', label: 'Seedance (Ark)' }
+])
+const applyOpenAIEndpoints = computed(() => enableOpenAIEndpoints.value && allOpenAIAPIKey.value)
 const enableOpenAIImageSizeTiers = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([])
 const enableOpenAIWSMode = ref(false)
@@ -1674,6 +1700,11 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     return updates.extra as Record<string, unknown>
   }
 
+  if (applyOpenAIEndpoints.value) {
+    const selected = normalizeOpenAIEndpointCapabilities(openAIEndpoints.value)
+    credentials.openai_capabilities = isDefaultOpenAIEndpoints(selected) ? null : selected
+    credentialsChanged = true
+  }
   if (enableOpenAIImageSizeTiers.value && allOpenAIImageSizeCapable.value) {
     writeOpenAIImageSizeTiers(ensureExtra(), openAIImageSizeTiers.value)
   }
@@ -1904,6 +1935,7 @@ const handleSubmit = async () => {
   }
 
   const hasAnyFieldEnabled =
+    applyOpenAIEndpoints.value ||
     (enableOpenAIImageSizeTiers.value && allOpenAIImageSizeCapable.value) ||
     enableBaseUrl.value ||
     enableOpenAIPassthrough.value ||
@@ -2016,6 +2048,8 @@ watch(
   (newShow) => {
     if (!newShow) {
       // Reset all enable flags
+      enableOpenAIEndpoints.value = false
+      openAIEndpoints.value = [...defaultOpenAIEndpoints]
       enableOpenAIImageSizeTiers.value = false
       openAIImageSizeTiers.value = []
       enableBaseUrl.value = false

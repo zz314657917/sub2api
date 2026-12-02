@@ -1,3 +1,56 @@
+import type { OpenAIEndpointCapability } from '@/types'
+
+export const defaultOpenAIEndpoints: readonly OpenAIEndpointCapability[] = ['chat_completions', 'embeddings']
+const editableOpenAIEndpoints: readonly OpenAIEndpointCapability[] = [...defaultOpenAIEndpoints, 'seedance']
+
+export function normalizeOpenAIEndpointCapabilities(values: readonly string[]): OpenAIEndpointCapability[] {
+  return editableOpenAIEndpoints.filter(value => values.includes(value))
+}
+
+export function isDefaultOpenAIEndpoints(values: readonly OpenAIEndpointCapability[]): boolean {
+  return values.length === defaultOpenAIEndpoints.length && defaultOpenAIEndpoints.every(value => values.includes(value))
+}
+
+// A V2 opt-in must never silently fall back to the OpenAI account form's public default.
+export function hasExplicitV2BaseURL(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim())
+    return ['http:', 'https:'].includes(u.protocol) && u.hostname !== 'api.openai.com' && !u.username && !u.password && !u.search && !u.hash
+  } catch { return false }
+}
+
+function endpointName(value: string) { return value.trim().toLowerCase() }
+
+export function readOpenAIEndpointCapabilities(raw: unknown): OpenAIEndpointCapability[] {
+  if (Array.isArray(raw) && raw.length) {
+    return normalizeOpenAIEndpointCapabilities(raw.filter((v): v is string => typeof v === 'string').map(endpointName))
+  }
+  if (raw && typeof raw === 'object' && Object.keys(raw).length) {
+    return normalizeOpenAIEndpointCapabilities(Object.entries(raw).filter(([, v]) => v === true).map(([k]) => endpointName(k)))
+  }
+  return [...defaultOpenAIEndpoints]
+}
+
+export function writeOpenAIEndpointCapabilities(credentials: Record<string, unknown>, selection: OpenAIEndpointCapability[]) {
+  const raw = credentials.openai_capabilities
+  const previous = readOpenAIEndpointCapabilities(raw)
+  const selected = normalizeOpenAIEndpointCapabilities(selection)
+  if (previous.length === selected.length && previous.every(value => selected.includes(value))) return
+
+  // Only replace the capabilities these API-key forms edit (e.g. don't discard legacy live entries).
+  const isEditable = (key: string) => editableOpenAIEndpoints.some(value => value === endpointName(key))
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const others = Object.entries(raw).filter(([key]) => !isEditable(key))
+    if (others.length) {
+      credentials.openai_capabilities = { ...Object.fromEntries(others), ...Object.fromEntries(selected.map(value => [value, true])) }
+      return
+    }
+  }
+  const others = Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string' && !isEditable(v)) : []
+  if (!others.length && isDefaultOpenAIEndpoints(selected)) delete credentials.openai_capabilities
+  else credentials.openai_capabilities = [...selected, ...others]
+}
+
 export function applyInterceptWarmup(
   credentials: Record<string, unknown>,
   enabled: boolean,

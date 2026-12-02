@@ -733,6 +733,50 @@ describe('EditAccountModal', () => {
     expect(wrapper.get('[data-testid="openai-responses-mode-not-applicable"]').exists()).toBe(true)
   })
 
+  it.each([
+    { stored: ['embeddings', 'live'], expected: ['embeddings', 'seedance', 'live'] },
+    { stored: { embeddings: true, live: false }, expected: { embeddings: true, seedance: true, live: false } },
+  ])('adds Seedance without discarding stored capabilities (%j)', async ({ stored, expected }) => {
+    const account = buildAccount()
+    account.credentials.openai_capabilities = stored
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    await wrapper.get('[data-testid="openai-endpoint-capability-seedance"]').setValue(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.openai_capabilities).toEqual(expected)
+  })
+
+  it('disables V2 without changing Ark or other stored extras', async () => {
+    const account = buildAccount()
+    account.extra = { ...account.extra, globalaiopc_v2_enabled: true, keep_me: true }
+    account.credentials.openai_capabilities = ['embeddings', 'seedance']
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const enabled = wrapper.get<HTMLInputElement>('[data-testid="globalaiopc-v2-enabled"]')
+    expect(enabled.element.checked).toBe(true)
+    await enabled.setValue(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).toMatchObject({ globalaiopc_v2_enabled: false, keep_me: true })
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.openai_capabilities).toEqual(['embeddings', 'seedance'])
+  })
+
+  it('does not offer V2 for a user-owned API Key', () => {
+    expect(mountModal({ ...buildAccount(), owner_user_id: 42 }).find('[data-testid="globalaiopc-v2-enabled"]').exists()).toBe(false)
+  })
+
+  it('retains an existing two-endpoint Seedance selection when editing another field', async () => {
+    const account = buildAccount()
+    account.credentials.openai_capabilities = ['chat_completions', 'seedance']
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-endpoint-capability-seedance"]').element.checked).toBe(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.openai_capabilities).toEqual(['chat_completions', 'seedance'])
+  })
+
   it('omits OpenAI endpoint capability override when both defaults are selected', async () => {
     const account = buildAccount()
     account.credentials = {

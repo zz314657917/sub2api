@@ -94,7 +94,7 @@ func (r *accountRepository) Create(ctx context.Context, account *service.Account
 		SetPlatform(account.Platform).
 		SetType(account.Type).
 		SetCredentials(normalizeJSONMap(account.Credentials)).
-		SetExtra(normalizeJSONMap(account.Extra)).
+		SetExtra(service.WithoutGlobalAIOPCV2PricingExtra(normalizeJSONMap(account.Extra))).
 		SetNillableOwnerUserID(account.OwnerUserID).
 		SetConcurrency(account.Concurrency).
 		SetPriority(account.Priority).
@@ -601,7 +601,9 @@ func lockAndMergeAccountProbeExtra(
 			AND proxy_id IS NOT DISTINCT FROM $5,
 			extra -> 'upstream_billing_probe_enabled',
 			extra -> 'upstream_billing_rate_sync_enabled',
-			extra -> 'upstream_billing_probe'
+			extra -> 'upstream_billing_probe',
+			(SELECT jsonb_object_agg(key, value) FROM jsonb_each(extra)
+			 WHERE key = 'globalaiopc_v2_catalog' OR starts_with(key, 'globalaiopc_v2_rule_'))
 		FROM accounts
 		WHERE id = $1 AND deleted_at IS NULL
 		FOR NO KEY UPDATE
@@ -618,12 +620,13 @@ func lockAndMergeAccountProbeExtra(
 	}
 
 	var (
-		identityUnchanged bool
-		currentEnabled    []byte
-		currentRateSync   []byte
-		currentSnapshot   []byte
+		identityUnchanged   bool
+		currentEnabled      []byte
+		currentRateSync     []byte
+		currentSnapshot     []byte
+		currentVideoPricing []byte
 	)
-	if err := rows.Scan(&identityUnchanged, &currentEnabled, &currentRateSync, &currentSnapshot); err != nil {
+	if err := rows.Scan(&identityUnchanged, &currentEnabled, &currentRateSync, &currentSnapshot, &currentVideoPricing); err != nil {
 		return nil, err
 	}
 	if err := rows.Err(); err != nil {
@@ -631,6 +634,22 @@ func lockAndMergeAccountProbeExtra(
 	}
 
 	extra := copyJSONMap(normalizeJSONMap(account.Extra))
+	// Catalog sync and per-SKU rule saves own these keys. A stale account form
+	// must neither roll them back nor copy prices across credential changes.
+	for key := range extra {
+		if key == service.GlobalAIOPCV2CatalogExtraKey || strings.HasPrefix(key, service.GlobalAIOPCV2RulePrefix) {
+			delete(extra, key)
+		}
+	}
+	if identityUnchanged && len(currentVideoPricing) > 0 {
+		var latest map[string]any
+		if err := json.Unmarshal(currentVideoPricing, &latest); err != nil {
+			return nil, err
+		}
+		for key, value := range latest {
+			extra[key] = value
+		}
+	}
 	delete(extra, service.UpstreamBillingProbeEnabledExtraKey)
 	delete(extra, service.UpstreamBillingRateSyncEnabledExtraKey)
 	delete(extra, service.UpstreamBillingProbeExtraKey)
@@ -2592,6 +2611,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		return 0, nil
 	}
 
+	updates.Extra = service.WithoutGlobalAIOPCV2PricingExtra(updates.Extra)
 	setClauses := make([]string, 0, 8)
 	args := make([]any, 0, 8)
 

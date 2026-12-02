@@ -118,7 +118,7 @@ export const defaultQuickstartTutorialConfig: QuickstartTutorialConfig = {
     title: '在你自己的程序里调用 API',
     description: '使用当前平台对应的兼容协议发起一次最小请求。'
   },
-  api_hint: '多轮对话请按实际上游能力决定是否使用 `store` 与 `previous_response_id`。',
+  api_hint: '多轮对话请先确认所选模型是否支持 `store` 与 `previous_response_id`。',
   troubleshooting: {
     kicker: 'TROUBLESHOOTING',
     title: '常见错误码',

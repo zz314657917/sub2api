@@ -86,6 +86,7 @@ var ProviderSet = wire.NewSet(
 	ProvideUsageLogRepository,
 	NewUsageBillingRepository,
 	NewOpenAIVideoTaskRepository,
+	NewGlobalAIOPCV2Ledger,
 	NewIdempotencyRepository,
 	NewUsageCleanupRepository,
 	NewDashboardAggregationRepository,

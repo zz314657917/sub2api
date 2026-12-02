@@ -11046,7 +11046,7 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 		}
 		if len(mapping) > 0 {
 			for model := range mapping {
-				if restricted && (strings.TrimSpace(model) == "" || strings.Contains(model, "*")) {
+				if isSeedancePricingKey(model) || (restricted && (strings.TrimSpace(model) == "" || strings.Contains(model, "*"))) {
 					continue
 				}
 				modelSet[model] = struct{}{}

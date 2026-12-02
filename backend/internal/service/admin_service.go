@@ -3854,6 +3854,13 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		if err != nil {
 			return nil, err
 		}
+		// Ordinary editors may omit this API-managed account binding. An
+		// explicit empty object still clears it without clearing unrelated Extra.
+		if _, configured := input.Extra[seedanceEndpointModelsExtraKey]; !configured {
+			if binding, exists := account.Extra[seedanceEndpointModelsExtraKey]; exists {
+				input.Extra[seedanceEndpointModelsExtraKey] = binding
+			}
+		}
 	}
 	wasOveragesEnabled := account.IsOveragesEnabled()
 	previousProbeIdentity := upstreamBillingProbeIdentity(account)
@@ -4081,7 +4088,7 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	if len(updates) == 0 {
 		return nil
 	}
-	updates = mergeMap(nil, updates)
+	updates = validatedV2PricingExtra(updates)
 	delete(updates, UpstreamBillingProbeEnabledExtraKey)
 	delete(updates, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(updates, UpstreamBillingProbeExtraKey)

@@ -52,9 +52,11 @@ func ProvideAdminHandlers(
 	adminTicketHandler *admin.TicketHandler,
 	auditLogHandler *admin.AuditLogHandler,
 	upstreamBillingProbe *service.UpstreamBillingProbeService,
+	v2Ledger service.GlobalAIOPCV2Ledger,
 ) *AdminHandlers {
 	accountHandler.SetUpstreamBillingProbeService(upstreamBillingProbe)
 	return &AdminHandlers{
+		V2Reconciliation:       admin.NewGlobalAIOPCV2ReconciliationHandler(v2Ledger),
 		Dashboard:              dashboardHandler,
 		User:                   userHandler,
 		Group:                  groupHandler,
@@ -137,10 +139,12 @@ func ProvideOpenAIGatewayHandler(
 	cfg *config.Config,
 	coordinator *securityaudit.Coordinator,
 	opsService *service.OpsService,
+	v2Ledger service.GlobalAIOPCV2Ledger,
 ) *OpenAIGatewayHandler {
 	h := NewOpenAIGatewayHandler(gatewayService, concurrencyService, billingCacheService, welfareService,
 		apiKeyService, usageRecordWorkerPool, errorPassthroughService, contentModerationService, cfg)
 	h.securityAuditCoordinator = coordinator
+	h.v2Ledger = v2Ledger
 	h.SetOpsService(opsService)
 	return h
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
@@ -199,29 +200,51 @@ func filterModelMarketCatalog(catalog *service.ModelMarketCatalog, allowedExclus
 	filtered := *catalog
 	filtered.Groups = make([]service.ModelMarketGroup, 0, len(catalog.Groups))
 	for _, group := range catalog.Groups {
-		if len(group.SupportedGroupIDs) == 0 {
-			filtered.Groups = append(filtered.Groups, group)
+		if !group.Enabled {
 			continue
 		}
-		visible := make([]service.ModelMarketAccountGroup, 0, len(group.SupportedGroups))
-		visibleIDs := make([]int64, 0, len(group.SupportedGroups))
-		for _, accountGroup := range group.SupportedGroups {
-			if accountGroup.Exclusive {
-				if allowedExclusive == nil {
+		if len(group.SupportedGroupIDs) > 0 {
+			visible := make([]service.ModelMarketAccountGroup, 0, len(group.SupportedGroups))
+			visibleIDs := make([]int64, 0, len(group.SupportedGroups))
+			for _, accountGroup := range group.SupportedGroups {
+				if _, allowed := allowedExclusive[accountGroup.ID]; accountGroup.Exclusive && !allowed {
 					continue
 				}
-				if _, allowed := allowedExclusive[accountGroup.ID]; !allowed {
-					continue
-				}
+				visible = append(visible, accountGroup)
+				visibleIDs = append(visibleIDs, accountGroup.ID)
 			}
-			visible = append(visible, accountGroup)
-			visibleIDs = append(visibleIDs, accountGroup.ID)
+			if len(visible) == 0 {
+				continue
+			}
+			group.SupportedGroups = visible
+			group.SupportedGroupIDs = visibleIDs
+		} else {
+			group.SupportedGroups = nil
+			group.SupportedGroupIDs = nil
 		}
-		if len(visible) == 0 {
+
+		switch group.ID {
+		case "seedance-2-5-special", "seedance-2-5-relay-special", "seedance-2-0-special":
+			// OurPrice is final retail per second; OfficialPrice is supplier credits.
+			// Keep the authorized IDs, but omit both inputs to the plaza's rate preview.
+			group.HideOfficialPrice = true
+			group.PriceMultiplier = 0 // omitted from JSON; an absent multiplier defaults to 1
+			group.SupportedGroups = nil
+		}
+		// A saving relative to a hidden price could disclose that price indirectly.
+		group.HideSaving = group.HideSaving || group.HideOfficialPrice
+		group.Rows = slices.DeleteFunc(slices.Clone(group.Rows), func(row service.ModelMarketPriceRow) bool { return !row.Enabled })
+		if len(group.Rows) == 0 {
 			continue
 		}
-		group.SupportedGroups = visible
-		group.SupportedGroupIDs = visibleIDs
+		for i := range group.Rows {
+			if group.HideOfficialPrice {
+				group.Rows[i].OfficialPrice = ""
+			}
+			if group.HideSaving {
+				group.Rows[i].Saving = ""
+			}
+		}
 		filtered.Groups = append(filtered.Groups, group)
 	}
 	return &filtered

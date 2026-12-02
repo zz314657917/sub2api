@@ -189,16 +189,25 @@ func TestSettingService_GetModelMarketCatalog_FallsBackToDefault(t *testing.T) {
 	require.Equal(t, "¥0.035", requireModelMarketRow(t, doubaoImage.Rows, "doubao-seedance-4-5-default").OurPrice)
 	doubaoVideo := requireModelMarketGroup(t, catalog.Groups, "doubao-seedance-video")
 	require.Equal(t, ModelMarketCategoryVideo, doubaoVideo.Category)
-	require.Equal(t, 7.0, doubaoVideo.PriceMultiplier)
-	require.True(t, doubaoVideo.HideOfficialPrice)
-	require.True(t, doubaoVideo.HideSaving)
-	require.Len(t, doubaoVideo.Rows, 29)
+	require.Equal(t, 1.0, doubaoVideo.PriceMultiplier)
+	require.False(t, doubaoVideo.HideOfficialPrice)
+	require.False(t, doubaoVideo.HideSaving)
+	require.Len(t, doubaoVideo.Rows, 12)
 	require.Equal(t, "doubao-seedance-2-0-fast-480p-input", doubaoVideo.Rows[0].ID)
-	require.Equal(t, "doubao-seedance-1-0-pro-quality-1080p", doubaoVideo.Rows[len(doubaoVideo.Rows)-1].ID)
-	require.Equal(t, "¥0.0296/秒", requireModelMarketRow(t, doubaoVideo.Rows, "doubao-seedance-2-0-fast-480p-input").OurPrice)
-	require.Equal(t, "¥0.625/秒", requireModelMarketRow(t, doubaoVideo.Rows, "doubao-seedance-2-0-face-1080p").OurPrice)
-	require.Empty(t, requireModelMarketRow(t, doubaoVideo.Rows, "doubao-seedance-2-0-face-1080p").OfficialPrice)
-	require.Empty(t, requireModelMarketRow(t, doubaoVideo.Rows, "doubao-seedance-2-0-face-1080p").Saving)
+	require.Equal(t, "doubao-seedance-2-0-4k", doubaoVideo.Rows[len(doubaoVideo.Rows)-1].ID)
+	require.Equal(t, "¥13.2/M token", requireModelMarketRow(t, doubaoVideo.Rows, "doubao-seedance-2-0-fast-480p-input").OurPrice)
+	mini := requireModelMarketGroup(t, catalog.Groups, "group-1783505248249")
+	require.True(t, mini.Enabled)
+	for _, row := range mini.Rows {
+		require.True(t, row.Enabled, row.ID)
+	}
+	for _, group := range []ModelMarketGroup{doubaoVideo, requireModelMarketGroup(t, catalog.Groups, "seedance-2-5")} {
+		require.True(t, group.Enabled)
+		for _, row := range group.Rows {
+			legacy := strings.Contains(row.Spec, "seedance-1.0-") || strings.Contains(row.Spec, "seedance-1.5-")
+			require.Equal(t, !legacy, row.Enabled, row.ID)
+		}
+	}
 }
 
 func TestSettingService_SetModelMarketCatalog_PersistsNormalizedCatalog(t *testing.T) {
@@ -523,13 +532,14 @@ func TestNormalizeModelMarketCatalog_MigratesVersion6DoubaoSeedanceGroups(t *tes
 	require.Equal(t, "¥0.035", requireModelMarketRow(t, doubaoImage.Rows, "doubao-seedance-4-5-default").OurPrice)
 	doubaoVideo := requireModelMarketGroup(t, catalog.Groups, "doubao-seedance-video")
 	require.Equal(t, ModelMarketCategoryVideo, doubaoVideo.Category)
-	require.True(t, doubaoVideo.HideOfficialPrice)
-	require.True(t, doubaoVideo.HideSaving)
-	require.Len(t, doubaoVideo.Rows, 29)
+	require.False(t, doubaoVideo.HideOfficialPrice)
+	require.False(t, doubaoVideo.HideSaving)
+	require.Len(t, doubaoVideo.Rows, 12)
 	require.Equal(t, "doubao-seedance-2-0-fast-480p-input", doubaoVideo.Rows[0].ID)
-	require.Equal(t, "doubao-seedance-1-0-pro-quality-1080p", doubaoVideo.Rows[len(doubaoVideo.Rows)-1].ID)
-	require.Equal(t, "¥0.011/秒", requireModelMarketRow(t, doubaoVideo.Rows, "doubao-seedance-1-0-pro-fast-480p").OurPrice)
-	require.Equal(t, "¥0.625/秒", requireModelMarketRow(t, doubaoVideo.Rows, "doubao-seedance-2-0-face-1080p").OurPrice)
+	require.Equal(t, "doubao-seedance-2-0-4k", doubaoVideo.Rows[len(doubaoVideo.Rows)-1].ID)
+	for _, row := range doubaoVideo.Rows {
+		require.True(t, strings.HasSuffix(row.OurPrice, "/M token"), row.ID)
+	}
 }
 
 func TestNormalizeModelMarketCatalog_MigratesVersion7OfficialVideoPrices(t *testing.T) {
@@ -599,7 +609,7 @@ func TestNormalizeModelMarketCatalog_MigratesVersion7OfficialVideoPrices(t *test
 	require.Equal(t, "¥0.175/次", requireModelMarketRow(t, veoFast.Rows, "default").OurPrice)
 	require.Equal(t, "¥0.8/次", requireModelMarketRow(t, veoFast.Rows, "extend-4k").OurPrice)
 	doubaoVideo := requireModelMarketGroup(t, catalog.Groups, "doubao-seedance-video")
-	require.Len(t, doubaoVideo.Rows, 29)
+	require.Len(t, doubaoVideo.Rows, 12)
 }
 
 func TestNormalizeModelMarketCatalog_MigratesVersion8DoubaoSeedanceVideoOrder(t *testing.T) {
@@ -625,12 +635,12 @@ func TestNormalizeModelMarketCatalog_MigratesVersion8DoubaoSeedanceVideoOrder(t 
 	require.Equal(t, modelMarketCatalogVersion, catalog.Version)
 	doubaoVideo := requireModelMarketGroup(t, catalog.Groups, "doubao-seedance-video")
 	require.Equal(t, []int64{20, 10}, doubaoVideo.SupportedGroupIDs)
-	require.Len(t, doubaoVideo.Rows, 29)
+	require.Len(t, doubaoVideo.Rows, 12)
 	require.Equal(t, "doubao-seedance-2-0-fast-480p-input", doubaoVideo.Rows[0].ID)
 	require.Equal(t, "doubao-seedance-2.0-fast · 480P-input", doubaoVideo.Rows[0].Spec)
-	require.Equal(t, "¥0.0296/秒", doubaoVideo.Rows[0].OurPrice)
-	require.Equal(t, "doubao-seedance-1-5-pro-480p", doubaoVideo.Rows[20].ID)
-	require.Equal(t, "doubao-seedance-1-0-pro-quality-1080p", doubaoVideo.Rows[len(doubaoVideo.Rows)-1].ID)
+	require.Equal(t, "¥13.2/M token", doubaoVideo.Rows[0].OurPrice)
+	require.Equal(t, "doubao-seedance-2-0-480p-input", doubaoVideo.Rows[4].ID)
+	require.Equal(t, "doubao-seedance-2-0-4k", doubaoVideo.Rows[len(doubaoVideo.Rows)-1].ID)
 }
 
 func TestNormalizeModelMarketCatalog_MigratesVersion10GPTImage2OfficialDisplayPrices(t *testing.T) {
@@ -672,31 +682,47 @@ func TestDefaultModelMarketCatalog_OfficialVideoPricesX7(t *testing.T) {
 			require.Equal(t, 1.0, group.PriceMultiplier, group.ID)
 			continue
 		}
+		if strings.HasSuffix(group.ID, "-special") {
+			require.Equal(t, 1.0, group.PriceMultiplier, group.ID)
+			for _, row := range group.Rows {
+				require.True(t, strings.HasSuffix(row.OurPrice, " 积分/秒"), row.ID)
+				require.True(t, strings.HasSuffix(row.OfficialPrice, "积分/秒"), row.ID)
+			}
+			continue
+		}
 		videoGroups++
-		require.Equal(t, 7.0, group.PriceMultiplier, group.ID)
+		expectedMultiplier := 7.0
+		if group.ID == "doubao-seedance-video" || group.ID == "seedance-2-5" || group.ID == "group-1783505248249" {
+			expectedMultiplier = 1
+		}
+		require.Equal(t, expectedMultiplier, group.PriceMultiplier, group.ID)
 		unit := "/秒"
 		if group.ID == "veo3-1-fast" {
 			unit = "/次"
 		}
 		for _, row := range group.Rows {
 			videoRows++
-			require.True(t, strings.HasSuffix(row.OurPrice, unit), "%s/%s: %s", group.ID, row.ID, row.OurPrice)
+			rowUnit := unit
+			if expectedMultiplier == 1 {
+				rowUnit = "/M token"
+			}
+			require.True(t, strings.HasSuffix(row.OurPrice, rowUnit), "%s/%s: %s", group.ID, row.ID, row.OurPrice)
 		}
 	}
 	require.Equal(t, 7, videoGroups)
-	require.Equal(t, 57, videoRows)
+	require.Equal(t, 42, videoRows)
 
-	// Golden examples use APIMart's original_price, never its membership prices.
+	// Seedance uses native token prices; other models retain the APIMart baseline.
 	for _, tc := range []struct {
 		groupID string
 		rowID   string
 		base    string
 		display float64
 	}{
-		{"doubao-seedance-video", "doubao-seedance-2-0-fast-720p", "¥0.107/秒", 0.749},
-		{"doubao-seedance-video", "doubao-seedance-2-0-1080p", "¥0.443/秒", 3.101},
-		{"group-1783505248249", "row-1783505306521", "¥0.048793/秒", 0.341551},
-		{"seedance-2-5", "row-1786974745545", "¥0.66825/秒", 4.67775},
+		{"doubao-seedance-video", "doubao-seedance-2-0-fast-720p", "¥22.2/M token", 22.2},
+		{"doubao-seedance-video", "doubao-seedance-2-0-1080p", "¥43.35/M token", 43.35},
+		{"group-1783505248249", "row-1783505306521", "¥11.5/M token", 11.5},
+		{"seedance-2-5", "row-1786974745545", "¥65.45/M token", 65.45},
 		{"kling-v2-6", "pro", "¥0.078125/秒", 0.546875},
 		{"veo3-1-fast", "default", "¥0.175/次", 1.225},
 		{"veo3-1-fast", "extend-4k", "¥0.8/次", 5.6},
@@ -713,16 +739,26 @@ func TestDefaultModelMarketCatalog_OfficialVideoPricesX7(t *testing.T) {
 }
 
 func TestNormalizeModelMarketCatalog_MigratesOfficialVideoPricesX7PreservingConfiguration(t *testing.T) {
-	for version := 11; version < modelMarketCatalogVersion; version++ {
+	for version := 11; version < 16; version++ {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			input, err := NormalizeModelMarketCatalog(DefaultModelMarketCatalog())
 			require.NoError(t, err)
+			// This historical fixture predates the per-second special edition.
+			for i := len(input.Groups) - 1; i >= 0; i-- {
+				if strings.HasSuffix(input.Groups[i].ID, "-special") {
+					input.Groups = append(input.Groups[:i], input.Groups[i+1:]...)
+				}
+			}
 			input.Version = version
 			input.UpdatedAt = "2026-10-27"
 			for i := range input.Groups {
 				group := &input.Groups[i]
 				if group.Category != ModelMarketCategoryVideo {
 					continue
+				}
+				// The historical Seedance catalogs predate the two standard 4K rows.
+				if group.ID == "doubao-seedance-video" || group.ID == "seedance-2-5" {
+					group.Rows = group.Rows[:len(group.Rows)-2]
 				}
 				group.PriceMultiplier = 7.2
 				group.Enabled = false
@@ -749,7 +785,15 @@ func TestNormalizeModelMarketCatalog_MigratesOfficialVideoPricesX7PreservingConf
 			require.NoError(t, err)
 			require.Equal(t, modelMarketCatalogVersion, catalog.Version)
 			require.Equal(t, input.UpdatedAt, catalog.UpdatedAt)
-			require.Len(t, catalog.Groups, len(input.Groups))
+			require.Len(t, catalog.Groups, len(input.Groups)+3)
+			require.Len(t, requireModelMarketGroup(t, catalog.Groups, "seedance-2-5-relay-special").Rows, 4)
+			require.Len(t, requireModelMarketGroup(t, catalog.Groups, "seedance-2-0-special").Rows, 12)
+			special := requireModelMarketGroup(t, catalog.Groups, "seedance-2-5-special")
+			require.Len(t, special.Rows, 6)
+			for _, row := range special.Rows {
+				require.Contains(t, row.OfficialPrice, "积分/秒")
+				require.True(t, strings.HasSuffix(row.OurPrice, " 积分/秒"), row.ID)
+			}
 			expected := DefaultModelMarketCatalog()
 			for _, before := range input.Groups {
 				got := requireModelMarketGroup(t, catalog.Groups, before.ID)
@@ -762,13 +806,21 @@ func TestNormalizeModelMarketCatalog_MigratesOfficialVideoPricesX7PreservingConf
 					priceGroupID = "group-1783505248249"
 				}
 				prices := requireModelMarketGroup(t, expected.Groups, priceGroupID)
-				require.Equal(t, 7.0, got.PriceMultiplier)
+				require.Equal(t, prices.PriceMultiplier, got.PriceMultiplier)
 				require.Equal(t, before.Enabled, got.Enabled)
-				require.Equal(t, before.Description, got.Description)
+				require.Contains(t, got.Description, before.Description)
 				require.Equal(t, before.SupportedGroupIDs, got.SupportedGroupIDs)
 				require.Equal(t, before.SortOrder, got.SortOrder)
-				require.Len(t, got.Rows, len(before.Rows))
+				added := 0
+				if before.ID == "doubao-seedance-video" || before.ID == "seedance-2-5" {
+					added = 2
+				}
+				require.Len(t, got.Rows, len(before.Rows)+added)
 				for _, row := range got.Rows {
+					if added > 0 && strings.Contains(row.ID, "-4k") {
+						require.Equal(t, requireModelMarketRow(t, prices.Rows, row.ID).OurPrice, row.OurPrice)
+						continue
+					}
 					if row.ID == "custom" {
 						require.Equal(t, "¥3/次", row.OurPrice)
 						continue
@@ -779,7 +831,7 @@ func TestNormalizeModelMarketCatalog_MigratesOfficialVideoPricesX7PreservingConf
 					}
 					require.Equal(t, requireModelMarketRow(t, prices.Rows, priceID).OurPrice, row.OurPrice)
 					require.False(t, row.Enabled)
-					require.Equal(t, "保留规格说明", row.Note)
+					require.Contains(t, row.Note, "保留规格说明")
 				}
 			}
 			encoded, err := json.Marshal(catalog)
@@ -803,6 +855,195 @@ func TestNormalizeModelMarketCatalog_CurrentVersionPreservesEditedVideoPrices(t 
 	normalized, err := NormalizeModelMarketCatalog(catalog)
 	require.NoError(t, err)
 	require.Equal(t, catalog, normalized)
+}
+
+func TestNormalizeModelMarketCatalog_SeedanceTokenPricesFromVersion18(t *testing.T) {
+	for _, version := range []int{16, 17, 18} {
+		t.Run(strconv.Itoa(version), func(t *testing.T) {
+			video := doubaoSeedanceVideoModelMarketGroup()
+			video.PriceMultiplier = 7
+			video.Description = "管理员说明"
+			video.SupportedGroupIDs = []int64{42}
+			video.Enabled = false
+			video.Rows[0].ID = "custom-fast-id"
+			video.Rows[0].Note = "原备注"
+			video.Rows = append(video.Rows, ModelMarketPriceRow{ID: "custom", Spec: "1080P 5秒", OurPrice: "¥0.1-0.2/次", Enabled: true})
+			seedance25 := doubaoSeedance25ModelMarketGroup()
+			seedance25.PriceMultiplier = 7.2
+			for i := range seedance25.Rows {
+				seedance25.Rows[i].OurPrice = "¥0.385"
+			}
+			other := klingV26ModelMarketGroup()
+			input := &ModelMarketCatalog{Version: version, Groups: []ModelMarketGroup{video, seedance25, other}}
+			catalog, err := NormalizeModelMarketCatalog(input)
+			require.NoError(t, err)
+			require.Equal(t, modelMarketCatalogVersion, catalog.Version)
+			got := requireModelMarketGroup(t, catalog.Groups, video.ID)
+			require.False(t, got.Enabled)
+			require.Equal(t, []int64{42}, got.SupportedGroupIDs)
+			require.Contains(t, got.Description, "管理员说明")
+			require.Contains(t, got.Description, "八五折")
+			require.Equal(t, 1.0, got.PriceMultiplier)
+			require.Equal(t, "¥13.2/M token", got.Rows[0].OurPrice)
+			require.Contains(t, got.Rows[0].Note, "原备注")
+			require.Contains(t, got.Rows[0].Note, "有参考视频")
+			require.Len(t, got.Rows, 13) // Twelve Ark specs plus the administrator's custom row.
+			require.Equal(t, "¥0.7-1.4/次", requireModelMarketRow(t, got.Rows, "custom").OurPrice)
+			require.Equal(t, "1080P 5秒", requireModelMarketRow(t, got.Rows, "custom").Spec)
+			got25 := requireModelMarketGroup(t, catalog.Groups, seedance25.ID)
+			require.Equal(t, 1.0, got25.PriceMultiplier)
+			require.Equal(t, "¥65.45/M token", got25.Rows[5].OurPrice)
+			require.Equal(t, other, requireModelMarketGroup(t, catalog.Groups, other.ID))
+			again, err := NormalizeModelMarketCatalog(catalog)
+			require.NoError(t, err)
+			require.Equal(t, catalog, again)
+		})
+	}
+}
+
+func TestNormalizeModelMarketCatalog_SeedanceCustomGroupIDsAndDisplayPrecision(t *testing.T) {
+	video := doubaoSeedanceVideoModelMarketGroup()
+	video.ID = "admin-seedance"
+	video.PriceMultiplier = 7.23456
+	video.Rows = append(video.Rows, ModelMarketPriceRow{ID: "custom", Spec: "自定义规格", OurPrice: "¥0.1/秒", Enabled: true})
+	seedance25 := doubaoSeedance25ModelMarketGroup()
+	seedance25.ID = "admin-seedance-25"
+	catalog, err := NormalizeModelMarketCatalog(&ModelMarketCatalog{Version: 18, Groups: []ModelMarketGroup{video, seedance25}})
+	require.NoError(t, err)
+	got := requireModelMarketGroup(t, catalog.Groups, video.ID)
+	require.Equal(t, 1.0, got.PriceMultiplier)
+	require.Equal(t, "¥13.2/M token", got.Rows[0].OurPrice)
+	require.Equal(t, "¥0.7235/秒", requireModelMarketRow(t, got.Rows, "custom").OurPrice)
+	got25 := requireModelMarketGroup(t, catalog.Groups, seedance25.ID)
+	require.Equal(t, "¥65.45/M token", got25.Rows[5].OurPrice)
+}
+
+func TestDefaultModelMarketCatalog_SeedanceOfficialDiscounts(t *testing.T) {
+	catalog := DefaultModelMarketCatalog()
+	for _, tc := range []struct {
+		group, row, price string
+	}{
+		{"doubao-seedance-video", "doubao-seedance-2-0-fast-480p-input", "¥13.2/M token"},
+		{"doubao-seedance-video", "doubao-seedance-2-0-fast-480p", "¥22.2/M token"},
+		{"doubao-seedance-video", "doubao-seedance-2-0-fast-720p-input", "¥13.2/M token"},
+		{"doubao-seedance-video", "doubao-seedance-2-0-fast-720p", "¥22.2/M token"},
+		{"doubao-seedance-video", "doubao-seedance-2-0-480p-input", "¥23.8/M token"},
+		{"doubao-seedance-video", "doubao-seedance-2-0-480p", "¥39.1/M token"},
+		{"doubao-seedance-video", "doubao-seedance-2-0-720p-input", "¥23.8/M token"},
+		{"doubao-seedance-video", "doubao-seedance-2-0-720p", "¥39.1/M token"},
+		{"doubao-seedance-video", "doubao-seedance-2-0-1080p-input", "¥26.35/M token"},
+		{"doubao-seedance-video", "doubao-seedance-2-0-1080p", "¥43.35/M token"},
+		{"doubao-seedance-video", "doubao-seedance-2-0-4k-input", "¥14.4/M token"},
+		{"doubao-seedance-video", "doubao-seedance-2-0-4k", "¥23.4/M token"},
+		{"group-1783505248249", "row-1783505313753", "¥7/M token"},
+		{"group-1783505248249", "row-1783505306521", "¥11.5/M token"},
+		{"seedance-2-5", "row-1786974751659", "¥35.7/M token"},
+		{"seedance-2-5", "row-1786974751489", "¥59.5/M token"},
+		{"seedance-2-5", "row-1786974751152", "¥35.7/M token"},
+		{"seedance-2-5", "row-1786974750959", "¥59.5/M token"},
+		{"seedance-2-5", "row-1786974750779", "¥39.1/M token"},
+		{"seedance-2-5", "seedance-2-5-4k", "¥26.35/M token"},
+		{"seedance-2-5", "seedance-2-5-4k-input", "¥16.15/M token"},
+		{"seedance-2-5", "row-1786974745545", "¥65.45/M token"},
+	} {
+		group := requireModelMarketGroup(t, catalog.Groups, tc.group)
+		require.Equal(t, tc.price, requireModelMarketRow(t, group.Rows, tc.row).OurPrice)
+	}
+}
+
+func TestSeedance25MarketDiscountMigratesV27OnlyOnce(t *testing.T) {
+	want, err := NormalizeModelMarketCatalog(DefaultModelMarketCatalog())
+	require.NoError(t, err)
+	for i := range want.Groups {
+		g := &want.Groups[i]
+		if g.ID == "seedance-2-5" {
+			g.Rows[0].Enabled = false
+			g.Rows = append(g.Rows, ModelMarketPriceRow{ID: "custom", Spec: "720p", OurPrice: "¥99/M token", SortOrder: 9999, Enabled: true})
+		}
+	}
+	want, err = NormalizeModelMarketCatalog(want)
+	require.NoError(t, err)
+	old, err := NormalizeModelMarketCatalog(want)
+	require.NoError(t, err)
+	old.Version = 27
+	for i := range old.Groups {
+		g := &old.Groups[i]
+		if g.ID != "seedance-2-5" {
+			continue
+		}
+		g.Description = strings.ReplaceAll(g.Description, "八五折", "九折")
+		for j := range g.Rows {
+			if g.Rows[j].ID != "custom" {
+				require.Equal(t, "15%", g.Rows[j].Saving)
+				g.Rows[j].OurPrice, g.Rows[j].Saving = "¥99/M token", "10%"
+			}
+		}
+	}
+	got, err := NormalizeModelMarketCatalog(old)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	again, err := NormalizeModelMarketCatalog(got)
+	require.NoError(t, err)
+	require.Equal(t, want, again)
+}
+
+func TestDefaultModelMarketCatalog_SeedanceSpecialReferencePrices(t *testing.T) {
+	catalog := DefaultModelMarketCatalog()
+	for id, prices := range map[string][]string{
+		"seedance-2-5-special":       {"0.455", "1.82", "0.78", "3.12", "0.91", "3.38"},
+		"seedance-2-5-relay-special": {"0.78", "3.12", "0.91", "3.38"},
+		"seedance-2-0-special":       {"0.52", "1.521", "0.65", "1.56", "0.78", "1.599", "0.78", "1.625", "0.26", "0.585", "0.13", "0.325"},
+	} {
+		group := requireModelMarketGroup(t, catalog.Groups, id)
+		require.Contains(t, group.Description, "每秒参考价")
+		require.Contains(t, group.Description, "不代表最终扣费")
+		require.Len(t, group.Rows, len(prices))
+		for i, price := range prices {
+			require.Equal(t, price+" 积分/秒", group.Rows[i].OurPrice, "%s/%s", id, group.Rows[i].ID)
+		}
+	}
+}
+
+func TestNormalizeModelMarketCatalog_SeedanceSpecialV28Placeholders(t *testing.T) {
+	flash := seedance25SpecialMarketGroup()
+	flash.Description = "按秒计费 · 支持素材引用 · 不返回官方结果链接"
+	flash.Enabled, flash.HideOfficialPrice, flash.HideSaving = false, true, false
+	flash.SortOrder, flash.PriceMultiplier = 990, 1.8
+	flash.Rows = flash.Rows[:4] // Deleted rows must not reappear.
+	flash.Rows[0].OurPrice, flash.Rows[0].Note = "待定", "保留备注"
+	flash.Rows[0].Enabled, flash.Rows[0].SortOrder = false, 500
+	// Preserve both a custom sale price and a placeholder with a custom reference cost.
+	flash.Rows[1].OurPrice = "8 积分/秒"
+	flash.Rows[2].OurPrice, flash.Rows[2].OfficialPrice = "待定", "7 积分/秒"
+	// Row 3 already has the final price. The custom row copies a known spec and cost.
+	custom := flash.Rows[0]
+	custom.ID, custom.SortOrder = "custom", 600
+	flash.Rows = append(flash.Rows, custom)
+	editions := seedanceSpecialEditions()
+	relay, v20 := editions[0], editions[1]
+	relay.Description, v20.Description = "按秒计费", "自定义说明"
+	relay.Rows[0].OurPrice, v20.Rows[0].OurPrice = "待定", "待定"
+	other := flash
+	other.ID = "admin-special" // Same title and rows, different card.
+	old := &ModelMarketCatalog{Version: 28, Groups: []ModelMarketGroup{flash, relay, v20, other}}
+
+	got, err := NormalizeModelMarketCatalog(old)
+	require.NoError(t, err)
+	require.Equal(t, 29, got.Version)
+	// Construct the expected catalog by applying only the five intended field changes.
+	flash.Description = seedance25SpecialMarketGroup().Description
+	flash.Rows = append([]ModelMarketPriceRow(nil), flash.Rows...)
+	flash.Rows[0].OurPrice = "0.455 积分/秒"
+	relay.Description = seedanceSpecialReferenceDescription
+	relay.Rows[0].OurPrice, v20.Rows[0].OurPrice = "0.78 积分/秒", "0.52 积分/秒"
+	want, err := NormalizeModelMarketCatalog(&ModelMarketCatalog{Version: 29, Groups: []ModelMarketGroup{flash, relay, v20, other}})
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	encoded, err := json.Marshal(got)
+	require.NoError(t, err)
+	again, err := ParseModelMarketCatalog(string(encoded))
+	require.NoError(t, err)
+	require.Equal(t, got, again)
 }
 
 func requireModelMarketGroup(t *testing.T, groups []ModelMarketGroup, id string) ModelMarketGroup {

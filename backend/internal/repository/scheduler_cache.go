@@ -427,6 +427,12 @@ func (c *schedulerCache) mgetChunked(ctx context.Context, keys []string) ([]any,
 }
 
 func buildSchedulerMetadataAccount(account service.Account) service.Account {
+	extra := filterSchedulerExtra(account.Extra)
+	// This compact projection omits owner_user_id. Do not let a self-managed
+	// account appear provider-eligible merely because its extra flag was set.
+	if !account.IsGlobalAIOPCV2() {
+		delete(extra, service.GlobalAIOPCV2EnabledExtraKey)
+	}
 	return service.Account{
 		ID:                      account.ID,
 		Name:                    account.Name,
@@ -452,7 +458,7 @@ func buildSchedulerMetadataAccount(account service.Account) service.Account {
 		AccountGroups:           filterSchedulerAccountGroups(account.AccountGroups),
 		GroupIDs:                filterSchedulerGroupIDs(account.GroupIDs, account.AccountGroups),
 		Credentials:             filterSchedulerCredentials(account.Credentials),
-		Extra:                   filterSchedulerExtra(account.Extra),
+		Extra:                   extra,
 	}
 }
 
@@ -571,6 +577,8 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_passthrough",
 		"openai_oauth_passthrough",
 		"openai_passthrough_model_filter",
+		"supported_capabilities",
+		service.GlobalAIOPCV2EnabledExtraKey,
 		"image_input_transport",
 		"image_upload_limit_bytes",
 		"image_url_fields_supported",

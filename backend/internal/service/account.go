@@ -95,6 +95,7 @@ const (
 	OpenAIEndpointCapabilityChatCompletions OpenAIEndpointCapability = "chat_completions"
 	OpenAIEndpointCapabilityEmbeddings      OpenAIEndpointCapability = "embeddings"
 	OpenAIEndpointCapabilityLive            OpenAIEndpointCapability = "live"
+	OpenAIEndpointCapabilitySeedance        OpenAIEndpointCapability = "seedance"
 )
 
 const openAIEndpointCapabilitiesCredentialKey = "openai_capabilities"
@@ -943,6 +944,9 @@ func (a *Account) IsOpenAIPassthroughModelFilterEnabled() bool {
 // IsModelSupported 检查模型是否在 model_mapping 中（支持通配符）
 // 如果未配置 mapping，返回 true（允许所有模型）
 func (a *Account) IsModelSupported(requestedModel string) bool {
+	if isSeedancePricingKey(requestedModel) {
+		return false
+	}
 	// Passthrough never rewrites model names. An explicit opt-in uses only
 	// the source keys (including wildcard patterns) for account eligibility.
 	if a.IsOpenAIPassthroughEnabled() {
@@ -1781,6 +1785,15 @@ func accountCapabilityForRequestedModel(requestedModel string) AccountCapability
 func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapability) bool {
 	if a == nil {
 		return false
+	}
+	if capability == OpenAIEndpointCapabilityGlobalAIOPCV2 {
+		return a.IsGlobalAIOPCV2()
+	}
+	// Native Ark is opt-in: legacy OpenAI accounts must not receive video tasks.
+	if capability == OpenAIEndpointCapabilitySeedance {
+		configured, _ := a.openAIEndpointCapabilitySet()
+		return configured[string(capability)] && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&
+			strings.TrimSpace(a.GetCredential("base_url")) != ""
 	}
 	if capability == "" {
 		return true

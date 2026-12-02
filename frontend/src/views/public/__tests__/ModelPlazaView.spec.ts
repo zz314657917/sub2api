@@ -13,6 +13,8 @@ vi.mock('@/api/modelMarket', () => ({
   }
 }))
 
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isAuthenticated: false }) }))
+
 const modelPlazaSource = readFileSync(resolve(process.cwd(), 'src/views/public/ModelPlazaView.vue'), 'utf8')
 const mountedWrappers: Array<{ unmount: () => void }> = []
 
@@ -141,7 +143,7 @@ function mountModelPlaza() {
         PublicTopNav: true,
         RouterLink: {
           props: ['to'],
-          template: '<a :href="to"><slot /></a>'
+          template: '<a :href="typeof to === `string` ? to : `/tutorial/api-reference/models` + (to.params.docKey ? `/` + encodeURIComponent(to.params.docKey) : ``)"><slot /></a>'
         }
       }
     }
@@ -158,6 +160,115 @@ describe('ModelPlazaView model discovery', () => {
 
   afterEach(() => {
     mountedWrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  })
+
+  it('keeps the getting-started tutorial as the plaza documentation entry', async () => {
+    const wrapper = mountModelPlaza()
+    const checkLinks = () => {
+      expect(wrapper.get('a[href="/tutorial/getting-started"]').text()).toContain('接入教程')
+      expect(wrapper.find('a[href*="/api-reference/models"]').exists()).toBe(false)
+      expect(wrapper.find('.model-market-card').exists()).toBe(true)
+    }
+    await flushPromises()
+    checkLinks()
+    getCatalogMock.mockRejectedValueOnce(new Error('网络超时'))
+    await wrapper.get('.model-refresh-button').trigger('click')
+    await flushPromises()
+    checkLinks()
+  })
+
+  it('renders discounted Seedance video token prices without the historical currency multiplier', async () => {
+    const catalog = createCatalog()
+    catalog.version = 19
+    catalog.groups = [{
+      id: 'seedance-2-5',
+      title: 'Doubao Seedance 2.5',
+      category: 'video',
+      platform: 'bytedance',
+      description: '官方视频 token 单价九折',
+      price_multiplier: 1,
+      sort_order: 1,
+      enabled: true,
+      rows: [{
+        id: 'row-1786974745545',
+        spec: '1080P',
+        our_price: '¥69.3/M token',
+        official_price: '¥77/M token',
+        saving: '10%',
+        note: '无参考视频',
+        sort_order: 1,
+        enabled: true
+      }, {
+        id: 'row-1786974750779',
+        spec: '1080P-input',
+        our_price: '¥41.4/M token',
+        official_price: '¥46/M token',
+        saving: '10%',
+        note: '有参考视频，输入与输出视频用量合计计费',
+        sort_order: 2,
+        enabled: true
+      }]
+    }]
+    getCatalogMock.mockResolvedValue(catalog)
+    const wrapper = mountModelPlaza()
+    await flushPromises()
+
+    const text = wrapper.get('.model-card-grid').text()
+    const columns = ['规格', '官方价格', '我们的价格', '节省']
+    expect(wrapper.findAll('td[data-label="节省"]').map((cell) => cell.text())).toEqual(['10%', '10%'])
+    expect(wrapper.findAll('thead th').map((cell) => cell.text())).toEqual(columns)
+    expect(wrapper.get('tbody tr').findAll('td').map((cell) => cell.attributes('data-label'))).toEqual(columns)
+    expect(wrapper.findAll('td[data-label="官方价格"]').map((cell) => cell.text())).toEqual(['¥77/M token', '¥46/M token'])
+    expect(text).toContain('✪69.3/M token')
+    expect(text).toContain('✪41.4/M token')
+    expect(text).toContain('有参考视频，输入与输出视频用量合计计费')
+    expect(text).not.toContain('/秒')
+  })
+
+  it('places Muse after the last video without moving it past a trailing image', async () => {
+    const catalog = createCatalog()
+    const video = catalog.groups[2]
+    catalog.groups = [{ ...video, id: 'muse-video', title: 'Muse' }, { ...video, id: 'kling', title: 'Kling' }, { ...video, id: 'veo', title: 'Veo' }, { ...catalog.groups[1], title: 'Image' }]
+    getCatalogMock.mockResolvedValue(catalog)
+    const wrapper = mountModelPlaza()
+    await flushPromises()
+    expect(wrapper.findAll('.model-market-card h2').map(h => h.text())).toEqual(['Kling', 'Veo', 'Muse', 'Image'])
+  })
+
+  it('pins both official Seedance groups ahead of other video cards while preserving other categories', async () => {
+    const catalog = createCatalog()
+    const titles = catalog.groups.map((group) => group.title)
+    catalog.groups.push({ ...catalog.groups[2], id: 'doubao-seedance-video', title: 'Doubao Seedance 视频' })
+    catalog.groups.push({ ...catalog.groups[2], id: 'seedance-2-5', title: 'Doubao Seedance 2.5' })
+    getCatalogMock.mockResolvedValue(catalog)
+    const wrapper = mountModelPlaza()
+    await flushPromises()
+    expect(wrapper.findAll('.model-market-card h2').map((heading) => heading.text()))
+      .toEqual([titles[0], titles[1], 'Doubao Seedance 2.5', 'Doubao-Seedance-2.0', titles[2]])
+    const badgeLists = wrapper.findAll('.seedance-badges')
+    expect(badgeLists).toHaveLength(2)
+    for (const list of badgeLists) {
+      expect(list.findAll('li').map((badge) => badge.text())).toEqual(['官方满血', '按 Token 折扣计费', '支持素材引用', '返回官方视频链接'])
+    }
+  })
+
+  it('separates official five-second estimates from the customer price and hides supplier credits', async () => {
+    const catalog = createCatalog()
+    catalog.groups = [{ ...catalog.groups[2], id: 'seedance-2-5-special', title: 'Doubao Seedance 2.5 按秒特价版', hide_saving: true,
+      rows: ['flash-720p', 'flash-720p-ref', 'unknown'].map(id => ({ ...catalog.groups[2].rows[0], id, official_price: '0.35 积分/秒', our_price: id.endsWith('-ref') ? '1.82 积分/秒' : '0.455 积分/秒' })) }]
+    getCatalogMock.mockResolvedValue(catalog)
+    const wrapper = mountModelPlaza()
+    await flushPromises()
+    const card = wrapper.get('.model-market-card')
+    expect(card.get('h2').text()).toBe('Doubao Seedance 2.5 特价版')
+    expect(card.findAll('table')).toHaveLength(1)
+    expect(card.findAll('thead th').map(cell => cell.text())).toEqual(['规格', '官方参考价（元/秒）', '我们的价格', '节省'])
+    expect(card.findAll('td[data-label="节省"]').map(cell => cell.text())).toEqual(['省 54%', '最高省 57%', '—'])
+    expect(card.findAll('td[data-label="官方参考价（元/秒）"]').map(cell => cell.text())).toEqual(['0.99 元/秒', '1.09–4.23 元/秒', '—'])
+    expect(card.text()).not.toContain('0.35 积分/秒')
+    expect(card.get('td[data-label="我们的价格"]').text()).toBe('0.455 积分/秒')
+    expect(card.get('.seedance-badges').text()).toContain('不返回官方结果链接')
+    expect(card.text()).not.toContain('Token')
   })
 
   it('keeps search, types and vendors together outside the results', async () => {
@@ -321,14 +432,25 @@ describe('ModelPlazaView model discovery', () => {
     expect(modelPlazaSource).toMatch(/\.model-table-wrap\.is-scrollable \{\s*max-height: none;\s*overflow-y: visible;/)
   })
 
-  it('shows the selected group price and links to the tutorial', async () => {
+  it('lists the lowest effective rate first and previews its price by default', async () => {
+    const catalog = createCatalog()
+    catalog.groups[0].supported_groups!.reverse()
+    getCatalogMock.mockResolvedValue(catalog)
     const wrapper = mountModelPlaza()
     await flushPromises()
 
     expect(wrapper.get('.model-tutorial-link').attributes('href')).toBe('/tutorial/getting-started')
     expect(wrapper.get('.model-plaza-description').text()).toContain('分组定价以管理员发布的可见规则为准。')
-    expect((wrapper.get('.model-group-rate-select select').element as HTMLSelectElement).value).toBe('2')
-    expect(wrapper.get('.model-market-card[data-category="chat"] .model-price-value').text()).toBe('✪10 / 百万 tokens')
+    const select = wrapper.get<HTMLSelectElement>('.model-group-rate-select select')
+    const price = wrapper.get('.model-market-card[data-category="chat"] .model-price-value')
+    expect(Array.from(select.element.options, (option) => option.value)).toEqual(['1', '2'])
+    expect(select.element.value).toBe('1')
+    expect(price.text()).toBe('✪5 / 百万 tokens')
+    await select.setValue('2')
+    await wrapper.get('.model-refresh-button').trigger('click')
+    await flushPromises()
+    expect(select.element.value).toBe('2')
+    expect(price.text()).toBe('✪10 / 百万 tokens')
   })
 
   it('keeps the existing catalog visible when a refresh fails', async () => {

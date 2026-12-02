@@ -1631,6 +1631,8 @@ func defaultAccountCapabilityForOpenAIEndpoint(requiredCapability OpenAIEndpoint
 	switch requiredCapability {
 	case OpenAIEndpointCapabilityEmbeddings:
 		return AccountCapabilityEmbedding
+	case OpenAIEndpointCapabilitySeedance, OpenAIEndpointCapabilityGlobalAIOPCV2:
+		return AccountCapabilityVideo
 	default:
 		return AccountCapabilityChat
 	}

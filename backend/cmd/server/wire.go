@@ -53,6 +53,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		// BuildInfo provider
 		provideServiceBuildInfo,
 
+		service.NewGlobalAIOPCV2Poller,
 		// Cleanup function provider
 		provideCleanup,
 
@@ -114,8 +115,10 @@ func provideCleanup(
 	cnProviderBalanceCheck *service.CNProviderBalanceCheckService,
 	billingSettlement *service.UsageBillingSettlementService,
 	geminiCachedContent *service.GeminiCachedContentService,
+	v2Poller *service.GlobalAIOPCV2Poller,
 ) func() {
 	return func() {
+		v2Poller.Stop()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 

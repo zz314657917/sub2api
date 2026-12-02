@@ -143,7 +143,22 @@
               </span>
               <div class="min-w-0">
                 <h2>{{ displayModelLabel(group.title) }}</h2>
-                <p>{{ displayModelLabel(group.description || categoryDescription(group.category)) }}</p>
+                <template v-if="group.category === 'video' && (group.id === 'doubao-seedance-video' || group.id === 'seedance-2-5')">
+                  <ul class="seedance-badges" aria-label="模型特点">
+                    <li>官方满血</li>
+                    <li>按 Token 折扣计费</li>
+                    <li>支持素材引用</li>
+                    <li>返回官方视频链接</li>
+                  </ul>
+                  <p>有参考视频选 -input；只有图片或文字，选不带 -input 的规格。</p>
+                </template>
+                <template v-else-if="isSeedanceSpecial(group)">
+                  <ul class="seedance-badges" aria-label="模型特点">
+                    <li>{{ group.id === 'seedance-2-5-relay-special' ? '官转特价版' : '特价版' }}</li><li>按秒计费</li>
+                    <template v-if="group.id !== 'seedance-2-5-relay-special'"><li>支持素材引用</li><li>不返回官方结果链接</li></template>
+                  </ul>
+                </template>
+                <p v-else>{{ displayModelLabel(group.description || categoryDescription(group.category)) }}</p>
               </div>
             </div>
             <label v-if="groupRateOptions(group).length > 0" class="model-group-rate-select">
@@ -181,8 +196,8 @@
                   </tr>
                   <tr v-else>
                     <th>规格</th>
+                    <th v-if="showOfficialPriceColumn(group)"><a v-if="isSeedanceSpecial(group)" href="https://docs.volcengine.com/docs/82379/1544106" target="_blank" rel="noopener noreferrer" title="同系列官方模型，按 16:9、输出 5 秒折算；有参考视频时随输入时长变化">官方参考价（元/秒）</a><template v-else>官方价格</template></th>
                     <th>我们的价格</th>
-                    <th v-if="showOfficialPriceColumn(group)">官方价格</th>
                     <th v-if="showSavingColumn(group)">节省</th>
                   </tr>
                 </thead>
@@ -215,12 +230,18 @@
                           <small v-if="row.note">{{ displayModelLabel(row.note) }}</small>
                         </div>
                       </td>
+                      <td v-if="showOfficialPriceColumn(group)" :data-label="isSeedanceSpecial(group) ? '官方参考价（元/秒）' : '官方价格'">
+                        <SeedanceOfficialEstimate v-if="isSeedanceSpecial(group)" :group-id="group.id" :row-id="row.id" />
+                        <template v-else>{{ row.official_price || '-' }}</template>
+                      </td>
                       <td data-label="我们的价格">
                         <span class="model-price-value">{{ displayOurPrice(group, row.our_price) }}</span>
                       </td>
-                      <td v-if="showOfficialPriceColumn(group)" data-label="官方价格">{{ row.official_price || '-' }}</td>
                       <td v-if="showSavingColumn(group)" data-label="节省">
-                        <span class="model-saving" :class="{ muted: !row.saving }">
+                        <span v-if="isSeedanceSpecial(group)" class="model-saving" title="按 1 本站积分＝1 元，与同规格官方参考价比较，百分比取整。">
+                          <SeedanceOfficialEstimate :group-id="group.id" :row-id="row.id" :retail-price="displayOurPrice(group, row.our_price)" />
+                        </span>
+                        <span v-else class="model-saving" :class="{ muted: !row.saving }">
                           {{ row.saving || '-' }}
                         </span>
                       </td>
@@ -269,7 +290,7 @@
       </section>
 
       <p class="model-plaza-note">
-        官方价格按公开报价或上游口径展示；我们的价格为当前站点公示价。实际扣费会受到渠道、规格、质量和任务参数影响。
+        参考价格用于对比；本站价格以当前公示为准。实际扣费取决于所选模型、规格、质量和任务参数。
       </p>
     </main>
   </div>
@@ -280,10 +301,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import Icon from '@/components/icons/Icon.vue'
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import { modelMarketAPI, type ModelMarketAccountGroup, type ModelMarketCatalog, type ModelMarketCategory, type ModelMarketGroup, type ModelMarketPriceRow } from '@/api/modelMarket'
+import { useAuthStore } from '@/stores/auth'
 import { CREDIT_SYMBOL } from '@/utils/credits'
 import { cleanModelDisplayName, displayModelLabel } from '@/utils/modelDisplay'
 import PublicRevealBackdrop from './components/PublicRevealBackdrop.vue'
 import PublicTopNav from './components/PublicTopNav.vue'
+import SeedanceOfficialEstimate from './components/SeedanceOfficialEstimate.vue'
+import { normalizeModelApiCatalog, visibleMarketGroups, visibleMarketRows as enabledRows } from './modelApiCatalog'
 
 type CategoryFilter = 'all' | ModelMarketCategory
 type ScrollbarDragState = {
@@ -313,6 +337,8 @@ const vendors = [
 type VendorId = (typeof vendors)[number]['id'] | 'other'
 type VendorFilter = VendorId | 'all'
 
+const auth = useAuthStore()
+let catalogRequest: AbortController | undefined
 const loading = ref(false)
 const loadError = ref('')
 const searchQuery = ref('')
@@ -328,7 +354,13 @@ const catalog = ref<ModelMarketCatalog>({
   groups: []
 })
 
-const enabledGroups = computed(() => catalog.value.groups.filter((group) => group.enabled))
+const enabledGroups = computed(() => {
+  const groups = visibleMarketGroups(catalog.value)
+  const videoRank = (id: string) => id === 'seedance-2-5' ? 0 : id === 'doubao-seedance-video' ? 1 : id === 'muse-video' ? 3 : 2
+  const videos = groups.filter(group => group.category === 'video').sort((a, b) => videoRank(a.id) - videoRank(b.id))
+  let videoIndex = 0
+  return groups.map(group => group.category === 'video' ? videos[videoIndex++] : group)
+})
 const hasCatalogData = computed(() => enabledGroups.value.some((group) => enabledRows(group).length > 0))
 const normalizedSearchQuery = computed(() => searchQuery.value.trim().toLowerCase())
 
@@ -400,10 +432,15 @@ const categoryTabs = computed(() => {
 })
 
 async function loadCatalog(): Promise<void> {
+  catalogRequest?.abort()
+  const request = new AbortController()
+  catalogRequest = request
   loading.value = true
   loadError.value = ''
   try {
-    catalog.value = normalizeCatalog(await modelMarketAPI.getCatalog())
+    const fresh = await modelMarketAPI.getCatalog({ signal: request.signal })
+    if (request.signal.aborted) return
+    catalog.value = normalizeModelApiCatalog(fresh)
     if (selectedVendor.value !== 'all' && !catalogVendors.value.has(selectedVendor.value)) {
       selectedVendor.value = 'all'
     }
@@ -412,29 +449,13 @@ async function loadCatalog(): Promise<void> {
     await nextTick()
     refreshScrollIndicators()
   } catch (error: any) {
-    loadError.value = error?.message || '请稍后再试'
+    if (!request.signal.aborted) {
+      if ([401, 403].includes(error?.status ?? error?.response?.status)) catalog.value = { version: 1, groups: [] }
+      loadError.value = error?.message || '请稍后再试'
+    }
   } finally {
-    loading.value = false
+    if (!request.signal.aborted) loading.value = false
   }
-}
-
-function normalizeCatalog(value: ModelMarketCatalog): ModelMarketCatalog {
-  if (!value || !Array.isArray(value.groups)) {
-    throw new Error('模型目录响应格式无效')
-  }
-
-  return {
-    ...value,
-    groups: value.groups.map((group) => ({
-      ...group,
-      rows: Array.isArray(group.rows) ? group.rows : [],
-      supported_groups: Array.isArray(group.supported_groups) ? group.supported_groups : []
-    }))
-  }
-}
-
-function enabledRows(group: ModelMarketGroup) {
-  return group.rows.filter((row) => row.enabled)
 }
 
 function countGroupRows(groups: ModelMarketGroup[]): number {
@@ -488,21 +509,17 @@ function searchableText(value: unknown): string {
 
 function groupRateOptions(group: ModelMarketGroup): ModelMarketAccountGroup[] {
   return (group.supported_groups ?? [])
-    .filter((item) => item.id > 0 && Number.isFinite(item.effective_rate_multiplier))
+    .filter((item) => item.id > 0 && Number.isFinite(item.effective_rate_multiplier) && item.effective_rate_multiplier >= 0)
+    .sort((a, b) => a.effective_rate_multiplier - b.effective_rate_multiplier)
 }
 
 function initializeSelectedRateGroups(): void {
   const activeGroupIds = new Set<string>()
   for (const group of catalog.value.groups) {
     activeGroupIds.add(group.id)
-    const options = groupRateOptions(group)
-    if (options.length === 0) {
-      delete selectedRateGroupIds[group.id]
-      continue
-    }
     const current = selectedRateGroupIds[group.id]
-    if (!options.some((option) => option.id === current)) {
-      selectedRateGroupIds[group.id] = defaultRateGroupId(options)
+    if (current !== undefined && !groupRateOptions(group).some((option) => option.id === current)) {
+      delete selectedRateGroupIds[group.id]
     }
   }
   Object.keys(selectedRateGroupIds).forEach((groupId) => {
@@ -516,15 +533,7 @@ function selectedRateGroupId(group: ModelMarketGroup): number | '' {
   const options = groupRateOptions(group)
   if (options.length === 0) return ''
   const current = selectedRateGroupIds[group.id]
-  return options.some((option) => option.id === current) ? current : defaultRateGroupId(options)
-}
-
-function defaultRateGroupId(options: ModelMarketAccountGroup[]): number {
-  return options.reduce((closest, option) => {
-    const closestDistance = Math.abs(closest.effective_rate_multiplier - 1)
-    const optionDistance = Math.abs(option.effective_rate_multiplier - 1)
-    return optionDistance < closestDistance ? option : closest
-  }).id
+  return options.some((option) => option.id === current) ? current : options[0].id
 }
 
 function updateSelectedRateGroup(groupId: string, value: number): void {
@@ -635,12 +644,16 @@ function collapseMobileGroups(): void {
   })
 }
 
+function isSeedanceSpecial(group: ModelMarketGroup): boolean {
+  return ['seedance-2-5-special', 'seedance-2-5-relay-special', 'seedance-2-0-special'].includes(group.id)
+}
+
 function showOfficialPriceColumn(group: ModelMarketGroup): boolean {
-  return group.category !== 'chat' && !group.hide_official_price && enabledRows(group).some((row) => !!row.official_price)
+  return isSeedanceSpecial(group) || (group.category !== 'chat' && !group.hide_official_price && enabledRows(group).some((row) => !!row.official_price))
 }
 
 function showSavingColumn(group: ModelMarketGroup): boolean {
-  return group.category !== 'chat' && !group.hide_saving && enabledRows(group).some((row) => !!row.saving)
+  return isSeedanceSpecial(group) || (group.category !== 'chat' && !group.hide_saving && enabledRows(group).some((row) => !!row.saving))
 }
 
 function pricingTableClass(group: ModelMarketGroup): Record<string, boolean> {
@@ -848,7 +861,13 @@ onMounted(() => {
   }
 })
 
+watch([() => auth.user?.id, () => auth.isAuthenticated], () => {
+  catalog.value = { version: 1, groups: [] }
+  void loadCatalog()
+}, { flush: 'sync' })
+
 onBeforeUnmount(() => {
+  catalogRequest?.abort()
   stopActiveScrollbarDrag()
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', refreshScrollIndicators)
@@ -1246,12 +1265,13 @@ onBeforeUnmount(() => {
 
   .model-filter-row {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.45rem;
   }
 
   .model-category-tabs {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .model-category-tabs button {
@@ -1355,7 +1375,42 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+.seedance-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.4rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.seedance-badges li {
+  --badge-color: #176477;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.12rem 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--badge-color) 28%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--badge-color) 8%, white);
+  color: var(--badge-color);
+  font-size: 0.72rem;
+}
+
+.seedance-badges li:nth-child(2) { --badge-color: #70448a; }
+.seedance-badges li:nth-child(3) { --badge-color: #226b50; }
+.seedance-badges li:nth-child(4) { --badge-color: #395e8c; }
+
+.seedance-badges li::before {
+  content: '';
+  width: 0.35rem;
+  height: 0.35rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
 .model-card-title p {
+  white-space: pre-line;
   margin-top: 0.15rem;
   color: var(--public-muted);
   font-size: 0.78rem;
@@ -1776,6 +1831,7 @@ onBeforeUnmount(() => {
 
   .model-hero-actions {
     width: 100%;
+    flex-wrap: wrap;
   }
 
   .model-tutorial-link {
@@ -1948,4 +2004,5 @@ onBeforeUnmount(() => {
     line-height: 1.6;
   }
 }
+
 </style>

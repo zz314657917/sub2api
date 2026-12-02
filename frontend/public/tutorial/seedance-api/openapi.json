@@ -1,0 +1,179 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Seedance API 参考",
+    "version": "1.0",
+    "description": "Seedance 提供官方折扣版和官方特价版。两者使用不同的任务接口，共用模型报价和账单接口。创建任务前，先查询当前密钥可用的模型规格；创建成功后，保存响应中的 `id`，用于查询视频结果和核对费用。\n\n### 身份验证\n在 [API 密钥](/keys) 页面创建密钥，厂商选择 OpenAI，分组选择已开通视频服务的分组。所有接口的基础地址为 `https://ai.3zapi.com`，请求头格式为 `Authorization: Bearer <API 密钥>`。密钥仅用于服务端或本地终端，不应写入浏览器代码。\n\n以下 Bash 命令将密钥存入环境变量 `SUB2API_KEY`，供本页的 cURL、Python 和 Node.js 示例使用：\n```bash\nread -rs -p 'API 密钥：' SUB2API_KEY; printf '\\n'\nexport SUB2API_KEY\n```\n\n创建视频任务可能产生费用。查询接口不会创建新任务；本页示例不会自动执行。"
+  },
+  "servers": [{ "url": "https://ai.3zapi.com", "description": "API 基础地址" }],
+  "tags": [
+    { "name": "提交前查价", "x-displayName": "规格报价" },
+    { "name": "官方折扣版", "description": "适用于报价中 `provider` 为 `3zapi` 的模型，按输出 Token 数计费。" },
+    { "name": "官方特价版", "description": "适用于报价中 `provider` 为 `3zapi_v2` 的模型，按视频时长计费。报价接口目前不返回每秒单价，提交任务前请向管理员确认价格。" },
+    { "name": "按任务查账", "x-displayName": "任务账单" }
+  ],
+  "x-tagGroups": [
+    { "name": "模型价格", "tags": ["提交前查价", "按任务查账"] },
+    { "name": "视频生成", "tags": ["官方折扣版", "官方特价版"] }
+  ],
+  "security": [{ "SiteApiKey": [] }],
+  "paths": {
+    "/v1/sub2api/video/prices": {
+      "get": {
+        "operationId": "getVideoPrices",
+        "tags": ["提交前查价"],
+        "summary": "查询模型报价",
+        "description": "返回当前密钥所属分组的模型规格和报价，无需查询参数。在 `items` 中按 `provider`、`model`、`resolution` 和 `has_reference_video` 匹配规格。参考图片不计作参考视频。创建任务时使用报价中的 `model`，而非模型广场的展示名称。\n\n`quote_status` 为 `quoted` 时，`unit_price` 是该规格的单价。以官方折扣版为例，假设每百万输出 Token 的单价为 20.5，实际输出 100,000 Token，则预估费用为 `20.5 × 100,000 ÷ 1,000,000 = 2.05` 个账户余额单位。此价格仅用于演算。`observed_at` 是报价时间，查询报价不会锁定价格，实际扣费以任务账单为准。\n\n`items` 为空数组表示当前密钥没有可列出的规格，请检查密钥分组。`unquotable` 或 `unit_price: null` 表示暂无报价，不能按零价处理；只有明确返回 `unit_price: \"0\"` 才表示单价为零。",
+        "x-codeSamples": [
+          { "lang": "curl", "source": "curl -sS 'https://ai.3zapi.com/v1/sub2api/video/prices' \\\n  -H \"Authorization: Bearer $SUB2API_KEY\"" },
+          { "lang": "Python", "source": "import os\nimport requests\n\nresponse = requests.get(\n    'https://ai.3zapi.com/v1/sub2api/video/prices',\n    headers={'Authorization': 'Bearer ' + os.environ['SUB2API_KEY']},\n    timeout=30,\n)\nresponse.raise_for_status()\nprint(response.json())" },
+          { "lang": "JavaScript", "source": "// Node.js 18+\nconst response = await fetch(\n  'https://ai.3zapi.com/v1/sub2api/video/prices',\n  { headers: { Authorization: `Bearer ${process.env.SUB2API_KEY}` } },\n);\nif (!response.ok) throw new Error(`HTTP ${response.status}`);\nconsole.log(await response.json());" }
+        ],
+        "responses": {
+          "200": {
+            "description": "模型规格及报价快照",
+            "content": { "application/json": {
+              "schema": { "$ref": "#/components/schemas/VideoPrices" },
+              "example": {
+                "observed_at": "2026-07-16T08:30:00Z",
+                "amount_unit": "site_balance_unit",
+                "items": [
+                  { "provider": "3zapi", "model": "doubao-seedance-2-0-fast-260128", "resolution": "720p", "has_reference_video": false, "billing_unit": "million_completion_tokens", "unit_price": "20.5", "quote_status": "quoted" },
+                  { "provider": "3zapi_v2", "model": "sd_2.5_flash_special", "resolution": "720p", "has_reference_video": false, "billing_unit": null, "unit_price": null, "quote_status": "unquotable" }
+                ]
+              }
+            } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v3/contents/generations/tasks": {
+      "post": {
+        "operationId":"createDiscountVideo", "tags":["官方折扣版"], "summary":"创建视频任务",
+        "description":"在 `model` 中指定报价返回的模型标识，在 `content` 中提供提示词。不传 `callback_url`。示例请求生成一段 5 秒的 720p 视频，不使用参考视频。\n\n参考图片不计作参考视频；使用参考视频时，应匹配有参考视频的报价规格。创建响应中的 `id` 表示任务已受理，并非视频地址。保存 `id` 和版本标识 `3zapi`，使用原密钥查询，成功后读取 `content.video_url`。创建任务可能产生费用；请求超时不代表任务未创建，直接重试可能导致重复提交。",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["model","content"],"properties":{"model":{"type":"string","description":"模型报价返回的模型标识。"},"content":{"type":"array","description":"输入内容列表。文本提示词使用 `type: text` 和 `text` 字段。","minItems":1,"items":{"$ref":"#/components/schemas/VideoInput"}},"duration":{"type":"integer","description":"视频时长，单位为秒。"},"resolution":{"type":"string","description":"视频分辨率，例如 `720p`。"}}},"example":{"model":"doubao-seedance-2-0-fast-260128","content":[{"type":"text","text":"海浪拍打沙滩"}],"resolution":"720p","duration":5}}}},
+        "x-codeSamples":[{"lang":"curl","source":"curl -sS 'https://ai.3zapi.com/api/v3/contents/generations/tasks' \\\n  -H \"Authorization: Bearer $SUB2API_KEY\" -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"doubao-seedance-2-0-fast-260128\",\"content\":[{\"type\":\"text\",\"text\":\"海浪拍打沙滩\"}],\"resolution\":\"720p\",\"duration\":5}'"}],
+        "responses":{"2XX":{"description":"任务已受理，返回任务 ID。","content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreatedTask"},"example":{"id":"task_example_3zapi"}}}}}
+      }
+    },
+    "/api/v3/contents/generations/tasks/{id}": {
+      "get":{"operationId":"readDiscountVideo","tags":["官方折扣版"],"summary":"查询视频任务","parameters":[{"$ref":"#/components/parameters/TaskId"}],
+        "description":"使用创建任务时的 API 密钥轮询，建议两次请求间隔数秒。`status` 为 `succeeded` 时，从 `content.video_url` 获取视频地址。任务成功、失败、取消或过期后，停止轮询。\n\n查询任务状态会推进该任务的结算。`usage.completion_tokens` 是输出 Token 数，不是扣费金额；实际扣费请使用同一任务 ID 查询账单。",
+        "x-codeSamples":[{"lang":"curl","source":"export TASK_ID='替换为创建响应中的 id'\ncurl -sS \"https://ai.3zapi.com/api/v3/contents/generations/tasks/$TASK_ID\" \\\n  -H \"Authorization: Bearer $SUB2API_KEY\""}],
+        "responses":{"200":{"description":"任务状态。示例为生成成功的响应。","content":{"application/json":{"schema":{"type":"object","properties":{"id":{"type":"string","description":"视频任务 ID。"},"status":{"type":"string","description":"任务状态；succeeded 表示生成成功。"},"content":{"type":"object","properties":{"video_url":{"type":"string","description":"生成成功时返回的视频地址。"},"last_frame_url":{"type":"string","description":"视频尾帧地址（如有）。"}}},"error":{"type":"object","properties":{"code":{"type":"string","description":"任务失败时的错误码，如 task_failed。"}}},"usage":{"type":"object","properties":{"completion_tokens":{"type":"integer","description":"输出 Token 数，不是扣费金额。"}}}}},"example":{"id":"task_example_3zapi","status":"succeeded","content":{"video_url":"https://example.invalid/video.mp4"},"usage":{"completion_tokens":100000}}}}}}}
+    },
+    "/v2/model-center/tasks": {
+      "post":{"operationId":"createV2Video","tags":["官方特价版"],"summary":"创建视频任务","description":"在 `model` 中指定特价版模型标识，在 `prompt` 中提供提示词。此接口不使用折扣版的 `content` 字段。\n\n创建任务可能产生费用。每笔新订单须生成并保存唯一的 `Idempotency-Key`。重试同一订单时，使用原幂等键并保持请求体不变。任务受理后，保存版本标识 `3zapi_v2` 和响应中的 `id`；创建响应不含成片地址；使用原密钥查询此 `id`，状态为 `completed` 时读取 `result_url`。示例为纯文本，不使用参考视频。",
+        "parameters":[{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string"},"description":"客户端为每笔新订单生成的唯一标识，独立于 API 密钥和任务 ID。"}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["model","prompt"],"properties":{"model":{"type":"string","description":"报价中的特价版模型标识。"},"prompt":{"type":"string","description":"视频生成提示词。"},"resolution":{"type":"string","description":"传入当前密钥对该模型有有效报价的分辨率，例如 `720p`。"},"reference_videos":{"type":"array","items":{"type":"string","minLength":1},"description":"参考视频地址列表，每项须为非空白字符串。省略或传 [] 使用无参考视频报价；非空数组使用有参考视频报价。has_reference_video 是报价字段，不是创建参数。"}}},"example":{"model":"sd_2.5_flash_special","prompt":"海浪拍打沙滩","resolution":"720p"}}}},
+        "x-codeSamples":[{"lang":"curl","source":"# 仅新订单执行下一行；重试保留上一次的 REQUEST_KEY\nREQUEST_KEY=\"$(uuidgen)\"\ncurl -sS 'https://ai.3zapi.com/v2/model-center/tasks' \\\n  -H \"Authorization: Bearer $SUB2API_KEY\" -H 'Content-Type: application/json' \\\n  -H \"Idempotency-Key: $REQUEST_KEY\" \\\n  -d '{\"model\":\"sd_2.5_flash_special\",\"prompt\":\"海浪拍打沙滩\",\"resolution\":\"720p\"}'"}],
+        "responses":{"2XX":{"description":"任务已受理，返回任务 ID。","content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreatedTask"},"example":{"id":"task_example_3zapi_v2"}}}}}}
+    },
+    "/v2/model-center/tasks/{id}": {
+      "get":{"operationId":"readV2Video","tags":["官方特价版"],"summary":"查询视频任务","parameters":[{"$ref":"#/components/parameters/TaskId"}],
+        "description":"使用创建任务时的 API 密钥查询，无需回调地址。\n\n`status` 为 `completed` 时，`result_url` 返回视频地址。已完成但缺少视频地址时，请向管理员提供任务 ID，无需重新创建任务。`status` 为 `failed` 时，停止轮询并检查返回的错误。实际扣费通过任务账单查询。",
+        "x-codeSamples":[{"lang":"curl","source":"export TASK_ID='替换为 V2 创建响应中的 id'\ncurl -sS \"https://ai.3zapi.com/v2/model-center/tasks/$TASK_ID\" \\\n  -H \"Authorization: Bearer $SUB2API_KEY\""}],
+        "responses":{"200":{"description":"任务状态。示例为生成完成的响应。","content":{"application/json":{"schema":{"type":"object","properties":{"id":{"type":"string","description":"创建响应中的任务 ID。"},"status":{"type":"string","description":"completed 表示生成完成；failed 表示失败。"},"result_url":{"type":"string","description":"生成完成后的视频地址。未返回地址时请保留任务 ID 核查。"}}},"example":{"id":"task_example_3zapi_v2","status":"completed","result_url":"https://example.invalid/video.mp4"}}}}}}
+    },
+    "/v1/sub2api/video/{provider}/tasks/{id}/receipt": {
+      "get": {
+        "operationId": "getVideoTaskReceipt",
+        "tags": ["按任务查账"],
+        "summary": "查询任务账单",
+        "description": "按 `provider` 和任务 `id` 查询结算状态及账户实际扣费。必须使用创建任务时的 API 密钥；同一账户的其他密钥无权查询。余额耗尽后仍可查询该密钥创建的历史任务。\n\n| `billing_status` | `actual_cost` | 对账说明 |\n|---|---|---|\n| `pending` | `null` | 待结算。稍后查询，不按零金额入账。 |\n| `settled` | 十进制金额字符串 | 已结算。按返回金额入账，重复查询不重复入账。 |\n| `no_charge` | `\"0\"` | 已确认未扣费。 |\n| `refunded` | `\"0\"` | 已全额退款，最终扣费为零。 |\n| `unavailable` | `null` | 无法核实扣费金额。请保留任务 ID 联系管理员，不按报价推算。 |\n\n金额单位由 `amount_unit` 指定。例如，`actual_cost: \"2.34\"` 表示该任务从本站账户余额扣除 2.34 个单位，不代表向终端客户收取的金额。特价版不返回用量明细，`usage: null` 不影响已结算金额。\n\n此接口仅读取账单，不返回视频，不触发扣款或退款。折扣版仍需通过任务状态接口推进结算。",
+        "parameters": [
+          { "name": "provider", "in": "path", "required": true, "description": "任务版本标识：官方折扣版为 `3zapi`，官方特价版为 `3zapi_v2`。", "schema": { "$ref": "#/components/schemas/VideoProvider" } },
+          { "name": "id", "in": "path", "required": true, "description": "创建任务时返回的 `id`，与请求 ID 不同。", "schema": { "type": "string" } }
+        ],
+        "x-codeSamples": [
+          { "lang": "curl", "source": "# 先将 TASK_ID 设置为原生任务 ID。\ncurl -sS \"https://ai.3zapi.com/v1/sub2api/video/3zapi/tasks/$TASK_ID/receipt\" \\\n  -H \"Authorization: Bearer $SUB2API_KEY\"" },
+          { "lang": "Python", "source": "import os\nfrom urllib.parse import quote\nimport requests\n\nprovider = '3zapi'\ntask_id = quote(os.environ['TASK_ID'], safe='')\nresponse = requests.get(\n    f'https://ai.3zapi.com/v1/sub2api/video/{provider}/tasks/{task_id}/receipt',\n    headers={'Authorization': 'Bearer ' + os.environ['SUB2API_KEY']},\n    timeout=30,\n)\nresponse.raise_for_status()\nprint(response.json())" },
+          { "lang": "JavaScript", "source": "// Node.js 18+\nconst provider = '3zapi';\nconst taskId = encodeURIComponent(process.env.TASK_ID);\nconst url = `https://ai.3zapi.com/v1/sub2api/video/${provider}/tasks/${taskId}/receipt`;\nconst response = await fetch(url, {\n  headers: { Authorization: `Bearer ${process.env.SUB2API_KEY}` },\n});\nif (!response.ok) throw new Error(`HTTP ${response.status}`);\nconsole.log(await response.json());" }
+        ],
+        "responses": {
+          "200": {
+            "description": "任务结算状态及实际扣费金额",
+            "content": { "application/json": {
+              "schema": { "$ref": "#/components/schemas/VideoReceipt" },
+              "examples": {
+                "settled": { "summary": "官方折扣版：已结算", "value": { "id": "task_example_3zapi", "provider": "3zapi", "billing_status": "settled", "actual_cost": "2.34", "amount_unit": "site_balance_unit", "usage": { "completion_tokens": 120000 } } },
+                "pending": { "summary": "官方特价版：待结算", "value": { "id": "task_example_3zapi_v2", "provider": "3zapi_v2", "billing_status": "pending", "actual_cost": null, "amount_unit": "site_balance_unit", "usage": null } }
+              }
+            } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "description": "未找到该密钥对应的任务。请核对版本标识、任务 ID 和创建任务时使用的密钥。" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {"TaskId":{"name":"id","in":"path","required":true,"description":"创建任务时返回的 `id`。","schema":{"type":"string"}}},
+    "securitySchemes": {
+      "SiteApiKey": { "type": "http", "scheme": "bearer", "description": "使用本站签发的 API 密钥，不接受上游平台密钥。查询任务或账单须使用创建该任务的密钥。" }
+    },
+    "responses": {
+      "Unauthorized": { "description": "身份验证失败。请检查 Authorization 请求头是否包含有效的 Bearer 密钥。" },
+      "Unavailable": { "description": "服务暂时无法读取数据。可稍后重试查询请求。" }
+    },
+    "schemas": {
+      "VideoInput": {
+        "type": "object", "required": ["type"],
+        "properties": {
+          "type": {"type":"string","enum":["text","image_url","video_url","audio_url"],"description":"每项只传与 type 对应的内容字段。"},
+          "text": {"type":"string","description":"type 为 text 时必填：文本提示词。"},
+          "image_url": {"type":"object","description":"type 为 image_url 时必填。首帧与尾帧不能和参考素材混用。","required":["url"],"properties":{"url":{"type":"string","description":"图像地址。"}}},
+          "video_url": {"type":"object","description":"type 为 video_url 时必填。最多 3 段参考视频。","required":["url"],"properties":{"url":{"type":"string","description":"参考视频的 HTTP(S) 或 asset:// 地址。"}}},
+          "audio_url": {"type":"object","description":"type 为 audio_url 时必填，须搭配参考图片或视频。","required":["url"],"properties":{"url":{"type":"string","description":"参考音频地址。"}}},
+          "role": {"type":"string","description":"图片可作 first_frame（默认）、last_frame（须与首帧配对）或 reference_image；视频须填 reference_video，音频须填 reference_audio。"}
+        }
+      },
+      "CreatedTask": {"type":"object","required":["id"],"properties":{"id":{"type":"string","description":"任务 ID，用于查询生成结果和账单。"}}},
+      "VideoProvider": { "type": "string", "enum": ["3zapi", "3zapi_v2"], "description": "官方折扣版为 `3zapi`，官方特价版为 `3zapi_v2`。" },
+      "VideoPrices": {
+        "type": "object",
+        "required": ["observed_at", "amount_unit", "items"],
+        "properties": {
+          "observed_at": { "type": "string", "format": "date-time", "description": "报价时间，使用 RFC 3339 格式的 UTC 时间戳。" },
+          "amount_unit": { "$ref": "#/components/schemas/SiteBalanceUnit" },
+          "items": { "type": "array", "description": "当前密钥可查询的模型规格及报价。无可用规格时返回空数组。", "items": { "$ref": "#/components/schemas/VideoPrice" } }
+        }
+      },
+      "VideoPrice": {
+        "type": "object",
+        "required": ["provider", "model", "resolution", "has_reference_video", "billing_unit", "unit_price", "quote_status"],
+        "properties": {
+          "provider": { "$ref": "#/components/schemas/VideoProvider" },
+          "model": { "type": "string", "description": "模型标识，对应创建任务请求中的 `model`。" },
+          "resolution": { "type": "string", "description": "视频分辨率。特价版可能返回空字符串。" },
+          "has_reference_video": { "type": "boolean", "description": "该规格是否使用参考视频。" },
+          "billing_unit": { "type": "string", "nullable": true, "description": "折扣版使用 `million_completion_tokens`（每百万输出 Token）；即使暂无报价，也可能返回该单位。特价版目前返回 `null`。" },
+          "unit_price": { "type": "string", "nullable": true, "description": "单价，以十进制字符串表示。`null` 表示暂无报价，不表示免费。特价版目前返回 `null`。" },
+          "quote_status": { "type": "string", "enum": ["quoted", "unquotable"], "description": "`quoted` 表示已有报价，`unquotable` 表示暂无报价。特价版目前返回 `unquotable`。" }
+        }
+      },
+      "SiteBalanceUnit": { "type": "string", "enum": ["site_balance_unit"], "description": "本站账户余额的计量单位。" },
+      "VideoReceipt": {
+        "type": "object",
+        "required": ["id", "provider", "billing_status", "actual_cost", "amount_unit", "usage"],
+        "properties": {
+          "id": { "type": "string", "description": "创建任务时返回的任务 ID。" },
+          "provider": { "$ref": "#/components/schemas/VideoProvider" },
+          "billing_status": { "type": "string", "enum": ["pending", "settled", "no_charge", "refunded", "unavailable"], "description": "任务的结算状态。各状态对应的金额及处理方式见上表。" },
+          "actual_cost": { "type": "string", "nullable": true, "description": "实际扣费金额。已结算时为正数的十进制字符串；未扣费或已全额退款时为 `\"0\"`；待结算或金额无法核实时为 `null`。" },
+          "amount_unit": { "$ref": "#/components/schemas/SiteBalanceUnit" },
+          "usage": {
+            "type": "object",
+            "nullable": true,
+            "description": "折扣版任务成功且输出用量已核实时返回用量明细，否则为 `null`。特价版返回 `null`。",
+            "required": ["completion_tokens"],
+            "properties": { "completion_tokens": { "type": "integer", "format": "int64", "minimum": 0, "description": "已核实的输出 Token 数，可为零。" } }
+          }
+        }
+      }
+    }
+  }
+}

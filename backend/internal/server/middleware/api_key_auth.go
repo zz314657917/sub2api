@@ -30,6 +30,10 @@ func NewAPIKeyAuthMiddleware(apiKeyService *service.APIKeyService, subscriptionS
 // 前者允许过期/配额耗尽的 Key 查询自身用量，后者用于读取当前 Key 的倍率声明。
 func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscriptionService *service.SubscriptionService, cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		videoRead := isVideoRetailRead(c.Request.Method, c.FullPath())
+		if videoRead {
+			c.Header("Cache-Control", "no-store")
+		}
 		// ── 1. 提取 API Key ──────────────────────────────────────────
 
 		queryKey := strings.TrimSpace(c.Query("key"))
@@ -49,6 +53,11 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
 				apiKeyString = strings.TrimSpace(parts[1])
 			}
+		}
+
+		if videoRead && apiKeyString == "" {
+			AbortWithError(c, http.StatusUnauthorized, "API_KEY_REQUIRED", "Bearer API key required")
+			return
 		}
 
 		// 如果Authorization header中没有，尝试从x-api-key header中提取
@@ -76,6 +85,10 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 				return
 			}
 			if abortIfAPIKeyLookupClientGone(c) {
+				return
+			}
+			if videoRead {
+				AbortWithError(c, http.StatusServiceUnavailable, "VIDEO_RETAIL_UNAVAILABLE", "Video retail data is temporarily unavailable")
 				return
 			}
 			AbortWithError(c, 500, "INTERNAL_ERROR", "Failed to validate API key")
@@ -117,6 +130,16 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		// 检查用户状态
 		if !apiKey.User.IsActive() {
 			AbortWithError(c, 401, "USER_INACTIVE", "User account is not active")
+			return
+		}
+		if videoRead {
+			if subscriptionService != nil {
+				c.Set(string(ContextKeySubscriptionService), subscriptionService)
+			}
+			c.Set(string(ContextKeyAPIKey), apiKey)
+			c.Set(string(ContextKeyUser), AuthSubject{UserID: apiKey.User.ID, Concurrency: apiKey.User.Concurrency})
+			c.Set(string(ContextKeyUserRole), apiKey.User.Role)
+			c.Next()
 			return
 		}
 		if apiKey.IsCafeRoomManaged() && apiKey.PinnedAccountID <= 0 {
@@ -360,6 +383,15 @@ func SetAPIKeyContext(c *gin.Context, apiKey *service.APIKey) {
 	setGroupContext(c, apiKey.Group)
 }
 
+const (
+	VideoRetailPricesPath  = "/v1/sub2api/video/prices"
+	VideoRetailReceiptPath = "/v1/sub2api/video/:provider/tasks/:id/receipt"
+)
+
+func isVideoRetailRead(method, route string) bool {
+	return method == http.MethodGet && (route == VideoRetailPricesPath || route == VideoRetailReceiptPath)
+}
+
 func isAsyncImageTaskRead(method, path string) bool {
 	if method != http.MethodGet {
 		return false
@@ -449,18 +481,7 @@ func ResolveAPIKeyForModelRequest(c *gin.Context, apiKeyService *service.APIKeyS
 		AbortWithError(c, http.StatusForbidden, "NO_MATCHING_GROUP_ROUTE", "No available group route matches the requested model or request type")
 		return nil, false
 	}
-	if abortIfAPIKeyGroupUnavailable(c, resolved) || abortIfAPIKeyGroupNotAllowed(c, resolved) {
-		return nil, false
-	}
-	SetAPIKeyContext(c, resolved)
-	deferredBilling := shouldEnforceDeferredGroupBilling(c)
-	if deferredBilling {
-		subscriptionService, _ := subscriptionServiceFromContext(c)
-		if !enforceGroupBilling(c, resolved, nil, subscriptionService, false) {
-			return nil, false
-		}
-	}
-	if !deferredBilling && !refreshSubscriptionContextForResolvedAPIKey(c, resolved) {
+	if !ApplyResolvedAPIKeyGroup(c, resolved) {
 		return nil, false
 	}
 	if abortAPIKeyRouteRetryIfStopped(c) {
@@ -469,6 +490,20 @@ func ResolveAPIKeyForModelRequest(c *gin.Context, apiKeyService *service.APIKeyS
 	cacheAPIKeyModelResolution(c, resolved, requestedModel)
 	accepted = true
 	return resolved, true
+}
+
+// ApplyResolvedAPIKeyGroup checks membership and applies billing/subscription context
+// for a group already resolved by model routing or by an owned task binding.
+func ApplyResolvedAPIKeyGroup(c *gin.Context, resolved *service.APIKey) bool {
+	if abortIfAPIKeyGroupUnavailable(c, resolved) || abortIfAPIKeyGroupNotAllowed(c, resolved) {
+		return false
+	}
+	SetAPIKeyContext(c, resolved)
+	if shouldEnforceDeferredGroupBilling(c) {
+		subscriptionService, _ := subscriptionServiceFromContext(c)
+		return enforceGroupBilling(c, resolved, nil, subscriptionService, false)
+	}
+	return refreshSubscriptionContextForResolvedAPIKey(c, resolved)
 }
 
 const contextKeyAPIKeyRouteLocalTerminal = "api_key_route_local_terminal"
@@ -627,6 +662,8 @@ func shouldEnforceDeferredGroupBilling(c *gin.Context) bool {
 func isModelAwareBillingEndpoint(path string) bool {
 	path = strings.TrimRight(strings.ToLower(strings.TrimSpace(path)), "/")
 	switch {
+	case service.IsSeedanceTasksPath(path), service.IsGlobalAIOPCV2TasksPath(path):
+		return true
 	case path == "/v1/messages":
 		return true
 	case path == "/v1/messages/count_tokens":
@@ -703,6 +740,12 @@ func enforceGroupBilling(c *gin.Context, apiKey *service.APIKey, subscription *s
 		return true
 	}
 	setSubscriptionContext(c, nil)
+	// V2 reserves atomically in SQL. The hold may use the last cent; reads and
+	// idempotent replays still need to pass. Key expiry, quota, membership and
+	// subscription checks above remain effective.
+	if c.Request != nil && service.IsGlobalAIOPCV2TasksPath(c.Request.URL.Path) {
+		return true
+	}
 	if apiKey.User.Balance <= 0 {
 		AbortWithError(c, 403, "INSUFFICIENT_BALANCE", "Insufficient account balance")
 		return false

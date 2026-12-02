@@ -35,6 +35,11 @@ func RegisterAdminRoutes(
 			plans.POST("/:id/resume", h.PelicanTest.ResumePlan)
 			plans.POST("/:id/cleanup", h.PelicanTest.CleanupPlan)
 		}
+		if h.Admin != nil && h.Admin.V2Reconciliation != nil {
+			review := admin.Group("/globalaiopc-v2/reconciliation")
+			review.GET("", h.Admin.V2Reconciliation.List)
+			review.POST("/:id", gin.HandlerFunc(stepUpAuth), h.Admin.V2Reconciliation.Resolve)
+		}
 		// 仪表盘
 		registerDashboardRoutes(admin, h)
 
@@ -485,6 +490,9 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.POST("/:id/schedulable", h.Admin.Account.SetSchedulable)
 		accounts.POST("/models/sync-upstream-preview", h.Admin.Account.SyncUpstreamModelsPreview)
 		accounts.GET("/:id/models", h.Admin.Account.GetAvailableModels)
+		accounts.GET("/:id/globalaiopc-v2/catalog", h.Admin.Account.GetGlobalAIOPCV2Catalog)
+		accounts.POST("/:id/globalaiopc-v2/catalog/sync", h.Admin.Account.SyncGlobalAIOPCV2Catalog)
+		accounts.PUT("/:id/globalaiopc-v2/rule", h.Admin.Account.SaveGlobalAIOPCV2Rule)
 		accounts.POST("/:id/models/sync-upstream", h.Admin.Account.SyncUpstreamModels)
 		accounts.POST("/batch", h.Admin.Account.BatchCreate)
 		accounts.GET("/data", gin.HandlerFunc(stepUpAuth), h.Admin.Account.ExportData)

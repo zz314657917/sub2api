@@ -2,12 +2,17 @@ package routes
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
@@ -57,6 +62,169 @@ func newGatewayRoutesTestRouter(platforms ...string) *gin.Engine {
 	)
 
 	return router
+}
+
+type retailRouteKeys struct {
+	service.APIKeyRepository
+	key service.APIKey
+}
+
+func (r retailRouteKeys) GetByKeyForAuth(_ context.Context, token string) (*service.APIKey, error) {
+	if token != "test-retail-bearer" {
+		return nil, service.ErrAPIKeyNotFound
+	}
+	k := r.key
+	return &k, nil
+}
+
+type retailRouteGroups struct {
+	service.GroupRepository
+	group *service.Group
+	reads atomic.Int32
+	fail  atomic.Bool
+}
+
+func (r *retailRouteGroups) GetByIDLite(_ context.Context, id int64) (*service.Group, error) {
+	r.reads.Add(1)
+	if r.fail.Load() {
+		return nil, errors.New("private group storage error")
+	}
+	if r.group.ID != id {
+		return nil, service.ErrGroupNotFound
+	}
+	return r.group, nil
+}
+
+type retailRouteChannels struct {
+	service.ChannelRepository
+	channel service.Channel
+}
+
+func (r retailRouteChannels) ListAll(context.Context) ([]service.Channel, error) {
+	return []service.Channel{r.channel}, nil
+}
+func (r retailRouteChannels) GetGroupPlatforms(context.Context, []int64) (map[int64]string, error) {
+	return map[int64]string{7: service.PlatformOpenAI}, nil
+}
+
+type retailRouteAccounts struct {
+	service.AccountRepository
+	account service.Account
+}
+
+func (r retailRouteAccounts) ListSchedulableByGroupIDAndPlatform(context.Context, int64, string) ([]service.Account, error) {
+	return []service.Account{r.account}, nil
+}
+
+func TestVideoRetailArkBearerGroupPriceMatchesNativeFreeze(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	row := func(res, suffix string, price float64) service.ChannelModelPricing {
+		return service.ChannelModelPricing{Platform: service.PlatformOpenAI, Models: []string{"ark-seedance-2.0-standard-" + res + "-" + suffix}, OutputPrice: &price}
+	}
+	g := &service.Group{ID: 7, Platform: service.PlatformOpenAI, Status: service.StatusActive, Hydrated: true, RateMultiplier: 1.5, AllowImageGeneration: true, ModelPricing: []service.ChannelModelPricing{row("720p", "refvideo", 0.0000144), row("720p", "no-refvideo", 0)}}
+	groups := &retailRouteGroups{group: g}
+	key := service.APIKey{ID: 3, UserID: 2, User: &service.User{ID: 2, Status: service.StatusActive}, Status: service.StatusActive, Group: g, GroupID: &g.ID}
+	cfg := &config.Config{RunMode: config.RunModeStandard}
+	keys := service.NewAPIKeyService(retailRouteKeys{key: key}, nil, groups, nil, nil, nil, cfg)
+	ch := service.NewChannelService(retailRouteChannels{channel: service.Channel{ID: 6, Status: service.StatusActive, GroupIDs: []int64{7}, ModelPricing: []service.ChannelModelPricing{row("720p", "refvideo", 0.00005), row("720p", "no-refvideo", 0.00006), row("1080p", "refvideo", 0.000005)}}}, groups, nil, nil)
+	a := service.Account{ID: 9, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{"api_key": "synthetic", "base_url": "https://example.invalid/api/v3", "openai_capabilities": []string{"seedance"}, "model_mapping": map[string]any{"video": "ep-seedance"}}, Extra: map[string]any{"seedance_endpoint_models": map[string]any{"ep-seedance": "doubao-seedance-2-0-260128"}}}
+	s := service.NewOpenAIGatewayService(retailRouteAccounts{account: a}, nil, nil, nil, nil, nil, nil, cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, ch, nil, nil, nil)
+	h := handler.ProvideOpenAIGatewayHandler(s, nil, nil, nil, keys, nil, nil, nil, cfg, nil, nil, nil)
+	router := gin.New()
+	RegisterGatewayRoutes(router, &handler.Handlers{OpenAIGateway: h, Gateway: &handler.GatewayHandler{}}, servermiddleware.NewAPIKeyAuthMiddleware(keys, nil, cfg), keys, nil, nil, nil, cfg)
+	server := httptest.NewServer(router)
+	defer server.Close()
+	get := func() *http.Response {
+		req, err := http.NewRequest(http.MethodGet, server.URL+servermiddleware.VideoRetailPricesPath, nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer test-retail-bearer")
+		resp, err := server.Client().Do(req)
+		require.NoError(t, err)
+		require.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+		return resp
+	}
+	resp := get()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var pricing service.VideoRetailPrices
+	err := json.NewDecoder(resp.Body).Decode(&pricing)
+	resp.Body.Close()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, groups.reads.Load())
+	authed, err := keys.GetByKey(context.Background(), "test-retail-bearer")
+	require.NoError(t, err)
+	require.Empty(t, authed.Group.ModelPricing)
+	type spec struct {
+		res string
+		ref bool
+	}
+	want := map[spec]struct {
+		amount string
+		value  float64
+	}{{"720p", true}: {"21.6", 21.6}, {"720p", false}: {"0", 0}, {"1080p", true}: {"7.5", 7.5}}
+	for _, item := range pricing.Items {
+		dim := spec{item.Resolution, item.HasReferenceVideo}
+		expected, ok := want[dim]
+		if !ok {
+			require.Nil(t, item.UnitPrice)
+			continue
+		}
+		require.Equal(t, "video", item.Model)
+		require.NotNil(t, item.UnitPrice)
+		require.Equal(t, expected.amount, *item.UnitPrice)
+		frozen, err := s.PrepareSeedanceCreate(context.Background(), &a, authed, []byte(`{}`), service.SeedanceRequestInfo{Model: item.Model, Resolution: item.Resolution, HasReferenceVideo: item.HasReferenceVideo}, service.ChannelMappingResult{}, time.Now())
+		require.NoError(t, err)
+		require.InDelta(t, expected.value, frozen.Quote().OutputPricePerToken*1e6, 1e-12)
+		delete(want, dim)
+	}
+	require.Empty(t, want)
+	groups.fail.Store(true)
+	resp = get()
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	require.NotContains(t, string(b), "private group storage error")
+}
+
+func TestGlobalAIOPCV2PublicRouteSurface(t *testing.T) {
+	router := newGatewayRoutesTestRouter()
+	root := service.GlobalAIOPCV2TasksPath
+	for _, tc := range []struct {
+		method, path string
+		code         int
+	}{{"POST", root, 401}, {"GET", root + "/mcp-1", 401}, {"GET", root, 404}, {"DELETE", root + "/mcp-1", 404}, {"POST", root + "/mcp-1", 404}} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+		require.Equal(t, tc.code, w.Code, tc.method+" "+tc.path)
+	}
+	require.Equal(t, root, handler.NormalizeInboundEndpoint(root+"/mcp-1"))
+	require.Equal(t, root, handler.DeriveUpstreamEndpoint(root, root+"/mcp-1", service.PlatformOpenAI))
+	require.Equal(t, service.GroupRoutingScopeVideo, service.RoutingScopeForRequest(root, "Future-Model", false))
+}
+
+func TestGatewayRoutesSeedanceNativeAliases(t *testing.T) {
+	router := newGatewayRoutesTestRouter()
+	for _, prefix := range []string{"/api/v3", "/v3", "/v1", ""} {
+		root := prefix + "/contents/generations/tasks"
+		for _, tc := range []struct {
+			method, path string
+			registered   bool
+		}{
+			{http.MethodPost, root, true}, {http.MethodGet, root + "/task-1", true}, {http.MethodDelete, root + "/task-1", true},
+			{http.MethodGet, root, false}, {http.MethodDelete, root, false}, {http.MethodPost, root + "/task-1", false},
+		} {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+			if tc.registered {
+				require.Equal(t, http.StatusUnauthorized, w.Code, tc.method+" "+tc.path)
+				require.Equal(t, handler.EndpointSeedanceTasks, handler.NormalizeInboundEndpoint(tc.path))
+				require.Equal(t, handler.EndpointSeedanceTasks, handler.DeriveUpstreamEndpoint(handler.EndpointSeedanceTasks, tc.path, service.PlatformOpenAI))
+			} else {
+				require.Equal(t, http.StatusNotFound, w.Code, tc.method+" "+tc.path)
+			}
+		}
+	}
+	require.Equal(t, handler.EndpointTasks, handler.NormalizeInboundEndpoint("/v1/tasks/task-1"))
 }
 
 func TestGatewayRoutesOpenAIResponsesCompactPathIsRegistered(t *testing.T) {

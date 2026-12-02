@@ -39,6 +39,7 @@
             >
               <Icon name="refresh" size="md" :class="loading ? 'animate-spin' : ''" />
             </button>
+            <RouterLink to="/admin/globalaiopc-v2" class="btn btn-secondary">GlobalAIOPC V2 视频定价与对账</RouterLink>
             <button @click="openCreateDialog" class="btn btn-primary">
               <Icon name="plus" size="md" class="mr-2" />
               {{ t('admin.channels.createChannel', 'Create Channel') }}

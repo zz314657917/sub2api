@@ -195,7 +195,7 @@ func (k *APIKey) hasUsableEnabledRouteGroup() bool {
 
 func preferredPlatformsForRequest(path, forcePlatform, requestedModel string, modelAware bool) []string {
 	platforms := preferredPlatformsForPath(path, forcePlatform)
-	if modelAware && strings.TrimSpace(forcePlatform) == "" {
+	if modelAware && strings.TrimSpace(forcePlatform) == "" && !IsSeedanceTasksPath(path) && !IsGlobalAIOPCV2TasksPath(path) {
 		if modelPlatforms := preferredPlatformsForModel(requestedModel); len(modelPlatforms) > 0 {
 			return modelPlatforms
 		}
@@ -432,7 +432,7 @@ func preferredPlatformsForPath(path, forcePlatform string) []string {
 		return []string{PlatformOpenAI}
 	case strings.HasPrefix(path, "/v1/midjourney/") || strings.HasPrefix(path, "/midjourney/"):
 		return []string{PlatformOpenAI}
-	case strings.HasPrefix(path, "/v1/videos/") || strings.HasPrefix(path, "/videos/") ||
+	case IsSeedanceTasksPath(path), IsGlobalAIOPCV2TasksPath(path), strings.HasPrefix(path, "/v1/videos/") || strings.HasPrefix(path, "/videos/") ||
 		strings.HasPrefix(path, "/v1/tasks/") || strings.HasPrefix(path, "/tasks/"):
 		return []string{PlatformOpenAI}
 	case strings.HasPrefix(path, "/v1/chat/completions") || strings.HasPrefix(path, "/chat/completions"):

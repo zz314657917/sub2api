@@ -171,6 +171,38 @@ describe('CreateAccountModal OpenAI billing default', () => {
     }))
   })
 
+  it('enables standard V2 explicitly without enabling Ark', async () => {
+    const wrapper = mountModal()
+    await selectOpenAI(wrapper)
+    await wrapper.findAll('[data-tour="account-form-type"] button')[1].trigger('click')
+    const enabled = wrapper.get<HTMLInputElement>('[data-testid="globalaiopc-v2-enabled"]')
+    expect(enabled.element.checked).toBe(false)
+    await enabled.setValue(true)
+    await wrapper.get('input[placeholder="https://api.openai.com"]').setValue('https://video.example.test')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('V2')
+    await wrapper.get('input[type="password"]').setValue('test-fixture')
+    await wrapper.get('#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const account = createAccount.mock.calls[0]?.[0]
+    expect(account.extra.globalaiopc_v2_enabled).toBe(true)
+    expect(account.credentials.openai_capabilities).toBeUndefined()
+  })
+
+  it('adds Seedance only on opt-in and preserves the selected text endpoint', async () => {
+    const wrapper = mountModal()
+    await selectOpenAI(wrapper)
+    await wrapper.findAll('[data-tour="account-form-type"] button')[1].trigger('click')
+    const ark = wrapper.get<HTMLInputElement>('[data-testid="openai-endpoint-capability-seedance"]')
+    expect(ark.element.checked).toBe(false)
+    await ark.setValue(true)
+    await wrapper.get('[data-testid="openai-endpoint-capability-embeddings"]').setValue(false)
+    await wrapper.get('[data-tour="account-form-name"]').setValue('Seedance')
+    await wrapper.get('input[type="password"]').setValue('ark-fixture')
+    await wrapper.get('#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccount.mock.calls[0]?.[0].credentials.openai_capabilities).toEqual(['chat_completions', 'seedance'])
+  })
+
   it('writes selected image tiers on creation without dropping existing OpenAI flags', async () => {
     const wrapper = mountModal()
     await flushPromises()

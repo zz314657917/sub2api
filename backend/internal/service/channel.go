@@ -448,7 +448,7 @@ func buildPricingIndex(pricings []ChannelModelPricing) map[string]*platformPrici
 			idx[p.Platform] = pidx
 		}
 		for _, m := range p.Models {
-			if _, wild := splitWildcardSuffix(m); wild {
+			if _, wild := splitWildcardSuffix(m); wild || isSeedancePricingKey(m) {
 				continue
 			}
 			lower := strings.ToLower(m)
@@ -514,6 +514,9 @@ func (c *Channel) SupportedModels() []SupportedModel {
 	}
 
 	add := func(platform, displayName string, pricing *ChannelModelPricing) {
+		if isSeedancePricingKey(displayName) {
+			return
+		}
 		key := dedupKey{platform: platform, name: strings.ToLower(displayName)}
 		if _, ok := seen[key]; ok {
 			return

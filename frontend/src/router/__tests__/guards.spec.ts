@@ -725,12 +725,77 @@ describe('像素网吧兼容入口守卫', () => {
   })
 })
 
+vi.mock('@/views/HomeView.vue', () => ({ default: {} }))
+vi.mock('@/views/public/ModelPlazaView.vue', () => ({ default: {} }))
+vi.mock('@/views/public/SeedanceApiReference.vue', () => ({ default: {} }))
+
 describe('Model Plaza policy guard', () => {
-  it('matches the resolved route and fails closed until public settings load', () => {
-    expect(routerSource).toContain("if (to.name === 'ModelPlaza')")
-    expect(routerSource).toContain('!appStore.publicSettingsLoaded || modelPlaza?.model_plaza_enabled !== true')
-    expect(routerSource).toContain('appStore.backendModeEnabled && (!authStore.isAuthenticated || !authStore.isAdmin)')
-    expect(routerSource).toContain('model_plaza_require_auth === true')
-    expect(routerSource).not.toContain("if (to.path === '/models')")
+  beforeEach(() => vi.spyOn(window, 'scrollTo').mockImplementation(() => {}))
+  it('applies the same access policy to plaza, model index and model deep links', async () => {
+    setActivePinia(createPinia())
+    const { useAppStore } = await import('@/stores/app')
+    const { useAuthStore } = await import('@/stores/auth')
+    const { default: router } = await import('@/router')
+    const app = useAppStore()
+    const auth = useAuthStore()
+    vi.spyOn(app, 'fetchPublicSettings').mockRejectedValue(new Error('settings offline'))
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const paths = ['/models', '/tutorial/api-reference/models', '/tutorial/api-reference/models/seedance-2-0']
+    const settings = (enabled: boolean, login: boolean, backend = false) => {
+      app.cachedPublicSettings = { model_plaza_enabled: enabled, model_plaza_require_auth: login, backend_mode_enabled: backend } as NonNullable<typeof app.cachedPublicSettings>
+      app.publicSettingsLoaded = true
+    }
+    try {
+      for (const path of paths) {
+        await router.push(path)
+        expect(router.currentRoute.value.path).toBe('/home')
+      }
+      settings(false, false)
+      for (const path of paths) {
+        await router.push(path)
+        expect(router.currentRoute.value.path).toBe('/home')
+      }
+      settings(true, true)
+      for (const path of paths) {
+        await router.push(path)
+        expect(router.currentRoute.value.path).toBe('/login')
+        expect(router.currentRoute.value.query.redirect).toBe(path)
+      }
+      auth.token = 'fixture'
+      auth.user = { id: 172, role: 'user' } as NonNullable<typeof auth.user>
+      for (const path of paths) {
+        await router.push(path)
+        expect(router.currentRoute.value.path).toBe(path)
+      }
+      settings(true, false, true)
+      await router.push(`${paths[2]}?check=backend`)
+      expect(router.currentRoute.value.path).toBe('/login')
+    } finally {
+      warning.mockRestore()
+    }
+  })
+
+  it('routes model links into the existing Seedance documentation shell', () => {
+    const start = routerSource.indexOf('path: `${modelApiPath}/:docKey?`')
+    const end = routerSource.indexOf("path: '/tutorial/seedance-video/api/:operationId?'", start)
+    expect(start).toBeGreaterThan(-1)
+    expect(routerSource.slice(start, end)).toContain("import('@/views/public/SeedanceApiReference.vue')")
+    expect(routerSource).not.toContain("import('@/views/public/ModelApiReference.vue')")
+  })
+
+  it('retains the old Seedance index, details and alias with model plaza disabled', async () => {
+    setActivePinia(createPinia())
+    const { default: router } = await import('@/router')
+    const { useAppStore } = await import('@/stores/app')
+    const app = useAppStore()
+    app.cachedPublicSettings = { model_plaza_enabled: false } as NonNullable<typeof app.cachedPublicSettings>
+    app.publicSettingsLoaded = true
+    await router.push('/api-reference')
+    expect(router.currentRoute.value.path).toBe('/tutorial/seedance-video/api')
+    for (const path of ['/tutorial/seedance-video/api/createDiscountVideo', '/tutorial/seedance-video/api-reference/readV2Video']) {
+      await router.push(path)
+      expect(router.currentRoute.value.name).toBe('SeedanceApiReference')
+      expect(router.currentRoute.value.params.operationId).toBe(path.split('/').pop())
+    }
   })
 })
