@@ -56,6 +56,17 @@ describe('tickets api contract', () => {
     expect(post).toHaveBeenNthCalledWith(4, '/user/tickets/7/close')
   })
 
+  it('reads the exact default thread and uses a read-only deep-link list', async () => {
+    get.mockResolvedValue({ data: {} })
+    await ticketsAPI.getDefaultSystemTicket()
+    await ticketsAPI.list({ read_only: true })
+    expect(get).toHaveBeenNthCalledWith(1, '/user/tickets/system-thread')
+    expect(get).toHaveBeenNthCalledWith(2, '/user/tickets', {
+      params: expect.objectContaining({ read_only: true }),
+    })
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it('uses the fixed admin ticket endpoints', async () => {
     get.mockResolvedValueOnce({ data: { items: [], total: 0, page: 1, page_size: 20, pages: 0 } })
     get.mockResolvedValueOnce({ data: { ticket: { id: 9 }, messages: [] } })

@@ -369,9 +369,9 @@ func TestAdminService_AdminUpdateAPIKeyGroupID_SameGroup_Idempotent(t *testing.T
 	require.Zero(t, ticketRepo.systemByUser[42])
 }
 
-func TestAdminService_AdminUpdateAPIKeyGroupID_BindChangeNotifiesGroupIDs(t *testing.T) {
+func TestAdminService_AdminUpdateAPIKeyGroupID_BindChangeNotifiesKnownGroupNames(t *testing.T) {
 	ticketRepo := newFakeTicketRepo()
-	existing := &APIKey{ID: 1, UserID: 42, Key: "sk-test", GroupID: int64Ptr(5)}
+	existing := &APIKey{ID: 1, UserID: 42, Key: "sk-test", GroupID: int64Ptr(5), Group: &Group{ID: 5, Name: "Standard"}}
 	apiKeyRepo := &apiKeyRepoStubForGroupUpdate{key: existing}
 	groupRepo := &groupRepoStubForGroupUpdate{group: &Group{ID: 10, Name: "Pro", Status: StatusActive}}
 	cache := &authCacheInvalidatorStub{}
@@ -382,7 +382,8 @@ func TestAdminService_AdminUpdateAPIKeyGroupID_BindChangeNotifiesGroupIDs(t *tes
 
 	require.NoError(t, err)
 	got := requireSystemTicketNotification(t, ticketRepo, 42, SystemTicketEventGroupChanged, "")
-	require.Contains(t, got.Message.Content, "专属分组：#5 -> #10")
+	require.Contains(t, got.Message.Content, "专属分组：Standard -> Pro")
+	require.Equal(t, map[string]any{"5": "Standard", "10": "Pro"}, got.Metadata["group_names"])
 }
 
 func TestAdminService_AdminUpdateAPIKeyGroupID_GroupNotFound(t *testing.T) {

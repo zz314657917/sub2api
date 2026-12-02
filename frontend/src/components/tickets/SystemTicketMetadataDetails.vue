@@ -45,7 +45,7 @@ const rows = computed(() => {
   if (!isGroupChangedMessage(props.message)) return []
 
   const result: DetailRow[] = []
-  appendArrayChange(result, metadata, 'allowedGroups', 'old_allowed_groups', 'new_allowed_groups', formatGroupList)
+  appendAllowedGroups(result, metadata)
   appendNumberChange(result, metadata, 'rateMultiplier', 'old_rate_multiplier', 'new_rate_multiplier', formatMultiplier)
   appendNumberChange(result, metadata, 'imageRateMultiplier', 'old_image_rate_multiplier', 'new_image_rate_multiplier', formatMultiplier)
   appendNumberChange(result, metadata, 'rpmLimit', 'old_rpm_limit', 'new_rpm_limit', formatLimit)
@@ -95,24 +95,14 @@ function label(key: string, params?: Record<string, unknown>): string {
   return params ? t(`tickets.metadata.${key}`, params) : t(`tickets.metadata.${key}`)
 }
 
-function appendArrayChange(
-  rows: DetailRow[],
-  metadata: Metadata,
-  key: string,
-  oldKey: string,
-  newKey: string,
-  formatter: (value: unknown) => string,
-) {
-  if (!(oldKey in metadata) && !(newKey in metadata)) return
-  const oldValue = oldKey in metadata ? formatter(metadata[oldKey]) : undefined
-  const newValue = formatter(metadata[newKey])
-  if (oldValue != null && oldValue === newValue) return
-  rows.push({
-    key,
-    label: label(key),
-    oldValue,
-    newValue,
-  })
+function appendAllowedGroups(rows: DetailRow[], metadata: Metadata) {
+  if (!('old_allowed_groups' in metadata) && !('new_allowed_groups' in metadata)) return
+  const oldIDs = groupIDs(metadata.old_allowed_groups)
+  const newIDs = groupIDs(metadata.new_allowed_groups)
+  const hasOld = 'old_allowed_groups' in metadata
+  if (hasOld && oldIDs.length === newIDs.length && oldIDs.every((id, i) => id === newIDs[i])) return
+  const format = (ids: number[]) => ids.length ? ids.map(id => formatGroupID(id, metadata)).join(', ') : label('none')
+  rows.push({ key: 'allowedGroups', label: label('allowedGroups'), oldValue: hasOld ? format(oldIDs) : undefined, newValue: format(newIDs) })
 }
 
 function appendNumberChange(
@@ -143,8 +133,8 @@ function appendGroupSwitch(rows: DetailRow[], metadata: Metadata) {
   rows.push({
     key: 'groupSwitch',
     label: label('groupSwitch'),
-    oldValue: oldGroupID == null ? undefined : formatGroupID(oldGroupID),
-    newValue: newGroupID == null ? label('cleared') : formatGroupID(newGroupID),
+    oldValue: oldGroupID == null ? undefined : formatGroupID(oldGroupID, metadata),
+    newValue: newGroupID == null ? label('cleared') : formatGroupID(newGroupID, metadata),
   })
 }
 
@@ -209,17 +199,18 @@ function formatLimit(value: number): string {
   return value <= 0 ? label('unlimited') : formatNumber(value)
 }
 
-function formatGroupList(value: unknown): string {
-  if (!Array.isArray(value) || value.length === 0) return label('none')
-  const ids = value
-    .map(numberValue)
-    .filter((id): id is number => id != null)
-  if (ids.length === 0) return label('none')
-  return ids.map(formatGroupID).join(', ')
+function groupIDs(value: unknown): number[] {
+  if (!Array.isArray(value)) return []
+  const ids = value.map(numberValue).filter((id): id is number => id != null && id > 0)
+  return [...new Set(ids)].sort((a, b) => a - b)
 }
 
-function formatGroupID(id: number): string {
-  return label('groupId', { id: formatID(id) })
+function formatGroupID(id: number, metadata: Metadata): string {
+  if (id <= 0) return label('unbound')
+  const names = metadata.group_names
+  const name = isMetadata(names) ? stringValue(names[formatID(id)]) : ''
+  const eventName = id === numberValue(metadata.group_id) ? stringValue(metadata.group_name) : ''
+  return name || eventName || label('groupId', { id: formatID(id) })
 }
 
 function formatID(id: number): string {

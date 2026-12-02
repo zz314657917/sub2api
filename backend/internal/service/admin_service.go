@@ -735,6 +735,57 @@ func (s *adminServiceImpl) notifyGroupChangedForUsersBestEffort(ctx context.Cont
 	}
 }
 
+type groupNameBatchReader interface {
+	GetNamesByIDs(ctx context.Context, ids []int64) (map[int64]string, error)
+}
+
+func (s *adminServiceImpl) notificationGroupNames(ctx context.Context, ids []int64, known ...*Group) map[int64]string {
+	if s.systemTicketSvc == nil {
+		return nil
+	}
+	names := make(map[int64]string)
+	for _, group := range known {
+		if group != nil && group.ID > 0 && strings.TrimSpace(group.Name) != "" {
+			names[group.ID] = strings.TrimSpace(group.Name)
+		}
+	}
+	missing := make([]int64, 0, len(ids))
+	seen := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		if id <= 0 || names[id] != "" {
+			continue
+		}
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			missing = append(missing, id)
+		}
+	}
+	if repo, ok := s.groupRepo.(groupNameBatchReader); ok && len(missing) > 0 {
+		loaded, err := repo.GetNamesByIDs(ctx, missing)
+		if err != nil {
+			logger.LegacyPrintf("service.admin", "failed to load group names for notification: err=%v", err)
+		} else {
+			for _, id := range missing {
+				if name := strings.TrimSpace(loaded[id]); name != "" {
+					names[id] = name
+				}
+			}
+		}
+	}
+	return names
+}
+
+func (s *adminServiceImpl) notifyAPIKeyGroupSwitch(ctx context.Context, apiKey *APIKey, oldGroupID, newGroupID int64, oldGroup *Group) {
+	if oldGroupID == newGroupID || s.systemTicketSvc == nil {
+		return
+	}
+	names := s.notificationGroupNames(ctx, []int64{oldGroupID, newGroupID}, oldGroup, apiKey.Group)
+	s.notifyGroupChangedBestEffort(ctx, apiKey.UserID, "api_key_group_update", map[string]any{
+		"api_key_id": apiKey.ID, "group_id": apiKey.GroupID, "group_name": names[newGroupID],
+		"old_group_id": oldGroupID, "new_group_id": newGroupID, "group_names": names,
+	})
+}
+
 func (s *adminServiceImpl) notificationGroupName(ctx context.Context, groupID int64) string {
 	if s.groupRepo != nil {
 		if group, err := s.groupRepo.GetByIDLite(ctx, groupID); err == nil && group != nil {
@@ -997,27 +1048,36 @@ func (s *adminServiceImpl) UpdateUser(ctx context.Context, id int64, input *Upda
 	var groupRateChanges []map[string]any
 	if input.GroupRates != nil && s.userGroupRateRepo != nil {
 		groupRateChanges = buildUserGroupRateChangeMetadata(oldGroupRates, input.GroupRates)
-		if s.systemTicketSvc != nil {
-			for _, change := range groupRateChanges {
-				change["group_name"] = s.notificationGroupName(ctx, ticketInt64(change["group_id"]))
-			}
-		}
 	}
 	allowedGroupChanges := buildAllowedGroupChangeMetadata(oldAllowedGroups, user.AllowedGroups)
 	allowedGroupsChanged := input.AllowedGroups != nil && allowedGroupChanges != nil
 	rpmLimitChanged := input.RPMLimit != nil && *input.RPMLimit != oldRPMLimit
-	if allowedGroupsChanged || len(groupRateChanges) > 0 || rpmLimitChanged {
-		s.notifyGroupChangedBestEffort(ctx, user.ID, "user_update", map[string]any{
-			"user_id":               user.ID,
-			"old_allowed_groups":    oldAllowedGroups,
-			"new_allowed_groups":    user.AllowedGroups,
-			"allowed_group_changes": allowedGroupChanges,
-			"group_rates":           input.GroupRates,
-			"group_rate_changes":    groupRateChanges,
-			"old_rpm_limit":         oldRPMLimit,
-			"new_rpm_limit":         user.RPMLimit,
-			"rpm_limit":             user.RPMLimit,
-		})
+	if s.systemTicketSvc != nil && (allowedGroupsChanged || len(groupRateChanges) > 0 || rpmLimitChanged) {
+		metadata := map[string]any{
+			"user_id":            user.ID,
+			"group_rates":        input.GroupRates,
+			"group_rate_changes": groupRateChanges,
+			"old_rpm_limit":      oldRPMLimit,
+			"new_rpm_limit":      user.RPMLimit,
+			"rpm_limit":          user.RPMLimit,
+		}
+		var ids []int64
+		if allowedGroupsChanged {
+			metadata["old_allowed_groups"] = oldAllowedGroups
+			metadata["new_allowed_groups"] = user.AllowedGroups
+			metadata["allowed_group_changes"] = allowedGroupChanges
+			ids = append(ids, oldAllowedGroups...)
+			ids = append(ids, user.AllowedGroups...)
+		}
+		for _, change := range groupRateChanges {
+			ids = append(ids, ticketInt64(change["group_id"]))
+		}
+		names := s.notificationGroupNames(ctx, ids)
+		metadata["group_names"] = names
+		for _, change := range groupRateChanges {
+			change["group_name"] = names[ticketInt64(change["group_id"])]
+		}
+		s.notifyGroupChangedBestEffort(ctx, user.ID, "user_update", metadata)
 	}
 
 	if s.authCacheInvalidator != nil {
@@ -3127,6 +3187,7 @@ func (s *adminServiceImpl) AdminUpdateAPIKeyGroupID(ctx context.Context, keyID i
 	if err != nil {
 		return nil, err
 	}
+	oldGroup := apiKey.Group
 	oldGroupID := int64(0)
 	if apiKey.GroupID != nil {
 		oldGroupID = *apiKey.GroupID
@@ -3209,15 +3270,7 @@ func (s *adminServiceImpl) AdminUpdateAPIKeyGroupID(ctx context.Context, keyID i
 			if s.authCacheInvalidator != nil {
 				s.authCacheInvalidator.InvalidateAuthCacheByKey(ctx, apiKey.Key)
 			}
-			if oldGroupID != gid {
-				s.notifyGroupChangedBestEffort(ctx, apiKey.UserID, "api_key_group_update", map[string]any{
-					"api_key_id":   apiKey.ID,
-					"group_id":     gid,
-					"group_name":   group.Name,
-					"old_group_id": oldGroupID,
-					"new_group_id": gid,
-				})
-			}
+			s.notifyAPIKeyGroupSwitch(ctx, apiKey, oldGroupID, gid, oldGroup)
 
 			result.APIKey = apiKey
 			return result, nil
@@ -3237,14 +3290,7 @@ func (s *adminServiceImpl) AdminUpdateAPIKeyGroupID(ctx context.Context, keyID i
 	if apiKey.GroupID != nil {
 		newGroupID = *apiKey.GroupID
 	}
-	if oldGroupID != newGroupID {
-		s.notifyGroupChangedBestEffort(ctx, apiKey.UserID, "api_key_group_update", map[string]any{
-			"api_key_id":   apiKey.ID,
-			"group_id":     apiKey.GroupID,
-			"old_group_id": oldGroupID,
-			"new_group_id": newGroupID,
-		})
-	}
+	s.notifyAPIKeyGroupSwitch(ctx, apiKey, oldGroupID, newGroupID, oldGroup)
 
 	result.APIKey = apiKey
 	return result, nil
@@ -3426,11 +3472,13 @@ func (s *adminServiceImpl) ReplaceUserGroup(ctx context.Context, userID, oldGrou
 			}
 		}
 	}
-	s.notifyGroupChangedBestEffort(ctx, userID, "replace_user_group", map[string]any{
-		"old_group_id":  oldGroupID,
-		"new_group_id":  newGroupID,
-		"migrated_keys": migrated,
-	})
+	if s.systemTicketSvc != nil {
+		names := s.notificationGroupNames(ctx, []int64{oldGroupID, newGroupID}, newGroup)
+		s.notifyGroupChangedBestEffort(ctx, userID, "replace_user_group", map[string]any{
+			"old_group_id": oldGroupID, "new_group_id": newGroupID, "group_names": names,
+			"migrated_keys": migrated,
+		})
+	}
 
 	return &ReplaceUserGroupResult{MigratedKeys: migrated}, nil
 }

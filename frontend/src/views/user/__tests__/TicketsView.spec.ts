@@ -1,14 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
 
 import TicketsView from '../TicketsView.vue'
 
 const push = vi.fn()
-const query: { thread?: string } = {}
+const query = reactive<{ thread?: string }>({})
 
-const { list, get, createMessage, close, markRead } = vi.hoisted(() => ({
+const { list, get, getDefaultSystemTicket, createMessage, close, markRead } = vi.hoisted(() => ({
   list: vi.fn(),
   get: vi.fn(),
+  getDefaultSystemTicket: vi.fn(),
   createMessage: vi.fn(),
   close: vi.fn(),
   markRead: vi.fn(),
@@ -28,6 +30,7 @@ vi.mock('@/api/tickets', () => ({
   ticketsAPI: {
     list,
     get,
+    getDefaultSystemTicket,
     create: vi.fn(),
     createMessage,
     markRead,
@@ -54,7 +57,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => key,
+      t: (key: string, params?: { id?: string }) => params?.id ? `${key}:${params.id}` : key,
     }),
   }
 })
@@ -110,6 +113,8 @@ function systemTicket(overrides: Record<string, unknown> = {}) {
   })
 }
 
+enableAutoUnmount(afterEach)
+
 describe('user TicketsView', () => {
   beforeEach(() => {
     delete query.thread
@@ -127,6 +132,7 @@ describe('user TicketsView', () => {
       page_size: 20,
       pages: 1,
     })
+    getDefaultSystemTicket.mockReset().mockRejectedValue({ status: 404 })
     get.mockReset().mockResolvedValue({
       ticket: supportTicket(),
       messages: [
@@ -218,13 +224,16 @@ describe('user TicketsView', () => {
     query.thread = 'system'
     vi.mocked(window.matchMedia).mockReturnValue({ matches: desktop } as MediaQueryList)
     list.mockResolvedValue({
-      items: [supportTicket(), systemTicket({ id: 9, system_key: 'other' }), systemTicket()],
-      total: 3, page: 1, page_size: 20, pages: 1,
+      items: [supportTicket(), systemTicket({ id: 9, system_key: 'other' })],
+      total: 42, page: 1, page_size: 20, pages: 3,
     })
-    get.mockResolvedValue({ ticket: systemTicket(), messages: [] })
+    getDefaultSystemTicket.mockResolvedValue({ ticket: systemTicket(), messages: [] })
     const wrapper = mountView()
     await flushPromises()
-    expect(get.mock.calls).toEqual([[3]])
+    expect(getDefaultSystemTicket).toHaveBeenCalledTimes(1)
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ page: 1, read_only: true }))
+    expect(get).not.toHaveBeenCalled()
     expect(markRead.mock.calls).toEqual([[3]])
     expect(wrapper.get('section').classes()).toContain('flex')
     expect(wrapper.get('h2').text()).toBe('系统通知')
@@ -232,11 +241,57 @@ describe('user TicketsView', () => {
 
   it('does not open or mark a support ticket as read when the system notification is not ready', async () => {
     query.thread = 'system'
-    mountView()
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('button[title="tickets.refresh"]').trigger('click')
     await flushPromises()
     expect(get).not.toHaveBeenCalled()
     expect(markRead).not.toHaveBeenCalled()
-    expect(showError).toHaveBeenCalledWith('keys.riskAlerts.ticketUnavailable')
+    expect(getDefaultSystemTicket).toHaveBeenCalledTimes(1)
+    expect(showError.mock.calls).toEqual([['keys.riskAlerts.ticketUnavailable']])
+  })
+
+  it('reacts to same-page query changes and keeps the deep-linked detail across list refresh', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    getDefaultSystemTicket.mockResolvedValue({ ticket: systemTicket(), messages: [] })
+    query.thread = 'system'
+    await flushPromises()
+    expect(wrapper.get('h2').text()).toBe('系统通知')
+    await wrapper.get('button[title="tickets.refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('h2').text()).toBe('系统通知')
+    expect(getDefaultSystemTicket).toHaveBeenCalledTimes(1)
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ read_only: true }))
+  })
+
+  it('ignores a late deep-link response after the user explicitly opens another conversation', async () => {
+    query.thread = 'system'
+    let resolveSystem!: (detail: { ticket: ReturnType<typeof systemTicket>; messages: [] }) => void
+    getDefaultSystemTicket.mockReturnValue(new Promise(resolve => { resolveSystem = resolve }))
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('.ticket-list-item').trigger('click')
+    await flushPromises()
+    resolveSystem({ ticket: systemTicket(), messages: [] })
+    await flushPromises()
+    expect(wrapper.get('h2').text()).toBe('支付已确认')
+    expect(markRead.mock.calls).toEqual([[7]])
+  })
+
+  it('ignores a late error after removing the system query', async () => {
+    query.thread = 'system'
+    let rejectSystem!: (error: unknown) => void
+    getDefaultSystemTicket.mockReturnValue(new Promise((_, reject) => { rejectSystem = reject }))
+    const wrapper = mountView()
+    await flushPromises()
+    delete query.thread
+    await flushPromises()
+    rejectSystem({ status: 404 })
+    await flushPromises()
+    expect(wrapper.find('h2').exists()).toBe(false)
+    expect(markRead).not.toHaveBeenCalled()
+    expect(showError).not.toHaveBeenCalled()
   })
 
   it('renders system ticket as pinned read-only conversation', async () => {
@@ -342,6 +397,30 @@ describe('user TicketsView', () => {
     await flushPromises()
 
     expect(wrapper.text()).not.toContain('tickets.invoiceClaimPending')
+  })
+
+  it('renders named allowed groups and switches with historical ID fallbacks', async () => {
+    list.mockResolvedValue({ items: [systemTicket()], total: 1, pages: 1 })
+    const content = '可用分组：增加 Pro，移除 Basic；专属分组：Basic -> Pro。'
+    get.mockResolvedValue({
+      ticket: systemTicket(),
+      messages: [{
+        id: 3, sender_type: 'system', event_type: 'group_changed', content,
+        metadata: { old_allowed_groups: [1, 3], new_allowed_groups: [2, 3], old_group_id: 1, new_group_id: 2, group_names: { '1': 'Basic', '2': 'Pro' } },
+      }, {
+        id: 4, sender_type: 'system', event_type: 'group_changed', content: '历史通知',
+        metadata: { old_group_id: 9, new_group_id: 0 },
+      }],
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    const rows = wrapper.findAll('.metadata-row')
+    expect(rows.map(row => row.get('dd').text())).toEqual([
+      'Basic, tickets.metadata.groupId:3→Pro, tickets.metadata.groupId:3',
+      'Basic→Pro',
+      'tickets.metadata.groupId:9→tickets.metadata.unbound',
+    ])
+    expect(wrapper.get('.message-bubble p').text()).toBe(content)
   })
 
   it('renders group change metadata details for system messages', async () => {

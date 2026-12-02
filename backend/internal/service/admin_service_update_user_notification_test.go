@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -96,6 +97,48 @@ func TestAdminService_UpdateUser_SameGroupConfigDoesNotNotify(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, sameGroupsDifferentOrder, updated.AllowedGroups)
 	require.Zero(t, ticketRepo.systemByUser[42], "原样保存可用分组、专属倍率和 RPM 时不应创建系统通知")
+}
+
+type notificationGroupRepoStub struct {
+	GroupRepository
+	calls [][]int64
+	names map[int64]string
+	err   error
+}
+
+func (s *notificationGroupRepoStub) GetNamesByIDs(_ context.Context, ids []int64) (map[int64]string, error) {
+	s.calls = append(s.calls, append([]int64(nil), ids...))
+	return s.names, s.err
+}
+
+func TestAdminService_UpdateUser_AllowedGroupNamesAreBatchedBestEffort(t *testing.T) {
+	for _, tc := range []struct {
+		name, removed, added string
+		err                  error
+	}{
+		{name: "partial names", removed: "Basic、#3", added: "Pro"},
+		{name: "lookup error", removed: "#1、#3", added: "#2", err: errors.New("name lookup unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ticketRepo := newFakeTicketRepo()
+			groups := &notificationGroupRepoStub{names: map[int64]string{1: " Basic ", 2: "Pro"}, err: tc.err}
+			svc := &adminServiceImpl{
+				userRepo:  &userRepoStub{user: &User{ID: 42, AllowedGroups: []int64{1, 3, 5}}},
+				groupRepo: groups, redeemCodeRepo: &redeemRepoStub{},
+			}
+			svc.SetSystemTicketService(NewSystemTicketService(ticketRepo))
+			newGroups := []int64{2, 5}
+			updated, err := svc.UpdateUser(context.Background(), 42, &UpdateUserInput{AllowedGroups: &newGroups})
+			require.NoError(t, err)
+			require.Equal(t, newGroups, updated.AllowedGroups)
+			require.Equal(t, [][]int64{{1, 3, 5, 2}}, groups.calls)
+			got := requireSystemTicketNotification(t, ticketRepo, 42, SystemTicketEventGroupChanged, "")
+			require.Contains(t, got.Message.Content, "可用分组：增加 "+tc.added+"，移除 "+tc.removed)
+			if tc.err == nil {
+				require.Equal(t, map[string]any{"1": "Basic", "2": "Pro"}, got.Metadata["group_names"])
+			}
+		})
+	}
 }
 
 func TestAdminService_UpdateUser_AllowedGroupChangeNotifiesExplicitly(t *testing.T) {

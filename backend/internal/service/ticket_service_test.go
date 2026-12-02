@@ -95,6 +95,39 @@ func TestTicketService_AdminCreateForUser(t *testing.T) {
 	require.Equal(t, TicketSenderAdmin, detail.Messages[0].SenderType)
 }
 
+func TestTicketService_DefaultSystemTicketIsScopedAndReadOnly(t *testing.T) {
+	repo := newFakeTicketRepo()
+	svc := NewTicketService(repo)
+	ctx := context.Background()
+	other, err := repo.EnsureSystemTicket(ctx, 43)
+	require.NoError(t, err)
+	wrongKey, err := repo.CreateTicketWithMessage(ctx, 42, "other system", "not the target")
+	require.NoError(t, err)
+	repo.tickets[wrongKey.ID].TicketType = TicketTypeSystem
+	repo.tickets[wrongKey.ID].SystemKey = "other"
+	wrongType, err := repo.CreateTicketWithMessage(ctx, 42, "support", "not the target either")
+	require.NoError(t, err)
+	repo.tickets[wrongType.ID].SystemKey = SystemTicketKeyDefault
+
+	_, err = svc.GetDefaultSystemTicket(ctx, 42)
+	require.True(t, infraerrors.IsNotFound(err))
+	items, _, err := svc.ListUserTickets(ctx, 42, TicketListFilter{ReadOnly: true})
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+	require.Zero(t, repo.systemByUser[42])
+
+	system := NewSystemTicketService(repo)
+	notice, _, err := system.NotifyUser(ctx, 42, SystemTicketEventPaymentCompleted, "payment:1", "payment complete", nil)
+	require.NoError(t, err)
+	detail, err := svc.GetDefaultSystemTicket(ctx, 42)
+	require.NoError(t, err)
+	require.Equal(t, notice.Ticket.ID, detail.Ticket.ID)
+	require.NotEqual(t, other.ID, detail.Ticket.ID)
+	require.Equal(t, 1, detail.Ticket.UserUnreadCount)
+	require.Len(t, detail.Messages, 1)
+	require.Equal(t, "payment complete", detail.Messages[0].Content)
+}
+
 func TestTicketService_ListUserTicketsEnsuresSystemTicket(t *testing.T) {
 	repo := newFakeTicketRepo()
 	svc := NewTicketService(repo)
@@ -476,6 +509,15 @@ func (r *fakeTicketRepo) GetTicket(ctx context.Context, ticketID int64) (*Suppor
 	}
 	copy := *ticket
 	return &copy, nil
+}
+
+func (r *fakeTicketRepo) GetDefaultSystemTicket(ctx context.Context, userID int64) (*SupportTicket, error) {
+	for _, ticket := range r.tickets {
+		if ticket.UserID == userID && ticket.TicketType == TicketTypeSystem && ticket.SystemKey == SystemTicketKeyDefault {
+			return r.GetTicket(ctx, ticket.ID)
+		}
+	}
+	return nil, nil
 }
 
 func (r *fakeTicketRepo) ListTicketMessages(ctx context.Context, ticketID int64) ([]SupportTicketMessage, error) {

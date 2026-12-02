@@ -95,6 +95,7 @@ func RegisterUserRoutes(
 			tickets := user.Group("/tickets")
 			{
 				tickets.GET("/unread-summary", h.Ticket.UnreadSummary)
+				tickets.GET("/system-thread", h.Ticket.GetDefaultSystemTicket)
 				tickets.GET("", h.Ticket.List)
 				tickets.POST("", h.Ticket.Create)
 				tickets.GET("/:id", h.Ticket.Get)

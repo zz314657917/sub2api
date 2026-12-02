@@ -85,6 +85,7 @@ type SupportTicketMessage struct {
 }
 
 type TicketListFilter struct {
+	ReadOnly   bool
 	Status     string
 	TicketType string
 	Search     string
@@ -134,6 +135,7 @@ type TicketRepository interface {
 	CreateTicketWithMessage(ctx context.Context, userID int64, title string, content string) (*SupportTicket, error)
 	CreateTicketForUserByAdmin(ctx context.Context, userID int64, adminID int64, title string, content string) (*SupportTicket, error)
 	GetTicket(ctx context.Context, ticketID int64) (*SupportTicket, error)
+	GetDefaultSystemTicket(ctx context.Context, userID int64) (*SupportTicket, error)
 	ListTicketMessages(ctx context.Context, ticketID int64) ([]SupportTicketMessage, error)
 	AddTicketMessage(ctx context.Context, ticketID int64, senderType string, senderUserID *int64, content string) (*SupportTicketMessage, *SupportTicket, error)
 	EnsureSystemTicket(ctx context.Context, userID int64) (*SupportTicket, error)
@@ -160,7 +162,7 @@ func (s *TicketService) ListUserTickets(ctx context.Context, userID int64, filte
 	if filter.UnreadOnly {
 		filter.UnreadFor = TicketSenderUser
 	}
-	if filter.TicketType != TicketTypeSupport {
+	if !filter.ReadOnly && filter.TicketType != TicketTypeSupport {
 		if _, err := s.repo.EnsureSystemTicket(ctx, userID); err != nil {
 			return nil, 0, err
 		}
@@ -218,6 +220,20 @@ func (s *TicketService) GetUserTicket(ctx context.Context, userID int64, ticketI
 	ticket, err := s.getTicketForUser(ctx, userID, ticketID)
 	if err != nil {
 		return nil, err
+	}
+	return s.detail(ctx, ticket)
+}
+
+func (s *TicketService) GetDefaultSystemTicket(ctx context.Context, userID int64) (*TicketDetail, error) {
+	if err := validateTicketUser(userID); err != nil {
+		return nil, err
+	}
+	ticket, err := s.repo.GetDefaultSystemTicket(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if ticket == nil {
+		return nil, infraerrors.NotFound("TICKET_NOT_FOUND", "ticket not found")
 	}
 	return s.detail(ctx, ticket)
 }
@@ -499,11 +515,12 @@ func buildGroupChangedSystemTicketContent(metadata map[string]any) string {
 	appendIntChange("RPM 限制", "old_rpm_limit", "new_rpm_limit", "rpm_limit")
 	appendGroupRateChanges(&changes, metadata["group_rate_changes"], metadata)
 	appendRPMOverrideChanges(&changes, metadata["rpm_override_changes"], metadata)
-	appendAllowedGroupChanges(&changes, metadata["allowed_group_changes"])
+	groupNames, _ := metadata["group_names"].(map[int64]string)
+	appendAllowedGroupChanges(&changes, metadata["allowed_group_changes"], groupNames)
 
 	if oldGroupID, hasOldGroupID := ticketInt64Value(metadata["old_group_id"]); hasOldGroupID {
 		if newGroupID, hasNewGroupID := ticketInt64Value(metadata["new_group_id"]); hasNewGroupID && newGroupID != oldGroupID {
-			changes = append(changes, fmt.Sprintf("专属分组：%s -> %s", formatTicketGroupID(oldGroupID), formatTicketGroupID(newGroupID)))
+			changes = append(changes, fmt.Sprintf("专属分组：%s -> %s", formatTicketGroupID(oldGroupID, groupNames), formatTicketGroupID(newGroupID, groupNames)))
 		}
 	}
 
@@ -573,7 +590,7 @@ func appendRPMOverrideChanges(changes *[]string, raw any, metadata map[string]an
 	}
 }
 
-func appendAllowedGroupChanges(changes *[]string, raw any) {
+func appendAllowedGroupChanges(changes *[]string, raw any, names map[int64]string) {
 	items, ok := raw.(map[string]any)
 	if !ok {
 		return
@@ -582,10 +599,10 @@ func appendAllowedGroupChanges(changes *[]string, raw any) {
 	removed := ticketInt64List(items["removed"])
 	parts := make([]string, 0, 2)
 	if len(added) > 0 {
-		parts = append(parts, "增加 "+formatTicketGroupIDs(added))
+		parts = append(parts, "增加 "+formatTicketGroupIDs(added, names))
 	}
 	if len(removed) > 0 {
-		parts = append(parts, "移除 "+formatTicketGroupIDs(removed))
+		parts = append(parts, "移除 "+formatTicketGroupIDs(removed, names))
 	}
 	if len(parts) > 0 {
 		*changes = append(*changes, "可用分组："+strings.Join(parts, "，"))
@@ -620,20 +637,23 @@ func formatTicketLimit(value int) string {
 	return fmt.Sprintf("%d", value)
 }
 
-func formatTicketGroupIDs(values []int64) string {
+func formatTicketGroupIDs(values []int64, names map[int64]string) string {
 	parts := make([]string, 0, len(values))
 	for _, value := range values {
 		if value <= 0 {
 			continue
 		}
-		parts = append(parts, formatTicketGroupID(value))
+		parts = append(parts, formatTicketGroupID(value, names))
 	}
 	return strings.Join(parts, "、")
 }
 
-func formatTicketGroupID(value int64) string {
+func formatTicketGroupID(value int64, names map[int64]string) string {
 	if value <= 0 {
 		return "未绑定"
+	}
+	if name := strings.TrimSpace(names[value]); name != "" {
+		return name
 	}
 	return fmt.Sprintf("#%d", value)
 }

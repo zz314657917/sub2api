@@ -65,18 +65,20 @@ describe('UserDashboardChannelStatus', () => {
     expect(mocks.status).not.toHaveBeenCalled()
   })
 
-  it('retries a failed background poll from the list without detail requests', async () => {
+  it('keeps channels after a failed background poll and retries on the next tick without detail requests', async () => {
     const wrapper = mountView()
     await flushPromises()
     mocks.list.mockRejectedValueOnce(new Error('offline'))
     await vi.advanceTimersByTimeAsync(31_000)
-    const alert = wrapper.get('[role="alert"]')
-    expect(alert.text()).toContain('channelStatus.loadError')
-    expect(mocks.showError).not.toHaveBeenCalled()
-    await alert.get('button').trigger('click')
-    await flushPromises()
+    expect(mocks.list).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('output').text()).toBe('Monitor')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(wrapper.getComponent(GroupMonitorList).props('items')).toHaveLength(1)
+    expect(mocks.showError).not.toHaveBeenCalled()
+
+    mocks.list.mockResolvedValueOnce({ items: [{ ...item, name: 'Updated Monitor' }] })
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(mocks.list).toHaveBeenCalledTimes(3)
+    expect(wrapper.get('output').text()).toBe('Updated Monitor')
     expect(mocks.capacity).toHaveBeenCalledTimes(3)
     expect(mocks.status).not.toHaveBeenCalled()
   })

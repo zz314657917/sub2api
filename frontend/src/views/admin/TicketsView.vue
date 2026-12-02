@@ -198,7 +198,7 @@
                 <span>{{ senderLabel(message.sender_type) }}</span>
                 <span>{{ formatDateTime(message.created_at) }}</span>
               </div>
-              <p class="whitespace-pre-wrap break-words text-sm leading-6">{{ formatMessageContent(message.content) }}</p>
+              <p class="whitespace-pre-wrap break-words text-sm leading-6">{{ message.event_type === 'group_changed' ? message.content : formatMessageContent(message.content) }}</p>
               <SystemTicketMetadataDetails :message="message" />
             </div>
           </div>

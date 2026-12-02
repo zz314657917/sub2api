@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import UserDashboardChannelStatus from '@/components/user/dashboard/UserDashboardChannelStatus.vue'
+import { DEFAULT_INTERVAL_SECONDS } from '@/constants/channelMonitor'
 
 const { listChannelMonitors, fetchCapacityPools, showError, appStoreState } = vi.hoisted(() => ({
   listChannelMonitors: vi.fn(),
@@ -58,7 +59,7 @@ function mountView() {
     global: {
       stubs: {
         MonitorHero: { template: '<div />' },
-        GroupMonitorList: { template: '<div data-testid="monitor-card-grid" />' },
+        GroupMonitorList: { props: ['items', 'loading'], template: '<div data-testid="monitor-card-grid">{{ loading ? "loading" : items.map(item => item.name).join(", ") }}</div>' },
         BaseDialog: true,
         MonitorDetailDialog: { template: '<div />' },
       },
@@ -167,6 +168,52 @@ describe('UserDashboardChannelStatus capacity pools', () => {
       external_capacity_reference_enabled: false,
       channel_monitor_enabled: true,
     }
+  })
+
+  it.each([false, true])('retains the last successful channel list and capacity pools on silent failure (empty: %s)', async empty => {
+    const items = empty ? [] : [{ name: '最近成功的渠道' }]
+    vi.useFakeTimers()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    try {
+      listChannelMonitors.mockResolvedValueOnce({ items })
+      const wrapper = mountView()
+      await flushPromises()
+      const list = wrapper.get('[data-testid="monitor-card-grid"]')
+      const capacity = wrapper.get('[data-testid="capacity-column"]')
+      const listText = list.text()
+      const capacityText = capacity.text()
+      listChannelMonitors.mockRejectedValueOnce(new Error('自动渠道刷新失败'))
+      fetchCapacityPools.mockRejectedValueOnce(new Error('自动容量刷新失败'))
+      await vi.advanceTimersByTimeAsync((DEFAULT_INTERVAL_SECONDS + 1) * 1000)
+      expect(listChannelMonitors).toHaveBeenCalledTimes(2)
+      expect(fetchCapacityPools).toHaveBeenCalledTimes(2)
+      expect(wrapper.get('[data-testid="monitor-card-grid"]').element).toBe(list.element)
+      expect(list.text()).toBe(listText)
+      expect(capacity.text()).toBe(capacityText)
+      expect(wrapper.find('[data-testid="channel-monitor-panel"] [role="alert"]').exists()).toBe(false)
+      expect(showError).not.toHaveBeenCalled()
+    } finally { hidden.mockRestore(); vi.useRealTimers() }
+  })
+
+  it('shows failures on first load and manual retry, then recovers to an empty list', async () => {
+    const fail = () => {
+      listChannelMonitors.mockRejectedValueOnce(new Error('渠道请求失败'))
+      fetchCapacityPools.mockRejectedValueOnce(new Error('容量请求失败'))
+    }
+    fail()
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="channel-monitor-panel"] [role="alert"]').text()).toContain('channelStatus.loadError')
+    expect(showError.mock.calls.flat()).toEqual(expect.arrayContaining(['渠道请求失败', '容量请求失败']))
+    showError.mockClear()
+    fail()
+    await wrapper.get('[data-testid="channel-monitor-panel"] [role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="channel-monitor-panel"] [role="alert"]').exists()).toBe(true)
+    expect(showError.mock.calls.flat()).toEqual(expect.arrayContaining(['渠道请求失败', '容量请求失败']))
+    await wrapper.get('[data-testid="channel-monitor-panel"] [role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="monitor-card-grid"]').text()).toBe('')
   })
 
   it('loads and renders my and shared capacity pools when account sharing is enabled', async () => {

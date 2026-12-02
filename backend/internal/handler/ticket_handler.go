@@ -17,6 +17,7 @@ type ticketService interface {
 	GetUserUnreadSummary(ctx context.Context, userID int64) (service.TicketUnreadSummary, error)
 	CreateUserTicket(ctx context.Context, userID int64, input service.CreateTicketInput) (*service.SupportTicket, error)
 	GetUserTicket(ctx context.Context, userID int64, ticketID int64) (*service.TicketDetail, error)
+	GetDefaultSystemTicket(ctx context.Context, userID int64) (*service.TicketDetail, error)
 	AddUserMessage(ctx context.Context, userID int64, ticketID int64, input service.AddTicketMessageInput) (*service.TicketDetail, error)
 	MarkUserRead(ctx context.Context, userID int64, ticketID int64) (*service.SupportTicket, error)
 	CloseUserTicket(ctx context.Context, userID int64, ticketID int64) (*service.SupportTicket, error)
@@ -37,6 +38,7 @@ func (h *TicketHandler) List(c *gin.Context) {
 		return
 	}
 	filter := parseTicketListFilter(c)
+	filter.ReadOnly = parseTicketBoolQuery(c.Query("read_only"))
 	items, total, err := h.svc.ListUserTickets(c.Request.Context(), subject.UserID, filter)
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -89,6 +91,20 @@ func (h *TicketHandler) Get(c *gin.Context) {
 		return
 	}
 	detail, err := h.svc.GetUserTicket(c.Request.Context(), subject.UserID, ticketID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, dto.ToTicketDetail(detail))
+}
+
+func (h *TicketHandler) GetDefaultSystemTicket(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	detail, err := h.svc.GetDefaultSystemTicket(c.Request.Context(), subject.UserID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

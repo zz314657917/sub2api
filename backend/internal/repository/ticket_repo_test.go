@@ -1,10 +1,12 @@
 package repository
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -17,6 +19,21 @@ func TestTicketWithUserSelectSQL_UsesSingleUserJoin(t *testing.T) {
 	require.Contains(t, query, "COALESCE(ticket_user.username, '')")
 	require.Contains(t, query, "COALESCE(ticket_user.email, '')")
 	require.Equal(t, 1, strings.Count(query, "JOIN users"))
+}
+
+func TestTicketRepository_GetDefaultSystemTicketUsesExactReadOnlyQuery(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+	repo := NewTicketRepository(db)
+
+	mock.ExpectQuery(`SELECT .* FROM support_tickets .* WHERE support_tickets\.user_id = \$1 AND support_tickets\.ticket_type = 'system' AND support_tickets\.system_key = \$2$`).
+		WithArgs(int64(42), service.SystemTicketKeyDefault).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	ticket, err := repo.GetDefaultSystemTicket(context.Background(), 42)
+	require.NoError(t, err)
+	require.Nil(t, ticket)
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 func TestBuildTicketWhere_SystemAuditFilters(t *testing.T) {

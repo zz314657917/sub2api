@@ -133,7 +133,7 @@
                 <span>{{ senderLabel(message.sender_type) }}</span>
                 <span>{{ formatDateTime(message.created_at) }}</span>
               </div>
-              <p class="whitespace-pre-wrap break-words text-sm leading-6">{{ formatMessageContent(message.content) }}</p>
+              <p class="whitespace-pre-wrap break-words text-sm leading-6">{{ message.event_type === 'group_changed' ? message.content : formatMessageContent(message.content) }}</p>
               <SystemTicketMetadataDetails :message="message" />
               <button
                 v-if="systemInvoiceActionForMessage(message)"
@@ -191,7 +191,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -206,7 +206,12 @@ import type { SupportTicket, SupportTicketActionType, SupportTicketMessage, Supp
 
 const { t } = useI18n()
 const router = useRouter()
-let openSystemThread = useRoute().query.thread === 'system'
+const route = useRoute()
+const wantsSystemThread = computed(() => route.query.thread === 'system')
+let selectedFromSystemLink = false
+let allowInitialAutoSelect = true
+let detailRequest = 0
+let listRequest = 0
 const appStore = useAppStore()
 
 const tickets = ref<SupportTicket[]>([])
@@ -251,6 +256,7 @@ const currentListParams = computed(() => ({
   status: filters.status,
   search: filters.search.trim() || undefined,
   unread_only: filters.unread_only,
+  read_only: wantsSystemThread.value || undefined,
 }))
 
 const selectedIsSystem = computed(() => selectedTicket.value?.ticket_type === 'system')
@@ -425,71 +431,93 @@ async function markTicketRead(ticketId: number, silent = false) {
 }
 
 async function loadTickets() {
+  const request = ++listRequest
   loading.value = true
   try {
-    await refreshInvoiceClaimSummary()
-    const response = await ticketsAPI.list(currentListParams.value)
+    const [response] = await Promise.all([
+      ticketsAPI.list(currentListParams.value),
+      refreshInvoiceClaimSummary(request),
+    ])
+    if (request !== listRequest) return
     tickets.value = response.items
     pagination.total = response.total
     pagination.pages = response.pages
-    if (openSystemThread && !selectedTicketId.value) {
-      const systemTicket = response.items.find(ticket => isSystemTicket(ticket) && ticket.system_key === 'system')
-      if (systemTicket) {
-        openSystemThread = false
-        await selectTicket(systemTicket.id)
-      } else {
-        // Never open (and mark read) a different conversation as a fallback.
-        appStore.showError(t('keys.riskAlerts.ticketUnavailable'))
-      }
-    } else if (!selectedTicketId.value && response.items.length > 0 && shouldAutoSelectInitialTicket()) {
+    if (selectedFromSystemLink) return
+    if (!selectedTicketId.value && allowInitialAutoSelect && response.items.length > 0 && shouldAutoSelectInitialTicket()) {
       await selectTicket(response.items[0].id, false)
     } else if (selectedTicketId.value && !response.items.some((item) => item.id === selectedTicketId.value)) {
-      selectedTicketId.value = null
-      selectedTicket.value = null
-      messages.value = []
-      showMobileList.value = true
-    } else if (selectedTicketId.value) {
+      clearSelection()
+    } else if (selectedTicket.value) {
       selectedTicket.value = response.items.find((item) => item.id === selectedTicketId.value) ?? selectedTicket.value
     }
   } catch (error: any) {
-    appStore.showError(error.message || t('tickets.loadFailed'))
+    if (request === listRequest) appStore.showError(error.message || t('tickets.loadFailed'))
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
-async function refreshInvoiceClaimSummary() {
+async function refreshInvoiceClaimSummary(request: number) {
   try {
     const response = await paymentAPI.getInvoiceClaimSummary()
-    invoiceClaimTotal.value = Math.max(0, Number(response.data.claimable_count) || 0)
+    if (request === listRequest) invoiceClaimTotal.value = Math.max(0, Number(response.data.claimable_count) || 0)
   } catch {
-    invoiceClaimTotal.value = 0
+    if (request === listRequest) invoiceClaimTotal.value = 0
   }
 }
 
-async function loadDetail(ticketId: number) {
+function clearSelection() {
+  ++detailRequest
+  selectedFromSystemLink = false
+  selectedTicketId.value = null
+  selectedTicket.value = null
+  messages.value = []
+  detailLoading.value = false
+  showMobileList.value = true
+}
+
+async function loadDetail(ticketId: number | 'system') {
+  const request = ++detailRequest
   detailLoading.value = true
   try {
-    const detail = await ticketsAPI.get(ticketId)
+    const detail = await (ticketId === 'system' ? ticketsAPI.getDefaultSystemTicket() : ticketsAPI.get(ticketId))
+    if (request !== detailRequest) return
+    selectedTicketId.value = detail.ticket.id
     selectedTicket.value = detail.ticket
     messages.value = detail.messages
+    if (ticketId === 'system') showMobileList.value = false
     await nextTick()
+    if (request !== detailRequest) return
     messageListRef.value?.scrollTo?.({ top: messageListRef.value.scrollHeight })
     if (detail.ticket.user_unread_count > 0) {
-      await markTicketRead(ticketId, true)
+      await markTicketRead(detail.ticket.id, true)
     }
   } catch (error: any) {
-    appStore.showError(error.message || t('tickets.detailLoadFailed'))
+    if (request !== detailRequest) return
+    appStore.showError(ticketId === 'system' ? t('keys.riskAlerts.ticketUnavailable') : error.message || t('tickets.detailLoadFailed'))
   } finally {
-    detailLoading.value = false
+    if (request === detailRequest) detailLoading.value = false
   }
 }
 
 async function selectTicket(ticketId: number, closeMobileList = true) {
+  if (selectedTicketId.value !== ticketId) clearSelection()
+  selectedFromSystemLink = false
   selectedTicketId.value = ticketId
   if (closeMobileList) showMobileList.value = false
   await loadDetail(ticketId)
 }
+
+watch(wantsSystemThread, (wanted) => {
+  if (wanted) {
+    clearSelection()
+    selectedFromSystemLink = true
+    allowInitialAutoSelect = false // A cancelled or unavailable deep link never falls through to another conversation.
+    void loadDetail('system')
+  } else if (selectedFromSystemLink) {
+    clearSelection()
+  }
+}, { immediate: true, flush: 'sync' })
 
 function reloadFromFirstPage() {
   pagination.page = 1
@@ -554,12 +582,16 @@ async function handleSendMessage() {
     appStore.showError(t('tickets.contentRequired'))
     return
   }
+  const ticketId = selectedTicketId.value
+  const request = detailRequest
   sending.value = true
   try {
-    await ticketsAPI.createMessage(selectedTicketId.value, { content: replyContent.value.trim() })
-    replyContent.value = ''
+    await ticketsAPI.createMessage(ticketId, { content: replyContent.value.trim() })
     appStore.showSuccess(t('tickets.sent'))
-    await loadDetail(selectedTicketId.value)
+    if (request === detailRequest) {
+      replyContent.value = ''
+      await loadDetail(ticketId)
+    }
     await loadTickets()
   } catch (error: any) {
     appStore.showError(error.message || t('tickets.sendFailed'))
@@ -582,11 +614,13 @@ async function handleMarkRead() {
 async function handleCloseTicket() {
   if (selectedIsSystem.value) return
   if (!selectedTicketId.value) return
+  const ticketId = selectedTicketId.value
+  const request = detailRequest
   acting.value = true
   try {
-    await ticketsAPI.close(selectedTicketId.value)
+    await ticketsAPI.close(ticketId)
     appStore.showSuccess(t('tickets.closedSuccess'))
-    await loadDetail(selectedTicketId.value)
+    if (request === detailRequest) await loadDetail(ticketId)
     await loadTickets()
   } catch (error: any) {
     appStore.showError(error.message || t('tickets.closeFailed'))
@@ -597,6 +631,12 @@ async function handleCloseTicket() {
 
 onMounted(() => {
   void loadTickets()
+})
+
+onUnmounted(() => {
+  ++detailRequest
+  ++listRequest
+  if (searchTimer) clearTimeout(searchTimer)
 })
 </script>
 

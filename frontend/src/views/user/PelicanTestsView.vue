@@ -97,9 +97,9 @@
                   </div>
                   <div class="card-copy">
                     <h3 class="model-title model-heading"><ModelIcon :model="item.model_id" size="17px" /><strong class="model-name" :title="item.model_id">{{ item.model_id }}</strong><span class="status" :class="statusClass(item.status)"><i></i>{{ previewStatusText(item.status) }}</span></h3>
-                    <div class="card-footer">
+                    <div v-if="item.status !== 'running' || hasTimestamp(item.artwork_finished_at)" class="card-footer">
                       <time class="generation-time" :title="formatTimestamp(item.artwork_finished_at ?? (item.status === 'success' ? item.finished_at : null))">{{ formatCompactDate(item.artwork_finished_at ?? (item.status === 'success' ? item.finished_at : null)) }}</time>
-                      <span class="duration"><Icon name="clock" size="xs" />{{ formatCompactDuration(item.latency_ms) }}</span>
+                      <span v-if="item.status !== 'running'" class="duration"><Icon name="clock" size="xs" />{{ formatCompactDuration(item.latency_ms) }}</span>
                     </div>
                   </div>
                 </article>
@@ -122,15 +122,15 @@
         </div>
       </footer>
       <BaseDialog v-if="dialogMode && selectedEntry" :show="true" :title="dialogTitle" width="wide" :close-on-click-outside="true" @close="closeDialog">
-        <div ref="dialogContent" class="dialog-content">
+        <div ref="dialogContent" class="dialog-content" tabindex="-1">
           <template v-if="dialogMode === 'history'">
             <p v-if="historyLoading" role="status">正在加载生成历史…</p>
             <p v-else-if="historyError" role="alert">{{ historyError }} <button type="button" class="text-button" @click="loadHistory(selectedEntry)">重试</button></p>
             <p v-else-if="!history.length">暂无生成记录</p>
             <ul v-else class="history-list">
               <li v-for="revision in history" :key="revision.id">
-                <time>{{ formatTimestamp(revision.finished_at) }}</time>
-                <span>{{ previewStatusText(revision.status) }} · {{ formatDuration(revision.latency_ms) }}</span>
+                <time v-if="hasTimestamp(revision.finished_at)">{{ formatTimestamp(revision.finished_at) }}</time>
+                <span>{{ previewStatusText(revision.status) }}<template v-if="Number.isFinite(revision.latency_ms) && revision.latency_ms > 0"> · {{ formatDuration(revision.latency_ms) }}</template></span>
                 <button v-if="revision.status === 'success'" class="text-button" type="button" @click="selectedRevision = revision; dialogMode = 'artwork'">查看作品</button>
               </li>
             </ul>
@@ -324,12 +324,12 @@ const galleryGroups = computed(() => {
   return [...grouped.values()]
 })
 function latestModelEntries(entries: PelicanEntry[]): PelicanEntry[] {
-  // The API orders each model's current round before its retained history.
+  // The API orders newer plans first, with the current round before its retained history.
   const latest = new Map<string, PelicanEntry>()
   for (const entry of entries) {
     const current = latest.get(entry.model_id)
     if (!current) latest.set(entry.model_id, entry)
-    else if (!current.artwork_result_id && entry.status === 'success' && entry.artwork_result_id) {
+    else if (current.plan_id === entry.plan_id && !current.artwork_result_id && entry.status === 'success' && entry.artwork_result_id) {
       latest.set(entry.model_id, {
         ...current,
         artwork_result_id: entry.artwork_result_id,
@@ -416,6 +416,7 @@ function formatNow(): string {
   return new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date())
 }
 function statusClass(status: PelicanEntry['status']): string { return status === 'success' ? 'success' : status === 'failed' ? 'failed' : status === 'running' ? 'running' : 'skipped' }
+function hasTimestamp(value?: string | null): boolean { return Boolean(value && Number.isFinite(Date.parse(value))) }
 function formatTimestamp(value?: string | null): string { const date = value ? new Date(value) : null; return date && !Number.isNaN(date.getTime()) ? `${date.toISOString()} (UTC)` : '时间未知' }
 function formatDuration(value: number): string { return value > 1000 ? `${(value / 1000).toFixed(1)} 秒` : `${value} 毫秒` }
 function formatCompactDate(value?: string | null): string {
@@ -526,6 +527,9 @@ function openHistory(entry: PelicanEntry, event: MouseEvent): void {
   selectedEntry.value = entry
   selectedRevision.value = null
   dialogMode.value = 'history'
+  void nextTick(() => {
+    if (dialogMode.value === 'history') dialogContent.value?.focus({ preventScroll: true })
+  })
   void loadHistory(entry)
 }
 async function loadHistory(entry: PelicanEntry): Promise<void> {
@@ -680,8 +684,13 @@ function trapFocus(event: KeyboardEvent): void {
   if (!buttons?.length) return
   const first = buttons[0]
   const last = buttons[buttons.length - 1]
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+  const active = document.activeElement
+  if (!Array.from(buttons).some(button => button === active)) {
+    event.preventDefault()
+    const target = event.shiftKey ? last : first
+    target.focus()
+  } else if (event.shiftKey && active === first) { event.preventDefault(); last.focus() }
+  else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus() }
 }
 function focusSearch(event: KeyboardEvent): void {
   if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || dialogMode.value || showPlans.value || showSettings.value) return

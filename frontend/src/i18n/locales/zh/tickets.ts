@@ -67,6 +67,7 @@ export default {
     unlimited: '不限制',
     unchanged: '未变更',
     cleared: '已清除',
+    unbound: '未绑定',
     useDefaultRate: '使用分组默认倍率',
     useDefaultLimit: '使用分组默认限制',
   },

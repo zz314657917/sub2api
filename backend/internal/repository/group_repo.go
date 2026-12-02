@@ -216,6 +216,19 @@ func (r *groupRepository) GetByID(ctx context.Context, id int64) (*service.Group
 	return out, nil
 }
 
+// GetNamesByIDs loads only the names needed to snapshot a group notification.
+func (r *groupRepository) GetNamesByIDs(ctx context.Context, ids []int64) (map[int64]string, error) {
+	groups, err := r.client.Group.Query().Where(group.IDIn(ids...)).Select(group.FieldID, group.FieldName).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[int64]string, len(groups))
+	for _, g := range groups {
+		names[g.ID] = g.Name
+	}
+	return names, nil
+}
+
 func (r *groupRepository) GetByIDLite(ctx context.Context, id int64) (*service.Group, error) {
 	// AccountCount is intentionally not loaded here; use GetByID when needed.
 	m, err := r.client.Group.Query().

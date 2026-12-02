@@ -74,6 +74,7 @@ const listFailed = ref(false)
 const capacityLoading = ref(false)
 const capacityPools = ref<UserAccountCapacityPools | null>(null)
 
+let hasLoadedList = false
 let abortController: AbortController | null = null
 let capacityAbortController: AbortController | null = null
 let unmounted = false
@@ -118,11 +119,12 @@ async function reload(silent = false) {
     const res = await listChannelMonitorViews({ signal: ctrl.signal })
     if (ctrl.signal.aborted || abortController !== ctrl) return
     items.value = res.items || []
+    hasLoadedList = true
     listFailed.value = false
     return true
   } catch (err: unknown) {
     if (ctrl.signal.aborted || abortController !== ctrl) return
-    listFailed.value = true
+    if (!silent || !hasLoadedList) listFailed.value = true
     if (!silent) appStore.showError(extractApiErrorMessage(err, t('channelStatus.loadError')))
   } finally {
     if (abortController === ctrl && !unmounted) {
@@ -150,10 +152,10 @@ async function loadCapacityPools(silent = false) {
     capacityPools.value = res
   } catch (err: unknown) {
     if (ctrl.signal.aborted || capacityAbortController !== ctrl) return
-    appStore.showError(extractApiErrorMessage(err, t('channelStatus.capacityPools.loadError')))
+    if (!silent) appStore.showError(extractApiErrorMessage(err, t('channelStatus.capacityPools.loadError')))
   } finally {
     if (capacityAbortController === ctrl) {
-      if (!silent) capacityLoading.value = false
+      capacityLoading.value = false
       capacityAbortController = null
     }
   }

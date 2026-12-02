@@ -67,6 +67,7 @@ export default {
     unlimited: 'Unlimited',
     unchanged: 'Unchanged',
     cleared: 'Cleared',
+    unbound: 'Unbound',
     useDefaultRate: 'Use group default multiplier',
     useDefaultLimit: 'Use group default limit',
   },

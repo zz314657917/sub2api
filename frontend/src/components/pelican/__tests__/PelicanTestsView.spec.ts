@@ -72,20 +72,52 @@ describe('PelicanTestsView', () => {
   })
 
   it('loads history on demand for the card’s plan and model and opens only the chosen artwork', async () => {
-    api.history.mockResolvedValue([result(91), { ...result(90), status: 'failed' }])
+    const pending = deferred<object[]>()
+    api.history.mockReturnValueOnce(pending.promise)
     const wrapper = await view()
     try {
-      await wrapper.get('.history-count').trigger('click'); await flushPromises()
+      const opener = wrapper.get('.history-count')
+      await opener.trigger('click')
+      expect(wrapper.get('.dialog-content').text()).toContain('正在加载生成历史')
+      expect(document.activeElement).toBe(wrapper.get('.dialog-content').element)
       expect(api.history).toHaveBeenCalledWith({ plan_id: 1, model_id: 'gpt-test' }, expect.any(AbortSignal))
-      expect(wrapper.findAll('.history-list li')).toHaveLength(2)
+      const finishedAt = '2026-09-15T00:00:00Z'
+      pending.resolve([{ ...result(91), finished_at: finishedAt }, { ...result(90), status: 'failed', finished_at: finishedAt }, { ...result(89), status: 'skipped', finished_at: null, latency_ms: 0 }])
+      await flushPromises()
+      const rows = wrapper.findAll('.history-list li')
+      expect(rows).toHaveLength(3)
+      expect(rows[0]!.get('time').text()).toContain('2026-09-15T00:00:00')
+      expect(rows[0]!.text()).toContain('100 毫秒')
+      expect(rows[2]!.text()).toBe('本轮已跳过')
       expect(wrapper.findAll('.history-list button')).toHaveLength(1)
       expect(wrapper.get('[role="dialog"]').findComponent({ name: 'PelicanLazyArtwork' }).exists()).toBe(false)
       await wrapper.get('.history-list button').trigger('click')
       expect(wrapper.get('[role="dialog"]').findComponent({ name: 'PelicanLazyArtwork' }).props('resultId')).toBe(91)
       await wrapper.get('.dialog-content > .text-button').trigger('click')
-      expect(wrapper.findAll('.history-list li')).toHaveLength(2)
+      expect(wrapper.findAll('.history-list li')).toHaveLength(3)
       expect(api.history).toHaveBeenCalledTimes(1)
+      await wrapper.get('[aria-label="close"]').trigger('click')
+      expect(document.activeElement).toBe(opener.element)
     } finally { wrapper.unmount() }
+  })
+
+  it('moves keyboard focus into the real history dialog and restores it on Escape', async () => {
+    api.history.mockResolvedValueOnce([])
+    const host = document.createElement('div')
+    document.body.append(host)
+    const wrapper = mount(PelicanTestsView, { attachTo: host, global: { stubs: { ...stubs, BaseDialog: false, teleport: false } } })
+    try {
+      await flushPromises()
+      const opener = wrapper.get('.history-count')
+      opener.element.focus()
+      await opener.trigger('click'); await flushPromises()
+      const dialog = new DOMWrapper(document.body).get('[role="dialog"]')
+      expect(dialog.element.contains(document.activeElement)).toBe(true)
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await flushPromises()
+      expect(document.activeElement).toBe(opener.element)
+      expect(dialog.element.isConnected).toBe(false)
+    } finally { wrapper.unmount(); host.remove() }
   })
 
   it('persists the personal choice across remounts without reading or updating shared settings', async () => {
@@ -215,7 +247,7 @@ describe('PelicanTestsView', () => {
 
   it.each(['running', 'failed', 'skipped'] as const)('keeps the latest %s status with one previous successful artwork per model', async status => {
     const entries = [
-      { ...item(0, status === 'running' ? 0 : 106), status, artwork_result_id: null, finished_at: '2026-11-03T12:00:00Z', round_number: 6 },
+      { ...item(0, status === 'running' ? 0 : 106), status, latency_ms: status === 'running' ? 0 : 100, artwork_result_id: null, finished_at: '2026-11-03T12:00:00Z', round_number: 6 },
       { ...item(1, 105), finished_at: '2026-11-03T11:00:00Z', round_number: 5 },
       { ...item(1, 104), finished_at: '2026-11-03T10:00:00Z', round_number: 4 }
     ]
@@ -226,6 +258,7 @@ describe('PelicanTestsView', () => {
       expect(wrapper.findAll('.result-card')).toHaveLength(1)
       expect(wrapper.get('.result-card .status').classes()).toContain(status)
       expect(wrapper.get('.generation-time').attributes('title')).toBe('2026-11-03T11:00:00.000Z (UTC)')
+      expect(wrapper.find('.card-footer .duration').exists()).toBe(status !== 'running')
       expect(wrapper.findComponent({ name: 'PelicanLazyArtwork' }).props('resultId')).toBe(105)
       await wrapper.get('.artwork-preview').trigger('click'); await flushPromises()
       expect(wrapper.get('[role="dialog"]').findComponent({ name: 'PelicanLazyArtwork' }).props('resultId')).toBe(105)
@@ -237,6 +270,27 @@ describe('PelicanTestsView', () => {
       expect(entries[0]!.artwork_result_id).toBeNull()
       await chooseLayout(wrapper, '横向浏览')
       expect(wrapper.findAll('.result-card')).toHaveLength(2)
+    } finally { wrapper.unmount() }
+  })
+
+  it('keeps the latest plan even when only an older plan has a successful artwork', async () => {
+    api.list.mockResolvedValue({
+      items: [
+        { ...item(0, 0), plan_id: 2, status: 'running', latency_ms: 0, artwork_result_id: null, round_number: 1 },
+        { ...item(1, 105), plan_id: 1, round_number: 5 },
+      ], total: 1, page: 1, page_size: 24, groups: []
+    })
+    api.history.mockResolvedValueOnce([])
+    const wrapper = await view()
+    try {
+      expect(wrapper.findAll('.result-card')).toHaveLength(1)
+      const card = wrapper.get('.result-card')
+      expect(card.attributes('aria-label')).toContain('计划 2')
+      expect(card.find('.art-placeholder.running').exists()).toBe(true)
+      expect(card.find('.card-footer').exists()).toBe(false)
+      expect(api.result).not.toHaveBeenCalled()
+      await card.get('.history-count').trigger('click')
+      expect(api.history).toHaveBeenCalledWith({ plan_id: 2, model_id: 'gpt-test' }, expect.any(AbortSignal))
     } finally { wrapper.unmount() }
   })
 

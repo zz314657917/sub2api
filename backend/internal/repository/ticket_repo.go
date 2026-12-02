@@ -148,6 +148,19 @@ func (r *ticketRepository) GetTicket(ctx context.Context, ticketID int64) (*serv
 	return &ticket, nil
 }
 
+func (r *ticketRepository) GetDefaultSystemTicket(ctx context.Context, userID int64) (*service.SupportTicket, error) {
+	query := ticketWithUserSelectSQL() + ` WHERE support_tickets.user_id = $1 AND support_tickets.ticket_type = 'system' AND support_tickets.system_key = $2`
+	var ticket service.SupportTicket
+	if err := scanSingleRow(ctx, r.sql, query, []any{userID, service.SystemTicketKeyDefault}, ticketWithUserScanDest(&ticket)...); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	normalizeTicketUserSummary(&ticket)
+	return &ticket, nil
+}
+
 func (r *ticketRepository) ListTicketMessages(ctx context.Context, ticketID int64) ([]service.SupportTicketMessage, error) {
 	rows, err := r.sql.QueryContext(ctx, `
 		SELECT id, ticket_id, sender_type, sender_user_id, content,
