@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -52,36 +53,194 @@ func TestPaymentInvoiceSummaryUsesCNYBalancePaidAmountMinusRefundsAndReserved(t 
 
 func TestPaymentInvoiceCreateRejectsInvalidAndExcessAmount(t *testing.T) {
 	ctx := context.Background()
-	client := newPaymentConfigServiceTestClient(t)
-	svc := &PaymentService{entClient: client}
-	user := createInvoiceTestUser(t, ctx, client, "create")
-	createInvoiceTestOrder(t, ctx, client, invoiceTestOrderInput{
-		userID: user.ID, outTradeNo: "invoice-create-completed", amount: 100, payAmount: 100,
-		status: OrderStatusCompleted, orderType: payment.OrderTypeBalance,
-	})
+	f := newInvoiceSubmissionFixture(t)
+	for _, tc := range []struct {
+		amount      float64
+		invoiceType string
+		reason      string
+	}{
+		{0, InvoiceTypeVATGeneral, "INVALID_INVOICE_AMOUNT"},
+		{10, "bad", "INVALID_INVOICE_TYPE"},
+		{101, InvoiceTypeVATGeneral, "INVOICE_AMOUNT_EXCEEDED"},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			input := f.input
+			input.Amount, input.InvoiceType = tc.amount, tc.invoiceType
+			_, err := f.svc.CreateInvoiceRequest(ctx, input)
+			require.Equal(t, tc.reason, infraerrors.Reason(err))
+			f.requireNoSubmission(t)
+		})
+	}
+}
 
-	_, err := svc.CreateInvoiceRequest(ctx, InvoiceRequestCreateInput{
-		UserID: user.ID, Amount: 0, InvoiceType: InvoiceTypeVATGeneral, Title: "ACME", TaxNumber: "TAX",
-	})
-	require.Equal(t, "INVALID_INVOICE_AMOUNT", infraerrors.Reason(err))
-
-	_, err = svc.CreateInvoiceRequest(ctx, InvoiceRequestCreateInput{
-		UserID: user.ID, Amount: 10, InvoiceType: "bad", Title: "ACME", TaxNumber: "TAX",
-	})
-	require.Equal(t, "INVALID_INVOICE_TYPE", infraerrors.Reason(err))
-
-	_, err = svc.CreateInvoiceRequest(ctx, InvoiceRequestCreateInput{
-		UserID: user.ID, Amount: 101, InvoiceType: InvoiceTypeVATGeneral, Title: "ACME", TaxNumber: "TAX",
-	})
-	require.Equal(t, "INVOICE_AMOUNT_EXCEEDED", infraerrors.Reason(err))
-
-	item, err := svc.CreateInvoiceRequest(ctx, InvoiceRequestCreateInput{
-		UserID: user.ID, Amount: 100, InvoiceType: InvoiceTypeVATSpecial, Title: "ACME", TaxNumber: "TAX", Remark: "remark",
-	})
+func TestPaymentInvoiceCreateNotifiesPrimaryAdmin(t *testing.T) {
+	ctx := context.Background()
+	f := newInvoiceSubmissionFixture(t)
+	item, err := f.svc.CreateInvoiceRequest(ctx, f.input)
 	require.NoError(t, err)
 	require.Equal(t, 100.0, item.Amount)
 	require.Equal(t, InvoiceStatusPending, item.Status)
 	require.Equal(t, InvoiceTypeVATSpecial, item.InvoiceType)
+	f.requireCommitted(t, item.ID)
+
+	// The loopback receiver only counts messages. The delivery receipt identifies
+	// both the event and its recipient; together they rule out extra recipients.
+	require.Equal(t, 1, f.users.lookups)
+	require.Equal(t, int64(1), f.smtp.messageCount())
+	key := notificationEmailDeliveryKey(NotificationEmailEventInvoiceRequestSubmitted, "invoice_request", strconv.FormatInt(item.ID, 10), f.users.admin.Email, "")
+	receipt, err := f.settings.GetValue(ctx, key)
+	require.NoError(t, err)
+	require.NotEmpty(t, receipt)
+}
+
+func TestPaymentInvoiceCreateNotificationFailureKeepsSubmission(t *testing.T) {
+	for _, failure := range []string{"admin lookup", "email delivery"} {
+		t.Run(failure, func(t *testing.T) {
+			f := newInvoiceSubmissionFixture(t)
+			failedSMTP := &invoiceUnavailableSMTPSettings{SettingRepository: f.settings}
+			if failure == "admin lookup" {
+				f.users.err = errors.New("admin lookup failed")
+			} else {
+				f.svc.notificationEmailService = NewNotificationEmailService(f.settings, NewEmailService(failedSMTP, nil))
+			}
+			item, err := f.svc.CreateInvoiceRequest(context.Background(), f.input)
+			require.NoError(t, err)
+			f.requireCommitted(t, item.ID)
+			require.Equal(t, 1, f.users.lookups)
+			if failure == "email delivery" {
+				require.Equal(t, 1, failedSMTP.attempts, "submission must attempt delivery even though SMTP fails")
+			}
+			require.Zero(t, f.smtp.messageCount())
+		})
+	}
+}
+
+// This repo is used only by the email transport, not by notification templates.
+// Failing its SMTP config read exercises Send's error path before any network I/O.
+type invoiceUnavailableSMTPSettings struct {
+	SettingRepository
+	attempts int
+}
+
+func (r *invoiceUnavailableSMTPSettings) GetMultiple(context.Context, []string) (map[string]string, error) {
+	r.attempts++
+	return nil, errors.New("SMTP settings unavailable")
+}
+
+func TestPaymentInvoiceCreateRequiresTicketAndRollsBackOnTicketError(t *testing.T) {
+	for _, failure := range []string{"missing service", "ticket insert"} {
+		t.Run(failure, func(t *testing.T) {
+			f := newInvoiceSubmissionFixture(t)
+			ticketErr := errors.New("ticket insert failed")
+			if failure == "missing service" {
+				f.svc.ticketSvc = nil
+			} else {
+				f.svc.ticketSvc = NewTicketService(&invoiceFailingTicketRepo{fakeTicketRepo: f.tickets, t: t, err: ticketErr})
+			}
+			_, err := f.svc.CreateInvoiceRequest(context.Background(), f.input)
+			require.Error(t, err)
+			if failure == "ticket insert" {
+				require.ErrorIs(t, err, ticketErr)
+			}
+			f.requireNoSubmission(t)
+		})
+	}
+}
+
+type invoiceFailingTicketRepo struct {
+	*fakeTicketRepo
+	t   *testing.T
+	err error
+}
+
+func (r *invoiceFailingTicketRepo) CreateTicketWithMessage(ctx context.Context, userID int64, title, content string) (*SupportTicket, error) {
+	tx := dbent.TxFromContext(ctx)
+	require.NotNil(r.t, tx, "ticket creation must participate in the invoice transaction")
+	invoice, err := tx.InvoiceRequest.Query().Only(ctx)
+	require.NoError(r.t, err)
+	require.Equal(r.t, userID, invoice.UserID)
+	return nil, r.err
+}
+
+type invoiceAdminRepo struct {
+	*groupBuyUserRepoStub
+	admin   *User
+	err     error
+	lookups int
+}
+
+func (r *invoiceAdminRepo) GetFirstAdmin(context.Context) (*User, error) {
+	r.lookups++
+	if r.err != nil {
+		return nil, r.err
+	}
+	return r.admin, nil
+}
+
+type invoiceSubmissionFixture struct {
+	svc      *PaymentService
+	input    InvoiceRequestCreateInput
+	tickets  *fakeTicketRepo
+	users    *invoiceAdminRepo
+	smtp     *notificationEmailTestSMTPServer
+	settings *notificationEmailMemorySettingRepo
+}
+
+func newInvoiceSubmissionFixture(t *testing.T) *invoiceSubmissionFixture {
+	t.Helper()
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+	user := createInvoiceTestUser(t, ctx, client, "submitter")
+	createInvoiceTestOrder(t, ctx, client, invoiceTestOrderInput{
+		userID: user.ID, outTradeNo: "invoice-create-completed", amount: 100, payAmount: 100,
+	})
+	users := &invoiceAdminRepo{
+		groupBuyUserRepoStub: &groupBuyUserRepoStub{users: map[int64]*User{user.ID: {ID: user.ID, Email: user.Email}}},
+		admin:                &User{ID: user.ID + 1, Email: "primary-admin@example.com", Role: RoleAdmin, Status: StatusActive},
+	}
+	tickets := newFakeTicketRepo()
+	settings := newNotificationEmailMemorySettingRepo()
+	smtp := startNotificationEmailTestSMTPServer(t)
+	require.NoError(t, settings.SetMultiple(ctx, smtp.settings()))
+	return &invoiceSubmissionFixture{
+		svc: &PaymentService{
+			entClient: client, userRepo: users, ticketSvc: NewTicketService(tickets),
+			notificationEmailService: NewNotificationEmailService(settings, NewEmailService(settings, nil)),
+		},
+		input: InvoiceRequestCreateInput{
+			UserID: user.ID, Amount: 100, InvoiceType: InvoiceTypeVATSpecial, Title: "ACME", TaxNumber: "TAX", Remark: "remark",
+		},
+		tickets: tickets, users: users, smtp: smtp, settings: settings,
+	}
+}
+
+func (f *invoiceSubmissionFixture) requireNoSubmission(t *testing.T) {
+	t.Helper()
+	count, err := f.svc.entClient.InvoiceRequest.Query().Count(context.Background())
+	require.NoError(t, err)
+	require.Zero(t, count)
+	require.Empty(t, f.tickets.tickets)
+	require.Empty(t, f.tickets.messages)
+	require.Zero(t, f.smtp.messageCount())
+}
+
+func (f *invoiceSubmissionFixture) requireCommitted(t *testing.T, requestID int64) {
+	t.Helper()
+	invoice, err := f.svc.entClient.InvoiceRequest.Query().Only(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, requestID, invoice.ID)
+	require.Equal(t, InvoiceStatusPending, invoice.Status)
+	require.Len(t, f.tickets.tickets, 1)
+	for _, ticket := range f.tickets.tickets {
+		require.Equal(t, f.input.UserID, ticket.UserID)
+		require.Equal(t, TicketTypeSupport, ticket.TicketType)
+		require.Equal(t, TicketStatusPendingAdmin, ticket.Status)
+		require.Equal(t, 1, ticket.AdminUnreadCount)
+		require.Zero(t, ticket.UserUnreadCount)
+		messages := f.tickets.messages[ticket.ID]
+		require.Len(t, messages, 1)
+		require.Equal(t, TicketSenderUser, messages[0].SenderType)
+	}
 }
 
 func TestPaymentInvoiceDownloadRequiresOwnerIssuedAndFile(t *testing.T) {

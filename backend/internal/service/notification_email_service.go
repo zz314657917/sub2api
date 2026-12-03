@@ -27,6 +27,7 @@ const (
 	NotificationEmailEventSubscriptionExpiryReminder  = "subscription.expiry_reminder"
 	NotificationEmailEventBalanceLow                  = "balance.low"
 	NotificationEmailEventBalanceRechargeSuccess      = "balance.recharge_success"
+	NotificationEmailEventInvoiceRequestSubmitted     = "invoice.request_submitted"
 	NotificationEmailEventAccountQuotaAlert           = "account.quota_alert"
 	NotificationEmailEventContentModerationViolation  = "content_moderation.violation_notice"
 	NotificationEmailEventContentModerationDisabled   = "content_moderation.account_disabled"
@@ -366,6 +367,12 @@ func (s *NotificationEmailService) PreviewTemplate(ctx context.Context, input No
 		return NotificationEmailPreview{}, err
 	}
 	variables := s.sampleVariables(ctx, normalizedEvent, normalizedLocale)
+	// Invoice samples are for previews only, never defaults for a live request.
+	if normalizedEvent == NotificationEmailEventInvoiceRequestSubmitted {
+		variables["invoice_request_id"] = "1001"
+		variables["amount"] = "125.00"
+		variables["currency"] = "CNY"
+	}
 	for key, value := range input.Variables {
 		variables[key] = value
 	}
@@ -1028,6 +1035,7 @@ var notificationEmailEventOrder = []string{
 	NotificationEmailEventSubscriptionExpiryReminder,
 	NotificationEmailEventBalanceLow,
 	NotificationEmailEventBalanceRechargeSuccess,
+	NotificationEmailEventInvoiceRequestSubmitted,
 	NotificationEmailEventAccountQuotaAlert,
 	NotificationEmailEventContentModerationViolation,
 	NotificationEmailEventContentModerationDisabled,
@@ -1092,6 +1100,14 @@ var notificationEmailEventDefinitions = map[string]NotificationEmailEventInfo{
 		Category:     "billing",
 		Optional:     false,
 		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...), "recharge_amount", "current_balance", "order_id"),
+	},
+	NotificationEmailEventInvoiceRequestSubmitted: {
+		Event:        NotificationEmailEventInvoiceRequestSubmitted,
+		Label:        "Invoice request submitted",
+		Description:  "Reminds administrators to review a newly submitted invoice request.",
+		Category:     "admin",
+		Optional:     false,
+		Placeholders: []string{"site_name", "invoice_request_id", "amount", "currency"},
 	},
 	NotificationEmailEventAccountQuotaAlert: {
 		Event:       NotificationEmailEventAccountQuotaAlert,
@@ -1290,6 +1306,22 @@ var notificationEmailOfficialTemplates = map[string]map[string]notificationEmail
 <p>您的余额充值 <strong>${{recharge_amount}}</strong> 已完成。</p>
 <p>当前余额：<strong>${{current_balance}}</strong></p>
 			<p>订单号：{{order_id}}</p>`),
+		},
+	},
+	NotificationEmailEventInvoiceRequestSubmitted: {
+		notificationEmailDefaultLocale: {
+			Subject: "[{{site_name}}] Invoice request awaiting review",
+			HTML: notificationEmailCard("#2563eb", "Invoice request awaiting review", `
+<p>Request ID: <strong>{{invoice_request_id}}</strong></p>
+<p>Requested amount: {{amount}} {{currency}}</p>
+<p>Please review this request in the admin dashboard.</p>`),
+		},
+		notificationEmailLocaleChinese: {
+			Subject: "[{{site_name}}] 有新的开票申请待处理",
+			HTML: notificationEmailCard("#2563eb", "开票申请待处理", `
+<p>申请编号：<strong>{{invoice_request_id}}</strong></p>
+<p>申请金额：{{amount}} {{currency}}</p>
+<p>请前往管理后台处理此申请。</p>`),
 		},
 	},
 	NotificationEmailEventAccountQuotaAlert: {

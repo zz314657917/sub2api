@@ -199,6 +199,7 @@ type PaymentService struct {
 	affiliateService         *AffiliateService
 	membershipSvc            *MembershipService
 	systemTicketSvc          *SystemTicketService
+	ticketSvc                *TicketService
 	welfareService           *WelfareService
 	groupBuySvc              groupBuyFulfillmentService
 	notificationEmailService *NotificationEmailService

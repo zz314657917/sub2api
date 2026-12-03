@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -95,16 +96,26 @@ func (r *ticketRepository) CreateTicketForUserByAdmin(ctx context.Context, userI
 }
 
 func (r *ticketRepository) createTicketWithMessage(ctx context.Context, userID int64, title string, senderType string, senderUserID *int64, content string) (*service.SupportTicket, error) {
+	if tx := dbent.TxFromContext(ctx); tx != nil {
+		return insertTicketWithMessage(ctx, tx.Client(), userID, title, senderType, senderUserID, content)
+	}
+
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
+	defer tx.Rollback()
+	ticket, err := insertTicketWithMessage(ctx, tx, userID, title, senderType, senderUserID, content)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return ticket, nil
+}
 
+func insertTicketWithMessage(ctx context.Context, exec sqlExecutor, userID int64, title string, senderType string, senderUserID *int64, content string) (*service.SupportTicket, error) {
 	status := service.TicketStatusPendingAdmin
 	userUnread := 0
 	adminUnread := 1
@@ -123,13 +134,10 @@ func (r *ticketRepository) createTicketWithMessage(ctx context.Context, userID i
 			user_unread_count, admin_unread_count, created_at, updated_at, closed_at
 	`
 	var ticket service.SupportTicket
-	if err = scanSingleRow(ctx, tx, query, []any{userID, title, status, service.TicketTypeSupport, previewTicketMessage(content), userUnread, adminUnread}, ticketScanDest(&ticket)...); err != nil {
+	if err := scanSingleRow(ctx, exec, query, []any{userID, title, status, service.TicketTypeSupport, previewTicketMessage(content), userUnread, adminUnread}, ticketScanDest(&ticket)...); err != nil {
 		return nil, err
 	}
-	if _, err = insertTicketMessage(ctx, tx, ticket.ID, senderType, senderUserID, content); err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(); err != nil {
+	if _, err := insertTicketMessage(ctx, exec, ticket.ID, senderType, senderUserID, content); err != nil {
 		return nil, err
 	}
 	return &ticket, nil

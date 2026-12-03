@@ -1062,11 +1062,13 @@ func ProvidePaymentService(
 	affiliateService *AffiliateService,
 	welfareService *WelfareService,
 	systemTicketSvc *SystemTicketService,
+	ticketSvc *TicketService,
 	membershipSvc *MembershipService,
 	notificationEmailService *NotificationEmailService,
 ) *PaymentService {
 	svc := NewPaymentService(entClient, registry, loadBalancer, redeemService, subscriptionSvc, configService, userRepo, groupRepo, affiliateService, membershipSvc)
 	svc.SetWelfareService(welfareService)
+	svc.ticketSvc = ticketSvc
 	svc.SetSystemTicketService(systemTicketSvc)
 	svc.SetNotificationEmailService(notificationEmailService)
 	return svc

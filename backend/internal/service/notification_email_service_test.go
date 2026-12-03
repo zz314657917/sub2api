@@ -158,6 +158,44 @@ func TestNotificationEmailAdditionalEventsAreListedAndPreviewable(t *testing.T) 
 	}
 }
 
+func TestNotificationEmailInvoiceRequestSubmittedPreview(t *testing.T) {
+	ctx := context.Background()
+	svc := NewNotificationEmailService(newNotificationEmailMemorySettingRepo(), nil)
+	event := NotificationEmailEventInvoiceRequestSubmitted
+	require.Equal(t, "invoice.request_submitted", event)
+	var info NotificationEmailEventInfo
+	for _, item := range svc.ListEventInfos() {
+		if item.Event == event {
+			info = item
+			break
+		}
+	}
+	require.Equal(t, "admin", info.Category)
+	require.False(t, info.Optional)
+	require.ElementsMatch(t, []string{"site_name", "invoice_request_id", "amount", "currency"}, info.Placeholders)
+
+	for _, tc := range []struct{ locale, subject, action string }{
+		{"zh", "开票申请待处理", "请前往管理后台处理"},
+		{"en", "Invoice request awaiting review", "Please review this request in the admin dashboard"},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			input := NotificationEmailPreviewInput{Event: event, Locale: tc.locale}
+			preview, err := svc.PreviewTemplate(ctx, input)
+			require.NoError(t, err)
+			require.Contains(t, preview.Subject, tc.subject)
+			require.Contains(t, preview.HTML, tc.action)
+			require.Contains(t, preview.HTML, "1001")
+			require.Contains(t, preview.HTML, "125.00 CNY")
+
+			input.Variables = map[string]string{"invoice_request_id": "REQ<42>", "amount": "87.50", "currency": "USD"}
+			preview, err = svc.PreviewTemplate(ctx, input)
+			require.NoError(t, err)
+			require.Contains(t, preview.HTML, "REQ&lt;42&gt;")
+			require.Contains(t, preview.HTML, "87.50 USD")
+		})
+	}
+}
+
 func TestOpsScheduledReportTemplateExposesEditableSummaryMetrics(t *testing.T) {
 	ctx := context.Background()
 	svc := NewNotificationEmailService(newNotificationEmailMemorySettingRepo(), nil)
@@ -432,6 +470,30 @@ func TestNotificationEmailSendDeduplicatesSubscriptionExpiryReminder(t *testing.
 
 	require.NoError(t, svc.Send(ctx, input))
 	require.Equal(t, int64(1), smtpServer.messageCount())
+}
+
+func TestNotificationEmailSendDeduplicatesInvoiceRequestSubmitted(t *testing.T) {
+	ctx := context.Background()
+	repo := newNotificationEmailMemorySettingRepo()
+	smtpServer := startNotificationEmailTestSMTPServer(t)
+	require.NoError(t, repo.SetMultiple(ctx, smtpServer.settings()))
+	svc := NewNotificationEmailService(repo, NewEmailService(repo, nil))
+
+	send := func(requestID string) {
+		t.Helper()
+		require.NoError(t, svc.Send(ctx, NotificationEmailSendInput{
+			Event:          NotificationEmailEventInvoiceRequestSubmitted,
+			RecipientEmail: "admin@example.com",
+			SourceType:     "invoice_request",
+			SourceID:       requestID,
+			Variables:      map[string]string{"invoice_request_id": requestID, "amount": "87.50", "currency": "USD"},
+		}))
+	}
+	send("42")
+	send("42")
+	require.Equal(t, int64(1), smtpServer.messageCount())
+	send("43")
+	require.Equal(t, int64(2), smtpServer.messageCount())
 }
 
 func TestNotificationEmailSendRespectsLegacyDeliveryKey(t *testing.T) {

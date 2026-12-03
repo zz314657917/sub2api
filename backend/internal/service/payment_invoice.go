@@ -199,8 +199,16 @@ func (s *PaymentService) CreateInvoiceRequest(ctx context.Context, input Invoice
 			})
 	}
 
+	if s.ticketSvc == nil {
+		return nil, fmt.Errorf("invoice ticket service is unavailable")
+	}
+	tx, err := s.entClient.Tx(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin invoice request: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	now := s.nowTime()
-	req, err := s.entClient.InvoiceRequest.Create().
+	req, err := tx.InvoiceRequest.Create().
 		SetUserID(input.UserID).
 		SetAmount(amount).
 		SetCurrency(defaultInvoiceCurrency).
@@ -215,11 +223,42 @@ func (s *PaymentService) CreateInvoiceRequest(ctx context.Context, input Invoice
 	if err != nil {
 		return nil, fmt.Errorf("create invoice request: %w", err)
 	}
+	_, err = s.ticketSvc.CreateUserTicket(dbent.NewTxContext(ctx, tx), req.UserID, CreateTicketInput{
+		Title:   fmt.Sprintf("开票申请 #%d", req.ID),
+		Content: fmt.Sprintf("已提交开票申请 #%d，金额 %.2f %s。请管理员前往后台开票申请列表处理。", req.ID, req.Amount, req.Currency),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create invoice request ticket: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit invoice request: %w", err)
+	}
 	view := invoiceRequestView(req)
-	// Keep an explicit admin-visible audit signal for newly submitted requests.
-	// The admin console can surface this log through the existing operations log.
 	slog.InfoContext(ctx, "new invoice request submitted", "invoice_request_id", view.ID, "user_id", view.UserID, "amount", view.Amount, "currency", view.Currency)
+	if err := s.emailInvoiceRequestToAdmin(ctx, view); err != nil {
+		slog.WarnContext(ctx, "invoice request admin email not delivered", "invoice_request_id", view.ID, "error", err)
+	}
 	return &view, nil
+}
+
+func (s *PaymentService) emailInvoiceRequestToAdmin(ctx context.Context, invoice InvoiceRequestView) error {
+	if s.notificationEmailService == nil || s.userRepo == nil {
+		return fmt.Errorf("admin email notifications unavailable")
+	}
+	admin, err := s.userRepo.GetFirstAdmin(ctx)
+	if err != nil {
+		return err
+	}
+	if admin == nil || strings.TrimSpace(admin.Email) == "" {
+		return fmt.Errorf("no active administrator email")
+	}
+	id := fmt.Sprint(invoice.ID)
+	return s.notificationEmailService.Send(ctx, NotificationEmailSendInput{
+		Event:          NotificationEmailEventInvoiceRequestSubmitted,
+		RecipientEmail: admin.Email, RecipientName: admin.Username, UserID: admin.ID,
+		SourceType: "invoice_request", SourceID: id,
+		Variables: map[string]string{"invoice_request_id": id, "amount": fmt.Sprintf("%.2f", invoice.Amount), "currency": invoice.Currency},
+	})
 }
 
 func (s *PaymentService) AdminListInvoiceRequests(ctx context.Context, params InvoiceRequestListParams) ([]InvoiceRequestView, int, error) {
