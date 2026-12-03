@@ -177,6 +177,7 @@ export default {
       submitSuccess: 'Invoice request submitted',
       requestId: 'Request ID',
       detailTitle: 'Invoice Request Detail',
+      copyInfo: 'Copy invoice details',
       approve: 'Approve',
       reject: 'Reject',
       issue: 'Upload Invoice',

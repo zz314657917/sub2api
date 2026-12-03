@@ -66,6 +66,10 @@
                       <Icon name="eye" size="sm" />
                       {{ t('common.view') }}
                     </button>
+                    <button type="button" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-dark-600" @click="copyInvoiceInfo(item)">
+                      <Icon name="copy" size="sm" />
+                      {{ t('payment.invoices.copyInfo') }}
+                    </button>
                     <button v-if="item.status === 'pending'" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#a9583e] hover:bg-[#f3e7df] dark:text-[#f0b89e] dark:hover:bg-[#cc785c]/12" @click="approveInvoice(item)">
                       <Icon name="check" size="sm" />
                       {{ t('payment.invoices.approve') }}
@@ -112,6 +116,12 @@
         <InfoRow :label="t('payment.invoices.issuedAt')" :value="detailTarget.issued_at ? formatDateTime(detailTarget.issued_at) : '-'" />
         <InfoRow v-if="detailTarget.downloaded_at" :label="t('payment.invoices.downloadedAt')" :value="formatDateTime(detailTarget.downloaded_at)" />
       </div>
+      <template #footer>
+        <button v-if="detailTarget" type="button" class="btn btn-secondary" @click="copyInvoiceInfo(detailTarget)">
+          <Icon name="copy" size="sm" />
+          {{ t('payment.invoices.copyInfo') }}
+        </button>
+      </template>
     </BaseDialog>
 
     <BaseDialog :show="!!rejectTarget" :title="t('payment.invoices.reject')" @close="rejectTarget = null">
@@ -163,6 +173,7 @@ import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { adminPaymentAPI } from '@/api/admin/payment'
 import { useAppStore } from '@/stores/app'
+import { useClipboard } from '@/composables/useClipboard'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { formatOrderDateTime } from '@/components/payment/orderUtils'
 import { formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
@@ -229,6 +240,20 @@ async function loadInvoices() {
 
 function handlePageChange(page: number) { pagination.page = page; loadInvoices() }
 function handlePageSizeChange(size: number) { pagination.page_size = size; pagination.page = 1; loadInvoices() }
+
+const { copyToClipboard } = useClipboard()
+
+function copyInvoiceInfo(item: InvoiceRequest) {
+  const lines = [
+    `${t('payment.invoices.requestId')}: #${item.id}`,
+    `${t('payment.invoices.title')}: ${item.title}`,
+    `${t('payment.invoices.taxNumber')}: ${item.tax_number}`,
+    `${t('payment.invoices.type')}: ${invoiceTypeLabel(item.invoice_type)}`,
+    `${t('payment.invoices.amount')}: ${item.amount.toFixed(2)} ${normalizePaymentCurrency(item.currency)}`,
+  ]
+  if (item.remark?.trim()) lines.push(`${t('payment.invoices.remark')}: ${item.remark.trim()}`)
+  return copyToClipboard(lines.join('\n'))
+}
 
 async function openDetail(item: InvoiceRequest) {
   detailTarget.value = item

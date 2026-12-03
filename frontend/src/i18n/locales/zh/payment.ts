@@ -177,6 +177,7 @@ export default {
       submitSuccess: '开票申请已提交',
       requestId: '申请 ID',
       detailTitle: '开票申请详情',
+      copyInfo: '复制开票信息',
       approve: '通过',
       reject: '驳回',
       issue: '上传发票',

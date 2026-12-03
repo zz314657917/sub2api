@@ -26,6 +26,9 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
+const copyToClipboard = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copyToClipboard }) }))
+
 vi.mock('@/api/admin/payment', () => ({
   adminPaymentAPI,
   default: adminPaymentAPI,
@@ -144,6 +147,26 @@ describe('AdminInvoiceRequestsView', () => {
     expect(wrapper.findAll('button').some(button => button.text().includes('payment.invoices.approve'))).toBe(true)
     expect(wrapper.findAll('button').some(button => button.text().includes('payment.invoices.reject'))).toBe(true)
     expect(wrapper.findAll('button').some(button => button.text().includes('payment.invoices.issue'))).toBe(true)
+  })
+
+  it('copies only accounting details from the list and detail dialog', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const lines = [
+      'payment.invoices.requestId: #11',
+      'payment.invoices.title: 北京示例科技有限公司',
+      'payment.invoices.taxNumber: 91110000TEST',
+      'payment.invoices.type: payment.invoices.types.vat_general',
+      'payment.invoices.amount: 260.00 CNY',
+    ]
+    await wrapper.findAll('tr button').find(b => b.text() === 'payment.invoices.copyInfo')!.trigger('click')
+    expect(copyToClipboard).toHaveBeenLastCalledWith([...lines, 'payment.invoices.remark: 项目报销'].join('\n'))
+
+    adminPaymentAPI.getInvoice.mockResolvedValue({ data: invoice({ remark: '', admin_note: '内部备注' }) })
+    await wrapper.findAll('tr button').find(b => b.text() === 'common.view')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('.dialog button').trigger('click')
+    expect(copyToClipboard).toHaveBeenLastCalledWith(lines.join('\n'))
   })
 
   it('approves a pending invoice request', async () => {
