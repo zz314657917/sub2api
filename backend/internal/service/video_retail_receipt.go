@@ -31,8 +31,10 @@ type VideoRetailUsage struct {
 }
 
 // ArkVideoReceiptReader returns only evidence from the original billing transaction.
+// A charged task must also match its linked usage log. Only a pending terminal
+// task may look up the transaction by its billing ID without a log link.
 type ArkVideoReceiptReader interface {
-	ReadArkVideoDebit(ctx context.Context, usageID, userID, keyID, accountID int64, billingID string) (amount string, tokens int, err error)
+	ReadArkVideoDebit(ctx context.Context, usageID *int64, userID, keyID, accountID int64, billingID string) (amount string, tokens int, err error)
 }
 
 func (s *OpenAIGatewayService) VideoRetailReceipt(ctx context.Context, ledger GlobalAIOPCV2Ledger, key *APIKey, provider, id string) (VideoRetailReceipt, error) {
@@ -53,15 +55,24 @@ func (s *OpenAIGatewayService) VideoRetailReceipt(ctx context.Context, ledger Gl
 			return r, err
 		}
 		switch t.BillingStatus {
-		case OpenAIVideoTaskBillingPending, OpenAIVideoTaskBillingReserved:
+		case OpenAIVideoTaskBillingReserved:
 			r.BillingStatus = "pending"
 		case OpenAIVideoTaskBillingFailedNoCost, OpenAIVideoTaskBillingReservationFailed:
 			r.setCost("no_charge", "0")
 		case OpenAIVideoTaskBillingRefunded:
 			r.setCost("refunded", "0")
-		case OpenAIVideoTaskBillingCharged:
-			if t.UsageLogID == nil || *t.UsageLogID <= 0 {
-				break
+		case OpenAIVideoTaskBillingPending, OpenAIVideoTaskBillingCharged:
+			var usageID *int64
+			if t.BillingStatus == OpenAIVideoTaskBillingPending {
+				r.BillingStatus = "pending"
+				if t.Status != "succeeded" {
+					break
+				}
+			} else {
+				usageID = t.UsageLogID
+				if usageID == nil || *usageID <= 0 {
+					break
+				}
 			}
 			o, err := readSeedanceObservation(t.LastStatusResponse, t.TaskID)
 			if err != nil || o.Status != "succeeded" || o.Usage.CompletionTokens == nil {
@@ -71,7 +82,7 @@ func (s *OpenAIGatewayService) VideoRetailReceipt(ctx context.Context, ledger Gl
 			if !ok {
 				return r, errors.New("Ark receipt storage unavailable")
 			}
-			amount, tokens, err := repo.ReadArkVideoDebit(ctx, *t.UsageLogID, t.UserID, t.APIKeyID, t.AccountID, seedanceBillingID(t.TaskID))
+			amount, tokens, err := repo.ReadArkVideoDebit(ctx, usageID, t.UserID, t.APIKeyID, t.AccountID, seedanceBillingID(t.TaskID))
 			if errors.Is(err, sql.ErrNoRows) {
 				break
 			}

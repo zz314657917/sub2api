@@ -53,6 +53,8 @@ func (r *seedanceLedgerStore) UpdateStatus(_ context.Context, in *OpenAIVideoTas
 		}
 		if r.leases[in.SettlementRequestID] {
 			r.task.BillingStatus = OpenAIVideoTaskBillingCharged
+			logID := int64(1)
+			r.task.UsageLogID = &logID
 		}
 	} else if r.task.CompletedAt == nil {
 		now := time.Now()
@@ -130,6 +132,61 @@ func TestSeedanceLedgerOwnership(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestSeedanceLedgerResolveBoundDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*APIKey, *OpenAIVideoTask)
+		allow  bool
+	}{
+		{"unlisted default", nil, true},
+		{"enabled default", func(k *APIKey, _ *OpenAIVideoTask) {
+			k.MultiGroupRoutes = append(k.MultiGroupRoutes, domain.APIKeyMultiGroupRoute{GroupID: k.Group.ID, Enabled: true})
+		}, true},
+		{"disabled default route", func(k *APIKey, _ *OpenAIVideoTask) {
+			k.MultiGroupRoutes = append(k.MultiGroupRoutes, domain.APIKeyMultiGroupRoute{GroupID: k.Group.ID})
+		}, false},
+		{"text only default route", func(k *APIKey, _ *OpenAIVideoTask) {
+			k.MultiGroupRoutes = append(k.MultiGroupRoutes, domain.APIKeyMultiGroupRoute{GroupID: k.Group.ID, Enabled: true, TextOnly: true})
+		}, false},
+		{"unavailable", func(k *APIKey, _ *OpenAIVideoTask) { k.UnavailableRouteGroupIDs = map[int64]struct{}{k.Group.ID: {}} }, false},
+		{"inactive", func(k *APIKey, _ *OpenAIVideoTask) { k.Group.Status = StatusDisabled }, false},
+		{"model revoked", func(k *APIKey, _ *OpenAIVideoTask) { k.Group.ModelMatchPatterns = []string{"new-model"} }, false},
+		{"empty model policy", func(k *APIKey, _ *OpenAIVideoTask) { k.Group.ModelMatchPatterns = nil }, false},
+		{"wrong scope", func(k *APIKey, _ *OpenAIVideoTask) { k.Group.RoutingScope = GroupRoutingScopeInference }, false},
+		{"wrong platform", func(k *APIKey, _ *OpenAIVideoTask) { k.Group.Platform = PlatformAnthropic }, false},
+		{"membership revoked", func(k *APIKey, _ *OpenAIVideoTask) { k.Group.IsExclusive = true }, false},
+		{"different owner", func(_ *APIKey, task *OpenAIVideoTask) { task.UserID++ }, false},
+		{"different key", func(_ *APIKey, task *OpenAIVideoTask) { task.APIKeyID++ }, false},
+		{"missing binding", func(_ *APIKey, task *OpenAIVideoTask) { task.GroupID = nil }, false},
+		{"legacy empty model policy", func(k *APIKey, _ *OpenAIVideoTask) { k.MultiGroupRoutes, k.Group.ModelMatchPatterns = nil, nil }, true},
+		{"legacy model revoked", func(k *APIKey, _ *OpenAIVideoTask) {
+			k.MultiGroupRoutes, k.Group.ModelMatchPatterns = nil, []string{"new-model"}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, r, in := seedanceLedgerSetup()
+			k := in.APIKey
+			g := k.Group
+			g.Hydrated, g.Platform, g.Status, g.RoutingScope = true, PlatformOpenAI, StatusActive, GroupRoutingScopeVideo
+			g.ModelMatchPatterns = []string{"video-*"}
+			k.MultiGroupRoutes = []domain.APIKeyMultiGroupRoute{{GroupID: 12, Enabled: true}}
+			if tc.change != nil {
+				tc.change(k, &r.task)
+			}
+			bound, effective, err := s.ResolveOwnedSeedanceTask(context.Background(), in.TaskID, k, in.User)
+			if !tc.allow {
+				require.ErrorIs(t, err, ErrSeedanceTaskNotFound)
+				require.Nil(t, effective)
+				require.Nil(t, bound)
+				return
+			}
+			require.NoError(t, err)
+			require.Same(t, k, effective)
+			require.Equal(t, r.task.AccountID, bound.AccountID)
+		})
+	}
+}
+
 func TestSeedanceLedgerResolveOnlyAuthorizedBoundRoute(t *testing.T) {
 	s, _, in := seedanceLedgerSetup()
 	g := in.APIKey.Group
@@ -188,9 +245,15 @@ func TestSeedanceLedgerConcurrentSuccess(t *testing.T) {
 		}(i)
 	}
 	close(barrier)
+	delivered := 0
 	for i := 0; i < n; i++ {
-		require.NoError(t, <-errs)
+		if err := <-errs; err == nil {
+			delivered++
+		} else {
+			require.ErrorIs(t, err, ErrSeedanceSettlementPending)
+		}
 	}
+	require.Positive(t, delivered)
 	require.Len(t, r.commands, 1)
 	cmd := r.commands[0]
 	o, err := readSeedanceObservation(r.task.LastStatusResponse, in.TaskID)
@@ -218,7 +281,7 @@ func TestSeedanceLedgerNonSuccessAndInvalidUsage(t *testing.T) {
 			if status == "failed" || status == "cancelled" || status == "expired" {
 				require.Equal(t, OpenAIVideoTaskBillingFailedNoCost, r.task.BillingStatus)
 				in.StatusBody = []byte(`{"id":"task-1","status":"succeeded","usage":{"completion_tokens":99}}`)
-				require.NoError(t, s.SettleSeedanceTask(context.Background(), in))
+				require.Error(t, s.SettleSeedanceTask(context.Background(), in))
 				require.Empty(t, r.commands)
 			}
 		})
@@ -319,6 +382,29 @@ func TestSeedanceLockedReconciliationAfterRestart(t *testing.T) {
 			require.Equal(t, log.ActualCost, store.commands[0].BalanceCost)
 		})
 	}
+}
+
+func TestSeedancePendingLeaseWithholdsSuccess(t *testing.T) {
+	s, store, in := seedanceLedgerSetup()
+	store.leases[seedanceBillingID(in.TaskID)] = false
+	in.StatusBody = []byte(`{"id":"task-1","status":"succeeded","usage":{"completion_tokens":125}}`)
+	require.ErrorIs(t, s.SettleSeedanceTask(context.Background(), in), ErrSeedanceSettlementPending)
+	require.Empty(t, store.commands)
+	store.leases[seedanceBillingID(in.TaskID)] = true
+	require.NoError(t, s.SettleSeedanceTask(context.Background(), in))
+	require.Empty(t, store.commands)
+	store.task.UsageLogID = nil
+	require.ErrorIs(t, s.SettleSeedanceTask(context.Background(), in), ErrSeedanceSettlementPending)
+}
+
+func TestSeedanceLockedQuoteSurvivesDeletedChannel(t *testing.T) {
+	store, in, _ := seedanceLockedFixture(t, false, 0.002, 2)
+	store.task.ChannelID = 0 // ON DELETE SET NULL
+	in.APIKey.Group.ModelPricing = nil
+	in.StatusBody = []byte(`{"id":"task-1","status":"succeeded","usage":{"completion_tokens":1000}}`)
+	require.NoError(t, seedanceLedgerInstance(store).SettleSeedanceTask(context.Background(), in))
+	require.Len(t, store.commands, 1)
+	require.Equal(t, 4.0, store.commands[0].BalanceCost)
 }
 
 func TestSeedanceLockedRejectCorruptQuotes(t *testing.T) {

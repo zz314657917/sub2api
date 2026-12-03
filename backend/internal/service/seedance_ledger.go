@@ -69,13 +69,20 @@ func (s *OpenAIGatewayService) ResolveOwnedSeedanceTask(ctx context.Context, tas
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(key.MultiGroupRoutes) == 0 || t.GroupID == nil {
-		if !seedanceOwned(t, taskKey, key, user) {
+	if t.GroupID == nil {
+		return nil, nil, ErrSeedanceTaskNotFound
+	}
+	id := *t.GroupID
+	if key.GroupID != nil && *key.GroupID == id {
+		// Only the original default group may use the same fallback as POST.
+		if !key.canFallbackToDefaultGroup(retailArkPath, "", t.Model, false) || key.Group.Platform != PlatformOpenAI || (!key.Group.IsSubscriptionType() && !user.CanBindGroup(id, key.Group.IsExclusive)) {
 			return nil, nil, ErrSeedanceTaskNotFound
 		}
 		return t, key, nil
 	}
-	id := *t.GroupID
+	if key.PinnedAccountID > 0 {
+		return nil, nil, ErrSeedanceTaskNotFound
+	}
 	g := key.routeGroupsByID()[id]
 	if g == nil || !g.IsActive() || g.Platform != PlatformOpenAI || key.IsRouteGroupUnavailable(id) || !apiKeyRouteMatchesGroupScope(g, GroupRoutingScopeVideo) || (!g.IsSubscriptionType() && !user.CanBindGroup(id, g.IsExclusive)) {
 		return nil, nil, ErrSeedanceTaskNotFound
@@ -86,11 +93,9 @@ func (s *OpenAIGatewayService) ResolveOwnedSeedanceTask(ctx context.Context, tas
 		}
 		clone := *key
 		clone.GroupID, clone.Group = &id, g
-		if key.GroupID == nil || *key.GroupID != id {
-			u := *user
-			u.UserGroupRPMOverrideGroupID, u.UserGroupRPMOverride = 0, nil
-			clone.User = &u
-		}
+		u := *user
+		u.UserGroupRPMOverrideGroupID, u.UserGroupRPMOverride = 0, nil
+		clone.User = &u
 		return t, &clone, nil
 	}
 	return nil, nil, ErrSeedanceTaskNotFound
@@ -160,7 +165,8 @@ func readSeedanceTaskQuote(t *OpenAIVideoTask) (*SeedanceQuote, error) {
 			return nil, fmt.Errorf("missing seedance quote field %s", name)
 		}
 	}
-	if snap.TaskID != t.TaskID || snap.ChannelID != t.ChannelID || snap.SKU != t.BillingModel || t.Model != t.OriginalModel {
+	// Deleting a channel clears the task FK, not the immutable creation quote.
+	if snap.TaskID != t.TaskID || snap.ChannelID < 0 || (t.ChannelID != 0 && snap.ChannelID != t.ChannelID) || snap.SKU != t.BillingModel || t.Model != t.OriginalModel {
 		return nil, errors.New("seedance quote task mismatch")
 	}
 	if err := snap.checkTaskBinding(t.UserID, t.APIKeyID, t.AccountID, t.GroupID, t.Model, t.UpstreamModel); err != nil {
@@ -225,6 +231,21 @@ func readSeedanceObservation(body []byte, taskKey string) (seedanceObservation, 
 	return o, nil
 }
 
+var ErrSeedanceSettlementPending = errors.New("seedance settlement not yet confirmed")
+
+func (s *OpenAIGatewayService) checkSeedanceDelivery(t *OpenAIVideoTask, observed string) error {
+	if observed != "succeeded" {
+		return nil
+	}
+	if t == nil || t.Status != "succeeded" || t.BillingStatus == OpenAIVideoTaskBillingFailedNoCost {
+		return errors.New("inconsistent seedance success observation")
+	}
+	if (s.cfg == nil || s.cfg.RunMode != config.RunModeSimple) && (t.BillingStatus != OpenAIVideoTaskBillingCharged || t.UsageLogID == nil || *t.UsageLogID <= 0) {
+		return ErrSeedanceSettlementPending
+	}
+	return nil
+}
+
 func (s *OpenAIGatewayService) SettleSeedanceTask(ctx context.Context, in *OpenAIVideoTaskSettleInput) error {
 	if in == nil {
 		return ErrSeedanceTaskNotFound
@@ -236,12 +257,13 @@ func (s *OpenAIGatewayService) SettleSeedanceTask(ctx context.Context, in *OpenA
 	if in.Account == nil || in.Account.ID != t.AccountID {
 		return ErrSeedanceTaskNotFound
 	}
-	if t.BillingStatus == OpenAIVideoTaskBillingCharged || t.BillingStatus == OpenAIVideoTaskBillingFailedNoCost {
-		return nil
-	}
 	o, err := readSeedanceObservation(in.StatusBody, t.TaskID)
 	if err != nil {
 		return err
+	}
+	observed := o.Status
+	if t.BillingStatus == OpenAIVideoTaskBillingCharged || t.BillingStatus == OpenAIVideoTaskBillingFailedNoCost {
+		return s.checkSeedanceDelivery(t, observed)
 	}
 	if t.CompletedAt == nil {
 		billingStatus := OpenAIVideoTaskBillingPending
@@ -266,7 +288,7 @@ func (s *OpenAIGatewayService) SettleSeedanceTask(ctx context.Context, in *OpenA
 		return ErrSeedanceTaskNotFound
 	}
 	if t.Status != "succeeded" || t.BillingStatus != OpenAIVideoTaskBillingPending {
-		return nil
+		return s.checkSeedanceDelivery(t, observed)
 	}
 	o, err = readSeedanceObservation(t.LastStatusResponse, t.TaskID)
 	if err != nil {
@@ -307,8 +329,11 @@ func (s *OpenAIGatewayService) SettleSeedanceTask(ctx context.Context, in *OpenA
 	if err != nil {
 		return err
 	}
-	_, err = s.openaiVideoTaskRepo.UpdateStatus(ctx, &OpenAIVideoTaskStatusUpdate{Provider: OpenAIVideoTaskProviderArk, TaskID: in.TaskID, SettlementRequestID: requestID})
-	return err
+	t, err = s.openaiVideoTaskRepo.UpdateStatus(ctx, &OpenAIVideoTaskStatusUpdate{Provider: OpenAIVideoTaskProviderArk, TaskID: in.TaskID, SettlementRequestID: requestID})
+	if err != nil {
+		return err
+	}
+	return s.checkSeedanceDelivery(t, observed)
 }
 
 // Select a real output-token rate, not an implicit zero or a video-second price.

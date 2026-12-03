@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -73,6 +74,10 @@ func (h *OpenAIGatewayHandler) GlobalAIOPCV2Tasks(c *gin.Context) {
 			return
 		}
 		if bound == nil {
+			if h.cfg != nil && h.cfg.RunMode == config.RunModeSimple {
+				h.errorResponse(c, http.StatusForbidden, "permission_error", "Simple mode does not support creating paid V2 video tasks")
+				return
+			}
 			if key, ok = h.resolveAPIKeyForModelRequest(c, key, info.Model, false); !ok {
 				return
 			}

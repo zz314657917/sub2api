@@ -14,10 +14,10 @@ import (
 
 type retailBilling struct {
 	UsageBillingRepository // Any accidental Apply panics.
-	read                   func(int64, int64, int64, int64, string) (string, int, error)
+	read                   func(*int64, int64, int64, int64, string) (string, int, error)
 }
 
-func (r retailBilling) ReadArkVideoDebit(_ context.Context, usage, u, k, a int64, id string) (string, int, error) {
+func (r retailBilling) ReadArkVideoDebit(_ context.Context, usage *int64, u, k, a int64, id string) (string, int, error) {
 	return r.read(usage, u, k, a, id)
 }
 
@@ -98,8 +98,9 @@ func TestVideoRetailArkOriginalKeyAndDebitEvidence(t *testing.T) {
 		{"storage fault", "", "unavailable", 0, errors.New("database")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s.usageBillingRepo = retailBilling{read: func(log, user, k, account int64, id string) (string, int, error) {
-				require.Equal(t, []int64{81, 2, 3, 9}, []int64{log, user, k, account})
+			s.usageBillingRepo = retailBilling{read: func(log *int64, user, k, account int64, id string) (string, int, error) {
+				require.NotNil(t, log)
+				require.Equal(t, []int64{81, 2, 3, 9}, []int64{*log, user, k, account})
 				require.Equal(t, "seedance:task-1", id)
 				return tc.price, tc.tokens, tc.err
 			}}
@@ -135,6 +136,69 @@ func TestVideoRetailArkOriginalKeyAndDebitEvidence(t *testing.T) {
 	_, err = s.VideoRetailReceipt(context.Background(), nil, key, "3zapi", " task-1")
 	require.ErrorIs(t, err, ErrVideoRetailTaskNotFound)
 	require.Empty(t, store.commands)
+}
+
+func TestVideoRetailArkPendingReceipt(t *testing.T) {
+	const success = `{"id":"task-1","status":"succeeded","usage":{"completion_tokens":100}}`
+	zeroID := int64(0)
+	for _, tc := range []struct {
+		name, billing, state, observation string
+		usageID                           *int64
+		lookup                            bool
+		amount                            string
+		tokens                            int
+		err                               error
+		want                              string
+	}{
+		{"applied but unlinked", "pending", "succeeded", success, nil, true, "2.34000000", 100, nil, "settled"},
+		{"proven zero", "pending", "succeeded", success, nil, true, "0", 100, nil, "no_charge"},
+		{"missing evidence", "pending", "succeeded", success, nil, true, "", 0, sql.ErrNoRows, "pending"},
+		{"different terminal tokens", "pending", "succeeded", success, nil, true, "2.34", 99, nil, "pending"},
+		{"still running", "pending", "running", success, nil, false, "", 0, nil, "pending"},
+		{"reserved", "reserved", "succeeded", success, nil, false, "", 0, nil, "pending"},
+		{"missing terminal tokens", "pending", "succeeded", `{"id":"task-1","status":"succeeded"}`, nil, false, "", 0, nil, "pending"},
+		{"charged without link", "charged", "succeeded", success, nil, false, "", 0, nil, "unavailable"},
+		{"charged invalid link", "charged", "succeeded", success, &zeroID, false, "", 0, nil, "unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, store, in := seedanceLedgerSetup()
+			in.APIKey.User = in.User
+			store.task.Status, store.task.BillingStatus, store.task.UsageLogID = tc.state, tc.billing, tc.usageID
+			store.task.LastStatusResponse = []byte(tc.observation)
+			before := store.task
+			calls := 0
+			s.usageBillingRepo = retailBilling{read: func(log *int64, user, key, account int64, id string) (string, int, error) {
+				require.True(t, tc.lookup)
+				require.Nil(t, log)
+				require.Equal(t, []int64{2, 3, 9}, []int64{user, key, account})
+				require.Equal(t, "seedance:task-1", id)
+				calls++
+				return tc.amount, tc.tokens, tc.err
+			}}
+			for i := 0; i < 2; i++ {
+				r, err := s.VideoRetailReceipt(context.Background(), nil, in.APIKey, "3zapi", "task-1")
+				require.NoError(t, err)
+				require.Equal(t, tc.want, r.BillingStatus)
+				switch tc.want {
+				case "settled", "no_charge":
+					wantAmount := "2.34"
+					if tc.want == "no_charge" {
+						wantAmount = "0"
+					}
+					require.Equal(t, &wantAmount, r.ActualCost)
+					require.Equal(t, &VideoRetailUsage{CompletionTokens: 100}, r.Usage)
+				default:
+					require.Nil(t, r.ActualCost)
+					require.Nil(t, r.Usage)
+				}
+			}
+			if tc.lookup {
+				require.Equal(t, 2, calls)
+			}
+			require.Equal(t, before, store.task)
+			require.Empty(t, store.commands)
+		})
+	}
 }
 
 func TestVideoRetailV2OnlyFinalCharge(t *testing.T) {

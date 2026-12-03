@@ -25,6 +25,18 @@ func (h *OpenAIGatewayHandler) SeedanceTasks(c *gin.Context) {
 		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return
 	}
+	// Path-only routing may have replaced the key's default group. Use the
+	// pre-routing auth snapshot for both model routing and binding checks.
+	if pristine, exists := middleware.APIKeyFirstResponsePristine(c); exists {
+		if pristine.ID != key.ID || pristine.UserID != key.UserID {
+			h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key context")
+			return
+		}
+		key = pristine
+	} else if len(key.MultiGroupRoutes) != 0 {
+		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Missing API key routing context")
+		return
+	}
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok || key.User == nil || subject.UserID != key.UserID || subject.UserID != key.User.ID {
 		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid user context")
@@ -181,6 +193,11 @@ func (h *OpenAIGatewayHandler) SeedanceTasks(c *gin.Context) {
 	if err != nil {
 		log.Warn("seedance.request_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 		if !c.Writer.Written() {
+			if errors.Is(err, service.ErrSeedanceSettlementPending) {
+				c.Header("Retry-After", "2")
+				h.errorResponse(c, http.StatusServiceUnavailable, "api_error", "Settlement pending; retry the same task query")
+				return
+			}
 			h.errorResponse(c, http.StatusBadGateway, "api_error", "Failed to process Seedance task")
 		}
 	}

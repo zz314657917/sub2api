@@ -17,6 +17,10 @@ import (
 	"time"
 )
 
+type localV2BillingCache struct{ service.BillingCache }
+
+func (localV2BillingCache) GetUserBalance(context.Context, int64) (float64, error) { return 100, nil }
+
 // Exercise the real handler, group resolution, scheduler, reservation and GET
 // recovery together. Transport only accepts the local fixture address.
 type localV2HandlerLedger struct{ v2SubmitLedger }
@@ -82,10 +86,10 @@ func TestGlobalAIOPCV2HandlerLocalLifecycle(t *testing.T) {
 		a.Extra[key] = v
 	}
 	repo := &featureSizeHandlerRepo{openAIWSFailoverHandlerAccountRepoStub{accounts: []service.Account{a}}}
-	cfg := &config.Config{RunMode: config.RunModeSimple}
+	cfg := &config.Config{RunMode: config.RunModeStandard}
 	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
 	conc := service.NewConcurrencyService(nil)
-	billing := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg)
+	billing := service.NewBillingCacheService(localV2BillingCache{}, nil, nil, nil, nil, nil, cfg)
 	t.Cleanup(billing.Stop)
 	gateway := service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, nil, cfg, nil, conc, nil, nil, billing, localArkHTTP{server: mock}, &service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil)
 	ledger := &localV2HandlerLedger{v2SubmitLedger{fresh: true}}
@@ -115,9 +119,23 @@ func TestGlobalAIOPCV2HandlerLocalLifecycle(t *testing.T) {
 		require.Zero(t, posts.Load())
 		require.True(t, ledger.fresh)
 	}
+	simpleCfg := *cfg
+	simpleCfg.RunMode = config.RunModeSimple
+	h.cfg = &simpleCfg
 	w := call(k, "POST", "i", body)
+	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Contains(t, w.Body.String(), "Simple mode")
+	require.True(t, ledger.fresh, "simple mode must not reserve")
+	require.Zero(t, posts.Load())
+	require.Zero(t, gets.Load())
+
+	h.cfg = cfg
+	w = call(k, "POST", "i", body)
 	require.Equal(t, 201, w.Code, w.Body.String())
 	require.JSONEq(t, `{"id":"mcp-example","status":"queued"}`, w.Body.String())
+	h.cfg = &simpleCfg
+	w = call(k, "POST", "i", `{"model":"video-test","prompt":"different"}`)
+	require.Equal(t, http.StatusConflict, w.Code)
 	alter := *k
 	alterGroup := *g
 	alterGroup.ID++

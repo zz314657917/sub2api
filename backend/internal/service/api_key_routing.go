@@ -145,13 +145,18 @@ func (k *APIKey) canFallbackToDefaultGroup(path, forcePlatform, requestedModel s
 
 	hasExplicitRoute := false
 	for _, route := range k.MultiGroupRoutes {
-		if !route.Enabled || route.GroupID != k.Group.ID {
+		if route.GroupID != k.Group.ID {
 			continue
 		}
-		if apiKeyRouteMatchesModelRequest(route, k.Group, requestedModel, imageIntent) {
-			return true
+		// A disabled Seedance route is not an unlisted default. Other endpoints
+		// retain their existing fallback behavior for disabled route entries.
+		if !route.Enabled && !IsSeedanceTasksPath(path) {
+			continue
 		}
 		hasExplicitRoute = true
+		if route.Enabled && apiKeyRouteMatchesModelRequest(route, k.Group, requestedModel, imageIntent) {
+			return true
+		}
 	}
 	return !hasExplicitRoute
 }

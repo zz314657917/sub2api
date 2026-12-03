@@ -9,7 +9,7 @@ import (
 
 var _ service.ArkVideoReceiptReader = (*usageBillingRepository)(nil)
 
-func (r *usageBillingRepository) ReadArkVideoDebit(ctx context.Context, usageID, userID, keyID, accountID int64, billingID string) (string, int, error) {
+func (r *usageBillingRepository) ReadArkVideoDebit(ctx context.Context, usageID *int64, userID, keyID, accountID int64, billingID string) (string, int, error) {
 	if r == nil || r.db == nil {
 		return "", 0, errors.New("usage billing repository unavailable")
 	}
@@ -22,7 +22,7 @@ func (r *usageBillingRepository) ReadArkVideoDebit(ctx context.Context, usageID,
  JOIN billing_usage_entries e ON e.usage_log_id = u.id AND e.ledger_key = u.request_id
  JOIN usage_billing_settlement_outbox o ON o.usage_log_id = u.id AND o.request_id = u.request_id AND o.api_key_id = u.api_key_id
  CROSS JOIN LATERAL (SELECT o.payload->'primary' AS p) command
- WHERE u.id=$1 AND u.user_id=$2 AND u.api_key_id=$3 AND u.account_id=$4 AND u.request_id=$5
+ WHERE ($1::bigint IS NULL OR u.id=$1) AND u.user_id=$2 AND u.api_key_id=$3 AND u.account_id=$4 AND u.request_id=$5
  AND u.billing_status='applied' AND u.billing_type=$6 AND u.subscription_id IS NULL AND u.media_type='video'
  AND e.user_id=u.user_id AND e.api_key_id=u.api_key_id AND e.billing_type=u.billing_type AND e.subscription_id IS NULL AND e.applied
  AND e.delta_usd=u.actual_cost AND e.delta_usd>=0 AND u.output_tokens>=0

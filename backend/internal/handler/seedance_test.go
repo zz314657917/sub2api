@@ -109,7 +109,7 @@ func TestSeedanceHandlerLocalArkLifecycle(t *testing.T) {
 	defer ark.Close()
 	groupID := int64(100)
 	price := 0.002
-	group := &service.Group{ID: groupID, Platform: service.PlatformOpenAI, Status: service.StatusActive, RateMultiplier: 1, AllowImageGeneration: true, ModelPricing: []service.ChannelModelPricing{{Models: []string{"ark-seedance-2.0-standard-720p-no-refvideo"}, BillingMode: service.BillingModeToken, OutputPrice: &price}}}
+	group := &service.Group{ID: groupID, Hydrated: true, Platform: service.PlatformOpenAI, Status: service.StatusActive, RateMultiplier: 1, AllowImageGeneration: true, ModelPricing: []service.ChannelModelPricing{{Models: []string{"ark-seedance-2.0-standard-720p-no-refvideo"}, BillingMode: service.BillingModeToken, OutputPrice: &price}}}
 	key := &service.APIKey{ID: 3, UserID: 7, User: &service.User{ID: 7, Status: service.StatusActive}, GroupID: &groupID, Group: group}
 	account := service.Account{ID: 4, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true, GroupIDs: []int64{groupID}, Credentials: map[string]any{"api_key": "local-key", "base_url": ark.URL, "model_mapping": map[string]any{"video-alias": "ep-local"}, "openai_capabilities": []string{"seedance"}}, Extra: map[string]any{"seedance_endpoint_models": map[string]any{"ep-local": "doubao-seedance-2-0-260128"}}}
 	repo := &featureSizeHandlerRepo{openAIWSFailoverHandlerAccountRepoStub{accounts: []service.Account{account}}}
@@ -124,6 +124,7 @@ func TestSeedanceHandlerLocalArkLifecycle(t *testing.T) {
 	gateway.SetOpenAIVideoTaskRepository(tasks)
 	h := &OpenAIGatewayHandler{gatewayService: gateway, billingCacheService: billing, concurrencyHelper: NewConcurrencyHelper(concurrency, SSEPingFormatNone, time.Second), apiKeyService: &service.APIKeyService{}, cfg: cfg}
 	requestBody := body
+	var pristine *service.APIKey // auth snapshot taken before the path-only route was applied
 	call := func(k *service.APIKey, method, id, contentType string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -134,6 +135,9 @@ func TestSeedanceHandlerLocalArkLifecycle(t *testing.T) {
 		}
 		c.Request = httptest.NewRequest(method, path, strings.NewReader(requestBody))
 		c.Request.Header.Set("Content-Type", contentType)
+		if pristine != nil {
+			c.Set(string(middleware.ContextKeyAPIKeyFirstResponsePristine), pristine)
+		}
 		if k != nil {
 			middleware.SetAPIKeyContext(c, k)
 			c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: k.UserID})
@@ -192,7 +196,20 @@ func TestSeedanceHandlerLocalArkLifecycle(t *testing.T) {
 	}
 	requestBody = body
 	require.Nil(t, tasks.task)
-	w := call(key, http.MethodPost, "", "application/json; charset=utf-8")
+	// The path-only route matches video requests but not this model. POST must
+	// fall back to the authenticated default, which has no explicit route.
+	group.RoutingScope, group.ModelMatchPatterns = service.GroupRoutingScopeVideo, []string{"video-*"}
+	other := *group
+	other.ID++
+	other.ModelMatchPatterns = []string{"another-model"}
+	defaultKey := *key
+	defaultKey.MultiGroupRouteGroups = []*service.Group{&other}
+	defaultKey.MultiGroupRoutes = []domain.APIKeyMultiGroupRoute{{GroupID: other.ID, Enabled: true}}
+	pathKey := defaultKey.ResolveForRequest(root, "")
+	require.Equal(t, other.ID, *pathKey.GroupID)
+	pristine = &defaultKey
+	w := call(pathKey, http.MethodPost, "", "application/json; charset=utf-8")
+	pristine = nil
 	require.Equal(t, 201, w.Code, w.Body.String())
 	require.JSONEq(t, `{"id":"cgt-local-1"}`, w.Body.String())
 	require.Equal(t, "seedance:"+id, tasks.task.TaskID)
@@ -225,14 +242,31 @@ func TestSeedanceHandlerLocalArkLifecycle(t *testing.T) {
 	videoGroup.ModelMatchPatterns = []string{"video-*"}
 	multi.MultiGroupRouteGroups = []*service.Group{&videoGroup}
 	multi.MultiGroupRoutes = []domain.APIKeyMultiGroupRoute{{GroupID: groupID, Enabled: true, ModelPatterns: []string{"video-*"}}}
+	pristine = &multi
 	w = call(&multi, http.MethodGet, id, "")
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), "running")
 	multi.MultiGroupRoutes[0].Enabled = false
 	require.Equal(t, 404, call(&multi, http.MethodDelete, id, "").Code)
+	// A temporary group's ID alone cannot authorize fallback. Only the
+	// pristine key's default (or an eligible explicit route) can do so.
+	unlisted := defaultKey
+	unlisted.Group, unlisted.GroupID = &other, &other.ID
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		pristine = nil
+		require.Equal(t, 401, call(pathKey, method, id, "").Code)
+		pristine = &wrongKey
+		require.Equal(t, 401, call(pathKey, method, id, "").Code)
+		pristine = &unlisted
+		require.Equal(t, 404, call(&defaultKey, method, id, "").Code)
+	}
+	require.EqualValues(t, 2, calls.Load())
 	require.Len(t, logs.created, 0)
+	// Even if another group now matches the model, don't reselect it.
+	other.ModelMatchPatterns = []string{"video-*"}
+	pristine = &defaultKey
 	for i := 0; i < 2; i++ {
-		w = call(key, http.MethodGet, id, "")
+		w = call(pathKey, http.MethodGet, id, "")
 		require.Equal(t, 200, w.Code, w.Body.String())
 		require.Contains(t, w.Body.String(), "example.invalid/media")
 	}
@@ -241,7 +275,10 @@ func TestSeedanceHandlerLocalArkLifecycle(t *testing.T) {
 	require.Equal(t, "seedance:"+id, log.RequestID)
 	require.Equal(t, 43, log.OutputTokens)
 	require.InDelta(t, 0.086, log.TotalCost, 1e-9)
-	w = call(key, http.MethodDelete, id, "")
+	w = call(pathKey, http.MethodDelete, id, "")
+	pristine = nil
+	require.Equal(t, groupID, *defaultKey.GroupID)
+	require.Equal(t, other.ID, *pathKey.GroupID)
 	require.Equal(t, 204, w.Code, w.Body.String())
 	require.Empty(t, w.Body.String())
 	require.Len(t, logs.created, 0)
