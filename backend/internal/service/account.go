@@ -905,6 +905,9 @@ func apimartImageMappingSupportsRequestedModel(account *Account, mapping map[str
 	if account == nil || len(mapping) == 0 {
 		return false
 	}
+	if spec, ok := LookupAPIMartImageSpec(requestedModel); ok && IsAPIMartBillingAccount(account) && requestedModel != spec.UpstreamModel && mappingSupportsRequestedModel(mapping, spec.UpstreamModel) {
+		return true
+	}
 	if !strings.EqualFold(strings.TrimSpace(requestedModel), "gpt-image-2-official") {
 		return false
 	}
@@ -1001,6 +1004,13 @@ func (a *Account) ResolveMappedModel(requestedModel string) (mappedModel string,
 	}
 	if mappedModel, matched := resolveRequestedModelInMapping(mapping, requestedModel); matched {
 		return mappedModel, true
+	}
+	// A documented spelling may use the exact same enabled account mapping as
+	// its canonical model; this must not open an unrelated restricted account.
+	if spec, ok := LookupAPIMartImageSpec(requestedModel); ok && IsAPIMartBillingAccount(a) && spec.UpstreamModel != requestedModel {
+		if mapped, hit := resolveRequestedModelInMapping(mapping, spec.UpstreamModel); hit {
+			return mapped, true
+		}
 	}
 	normalized := normalizeRequestedModelForLookup(a.Platform, requestedModel)
 	if normalized != requestedModel {
@@ -1896,6 +1906,8 @@ func (a *Account) SupportsOpenAIImageCapability(capability OpenAIImagesCapabilit
 		return false
 	}
 	switch capability {
+	case openAIImagesCapabilityCatalog:
+		return IsAPIMartBillingAccount(a) && !a.IsGlobalAIOPCV2()
 	case OpenAIImagesCapabilityBasic, OpenAIImagesCapabilityNative:
 		return a.Type == AccountTypeOAuth || a.Type == AccountTypeAPIKey
 	default:

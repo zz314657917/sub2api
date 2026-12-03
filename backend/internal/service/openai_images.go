@@ -75,8 +75,9 @@ func openAIImagesResponsesMainModelValue() string {
 type OpenAIImagesCapability string
 
 const (
-	OpenAIImagesCapabilityBasic  OpenAIImagesCapability = "images-basic"
-	OpenAIImagesCapabilityNative OpenAIImagesCapability = "images-native"
+	OpenAIImagesCapabilityBasic   OpenAIImagesCapability = "images-basic"
+	OpenAIImagesCapabilityNative  OpenAIImagesCapability = "images-native"
+	openAIImagesCapabilityCatalog OpenAIImagesCapability = "images-catalog"
 )
 
 type OpenAIImagesUpload struct {
@@ -89,6 +90,8 @@ type OpenAIImagesUpload struct {
 }
 
 type OpenAIImagesRequest struct {
+	MJAction           *MidjourneyAction
+	GrokAction         *GrokBoundAction
 	Endpoint           string
 	ContentType        string
 	Multipart          bool
@@ -240,6 +243,9 @@ func (s *OpenAIGatewayService) ParseOpenAIImagesRequest(c *gin.Context, body []b
 	if c == nil || c.Request == nil {
 		return nil, fmt.Errorf("missing request context")
 	}
+	if IsMidjourneyActionPath(c.Request.URL.Path) {
+		return parseMidjourneyRequest(c.Request.URL.Path, body)
+	}
 	endpoint := normalizeOpenAIImagesEndpointPath(c.Request.URL.Path)
 	if endpoint == "" {
 		return nil, fmt.Errorf("unsupported images endpoint")
@@ -276,6 +282,21 @@ func (s *OpenAIGatewayService) ParseOpenAIImagesRequest(c *gin.Context, body []b
 	}
 
 	applyOpenAIImagesDefaults(req)
+	if !req.Multipart && isAPIMartGrokImagine20ExtModel(req.Model) {
+		for _, field := range []string{"operation", "source_task_id", "image_id"} {
+			if gjson.GetBytes(body, field).Exists() {
+				return nil, fmt.Errorf("Grok image operations are not supported on this endpoint")
+			}
+		}
+	}
+	if spec, ok := LookupAPIMartImageSpec(req.Model); ok && (catalogOnlyImageModel(req.Model) || (isAPIMartGrokImagine20ExtModel(req.Model) && !req.Multipart && len(req.InputImageURLs) > 0 && !IsStudioBridgeGatewayContext(c.Request.Context()))) {
+		if _, err := catalogImagePayload(req, spec, nil, ""); err != nil {
+			return nil, err
+		}
+		req.SizeTier = normalizeOpenAIImageSizeTier(req.Size)
+		req.RequiredCapability = openAIImagesCapabilityCatalog
+		return req, nil
+	}
 	if err := validateOpenAIImagesModel(req.Model); err != nil {
 		return nil, err
 	}
@@ -851,6 +872,9 @@ func applyOpenAIImagesDefaults(req *OpenAIImagesRequest) {
 }
 
 func isOpenAIImageGenerationModel(model string) bool {
+	if _, ok := LookupAPIMartImageSpec(model); ok {
+		return true
+	}
 	normalized := strings.ToLower(strings.TrimSpace(model))
 	return strings.HasPrefix(normalized, "gpt-image-") ||
 		isAPIMartGeminiImageModel(normalized) ||
@@ -1430,6 +1454,10 @@ func (s *OpenAIGatewayService) ForwardImages(
 	if parsed == nil {
 		return nil, fmt.Errorf("parsed images request is required")
 	}
+	if parsed.GrokAction != nil {return s.forwardGrokBound(ctx,c,account,parsed,channelMappedModel)}
+	if parsed.MJAction != nil {
+		return s.forwardMidjourneyAction(ctx, c, account, parsed, channelMappedModel)
+	}
 	switch account.Type {
 	case AccountTypeAPIKey:
 		return s.forwardOpenAIImagesAPIKey(ctx, c, account, body, parsed, channelMappedModel)
@@ -1460,8 +1488,13 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 	if err := validateOpenAIImagesModel(upstreamModel); err != nil {
 		return nil, err
 	}
-	if err := validateOpenAIImagesReferenceLimit(parsed, upstreamModel); err != nil {
-		return nil, err
+	if catalogOnlyImageModel(upstreamModel) && !account.SupportsOpenAIImageCapability(openAIImagesCapabilityCatalog) {
+		return nil, fmt.Errorf("incompatible image account")
+	}
+	if !useImageCatalogPayload(parsed, upstreamModel) {
+		if err := validateOpenAIImagesReferenceLimit(parsed, upstreamModel); err != nil {
+			return nil, err
+		}
 	}
 	logger.LegacyPrintf(
 		"service.openai_gateway",
@@ -2103,6 +2136,13 @@ func isAPIMartImagesHost(account *Account) bool {
 }
 
 func isAPIMartImagesAsyncModel(model string) bool {
+	if _, ok := LookupAPIMartImageSpec(model); ok {
+		return true
+	}
+	return isLegacyAPIMartImagesAsyncModel(model)
+}
+
+func isLegacyAPIMartImagesAsyncModel(model string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(model))
 	return normalized == "gpt-image-2" ||
 		normalized == "gpt-image-2-official" ||
@@ -2126,12 +2166,25 @@ func (s *OpenAIGatewayService) forwardAPIMartImages(
 	if err != nil {
 		return nil, err
 	}
+	if account.ProxyID != nil && (account.Proxy == nil || account.Proxy.ID != *account.ProxyID) {
+		return nil, fmt.Errorf("image account proxy unavailable")
+	}
 	proxyURL := ""
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxyURL = account.Proxy.URL()
 	}
 
 	upstreamStart := time.Now()
+	spec, registered := LookupAPIMartImageSpec(upstreamModel)
+	useSpec := registered && useImageCatalogPayload(parsed, upstreamModel) && (!IsStudioBridgeGatewayContext(ctx) || !isLegacyAPIMartImagesAsyncModel(upstreamModel))
+	if useSpec {
+		if _, validationErr := catalogImagePayload(parsed, spec, nil, ""); validationErr != nil {
+			e := &OpenAIImagesUpstreamError{StatusCode: http.StatusBadRequest, ErrorType: "invalid_request_error", Message: validationErr.Error()}
+			c.JSON(e.StatusCode, gin.H{"error": gin.H{"type": e.ErrorType, "message": e.Message}})
+			return nil, e
+		}
+		upstreamModel = spec.UpstreamModel
+	}
 	imageURLs, maskURL, cleanupInputs, err := s.prepareAPIMartImageInputs(ctx, account, token, proxyURL, baseURL, parsed)
 	if err != nil {
 		SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
@@ -2152,7 +2205,12 @@ func (s *OpenAIGatewayService) forwardAPIMartImages(
 	submitCount := apimartImagesSubmitCount(parsed, upstreamModel)
 	for i := 0; i < submitCount; i++ {
 		submitParsed := apimartImagesSubmitRequest(parsed, upstreamModel)
-		submitBody, err := buildAPIMartImagesPayload(submitParsed, upstreamModel, imageURLs, maskURL)
+		var submitBody []byte
+		if useSpec {
+			submitBody, err = catalogImagePayload(submitParsed, spec, imageURLs, maskURL)
+		} else {
+			submitBody, err = buildAPIMartImagesPayload(submitParsed, upstreamModel, imageURLs, maskURL)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -2172,7 +2230,7 @@ func (s *OpenAIGatewayService) forwardAPIMartImages(
 			SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
 			if pollErr != nil {
 				s.recordAPIMartImagesUpstreamError(c, account, pollErr)
-				if !deferMissing || len(submitted) == 1 {
+				if !deferMissing || (len(submitted) == 1 && IsStudioBridgeGatewayContext(ctx)) {
 					return nil, pollErr
 				}
 				lastPollErr = pollErr
@@ -2222,6 +2280,9 @@ func (s *OpenAIGatewayService) forwardAPIMartImages(
 		}
 	}
 	if len(images) == 0 && lastPollErr != nil {
+		if deferMissing && !IsStudioBridgeGatewayContext(ctx) && len(taskIDs) > 0 {
+			return &OpenAIForwardResult{RequestID: requestID, Model: requestModel, UpstreamModel: upstreamModel, Duration: time.Since(startTime), ImageProcurementOnly: true, APIMartTaskIDs: taskIDs, APIMartTaskActualUSD: measuredUSD}, lastPollErr
+		}
 		return nil, lastPollErr
 	}
 	if len(images) == 0 {
@@ -2242,7 +2303,7 @@ func (s *OpenAIGatewayService) forwardAPIMartImages(
 		}
 	}
 	sizeResolution := resolveAPIMartImageBillingSize(parsed, imageOutputSizes)
-	body, err := buildAPIMartOpenAIImagesResponse(apimartImageResultURLs(images), parsed)
+	body, err := buildAPIMartPublicImageResponse(images, parsed)
 	if err != nil {
 		return nil, err
 	}
@@ -2921,7 +2982,9 @@ func (s *OpenAIGatewayService) submitAPIMartImageTask(
 	body []byte, collectAll bool,
 ) ([]string, string, error) {
 	endpoint := apimartImagesGenerationsEndpoint
-	if isAPIMartMidjourneyImageModel(upstreamModel) {
+	if spec, ok := LookupAPIMartImageSpec(upstreamModel); ok && !isLegacyAPIMartImagesAsyncModel(upstreamModel) {
+		endpoint = spec.Endpoint
+	} else if isAPIMartMidjourneyImageModel(upstreamModel) {
 		endpoint = apimartMidjourneyEndpoint
 	} else if isAPIMartGrokImagineEditModel(upstreamModel) {
 		endpoint = apimartImagesEditsEndpoint
@@ -2947,13 +3010,21 @@ func (s *OpenAIGatewayService) submitAPIMartImageTask(
 				ids = append(ids, row.Get("task_id").String())
 			}
 		}
-		seen := map[string]bool{}
-		for _, id := range ids {
-			if !apimartIdentifier(id) || seen[id] {
-				return nil, requestID, fmt.Errorf("invalid or repeated apimart task_id")
-			}
-			seen[id] = true
+		if len(ids) > 128 {
+			return nil, requestID, fmt.Errorf("excessive image task IDs")
 		}
+		seen := map[string]bool{}
+		unique := ids[:0]
+		for _, id := range ids {
+			if !apimartIdentifier(id) {
+				return nil, requestID, fmt.Errorf("invalid image task ID")
+			}
+			if !seen[id] {
+				unique = append(unique, id)
+				seen[id] = true
+			}
+		}
+		ids = unique
 	}
 	if len(ids) == 0 || ids[0] == "" || len(ids) > 128 {
 		return nil, requestID, fmt.Errorf("apimart image generation response missing or excessive task_ids")
@@ -2981,6 +3052,31 @@ func (s *OpenAIGatewayService) pollAPIMartImageTask(
 	verifyReceipt bool,
 ) ([]apimartImageResult, error) {
 	targetURL := buildOpenAIEndpointURL(baseURL, apimartImagesTaskEndpointPrefix+url.PathEscape(taskID)) + "?language=zh"
+	if parsed != nil && parsed.MJAction != nil {
+		targetURL = buildOpenAIEndpointURL(baseURL, "/v1/midjourney/"+url.PathEscape(taskID))
+	}
+	respBody, err := s.pollImageTerminal(ctx, account, token, proxyURL, targetURL, taskID, parsed != nil && parsed.MJAction != nil, verifyReceipt)
+	if err != nil {
+		return nil, err
+	}
+	captureMidjourneyButtons(parsed, respBody)
+	images := extractAPIMartImageResults(respBody, parsed)
+	if len(images) == 0 {
+		if verifyReceipt {
+			return nil, &apimartImageTerminalError{status: "completed", message: "task completed without images", credits: apimartTerminalTaskCredits(respBody)}
+		}
+		return nil, fmt.Errorf("image task completed without images")
+	}
+	if verifyReceipt {
+		for i := range images {
+			images[i].CreditsCost = nil
+		}
+		images[0].CreditsCost = apimartTerminalTaskCredits(respBody)
+	}
+	return images, nil
+}
+
+func (s *OpenAIGatewayService) pollImageTerminal(ctx context.Context, account *Account, token, proxyURL, targetURL, taskID string, requireID, verifyReceipt bool) ([]byte, error) {
 	var lastStatus string
 	var lastMessage string
 	for attempt := 0; attempt < apimartImagesMaxPolls; attempt++ {
@@ -3001,32 +3097,22 @@ func (s *OpenAIGatewayService) pollAPIMartImageTask(
 		)))
 		lastStatus = status
 		lastMessage = extractAPIMartImageMessage(respBody)
+		reported := firstNonEmptyString(gjson.GetBytes(respBody, "data.id").String(), extractAPIMartImageTaskID(respBody))
+		if (reported != "" || requireID) && reported != taskID {
+			return nil, fmt.Errorf("image task identity mismatch")
+		}
 		switch status {
+		case "modal":
+			return nil, errMidjourneyModalReady
 		case "completed", "succeeded", "success":
-			images := extractAPIMartImageResults(respBody, parsed)
-			if verifyReceipt && len(images) > 0 {
-				// Only the terminal task total is a receipt for the entire task.
-				// Item fees may cover just part of a multi-image output.
-				for i := range images {
-					images[i].CreditsCost = nil
-				}
-				if reported := firstNonEmptyString(gjson.GetBytes(respBody, "data.id").String(), extractAPIMartImageTaskID(respBody)); reported == "" || reported == taskID {
-					images[0].CreditsCost = apimartTerminalTaskCredits(respBody)
-				}
-			}
-			if len(images) == 0 {
-				return nil, fmt.Errorf("apimart image task completed without image urls")
-			}
-			return images, nil
+			return respBody, nil
 		case "failed", "cancelled", "canceled":
 			if lastMessage == "" {
 				lastMessage = "task failed"
 			}
 			e := &apimartImageTerminalError{status: status, message: sanitizeUpstreamErrorMessage(lastMessage)}
 			if verifyReceipt {
-				if reported := firstNonEmptyString(gjson.GetBytes(respBody, "data.id").String(), extractAPIMartImageTaskID(respBody)); reported == "" || reported == taskID {
-					e.credits = apimartTerminalTaskCredits(respBody)
-				}
+				e.credits = apimartTerminalTaskCredits(respBody)
 			}
 			return nil, e
 		}
@@ -3125,6 +3211,11 @@ func extractAPIMartImageMessage(body []byte) string {
 
 type apimartImageResult struct {
 	URL         string
+	Text        string
+	VideoURL    string
+	Role        string
+	Format      string
+	Layer       *catalogImageLayer
 	Size        string
 	Cost        *float64
 	CreditsCost *float64
@@ -3170,7 +3261,11 @@ func extractAPIMartImageResults(body []byte, parsed *OpenAIImagesRequest) []apim
 					if i > 0 && taskCreditsCost == nil {
 						imageCreditsCost = nil
 					}
+					start := len(out)
 					out = appendAPIMartImageResult(out, u.String(), size, imageCost, imageCreditsCost)
+					if len(out) > start {
+						enrichCatalogImageResult(&out[start], item, i)
+					}
 				}
 				cost = nil
 				creditsCost = nil
@@ -3186,6 +3281,9 @@ func extractAPIMartImageResults(body []byte, parsed *OpenAIImagesRequest) []apim
 		if len(out) > 0 {
 			break
 		}
+	}
+	if len(out) == 0 && parsed != nil && parsed.MJAction != nil {
+		return extractMidjourneyPublicResults(body, parsed.MJAction.Name)
 	}
 	return compactAPIMartImageResults(out)
 }

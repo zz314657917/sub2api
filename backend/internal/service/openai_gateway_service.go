@@ -234,6 +234,8 @@ type OpenAIForwardResult struct {
 	APIMartRequestID     string
 	APIMartTaskIDs       []string
 	APIMartTaskActualUSD map[string]float64
+	// No customer output was delivered. Persist the supplier evidence only.
+	ImageProcurementOnly bool
 	RequestID            string
 	ResponseID           string
 	Usage                OpenAIUsage
@@ -8483,7 +8485,10 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	if previewOnlyImage {
 		previewImageBillingMode = s.openAIImagePreviewBillingMode(ctx, apiKey, billingModels)
 	}
-	if q := input.seedanceQuote; q != nil {
+	if result.ImageProcurementOnly {
+		// Neither the admission estimate nor a supplier fee is a payment for failed delivery.
+		cost = &CostBreakdown{BillingMode: string(BillingModeImage)}
+	} else if q := input.seedanceQuote; q != nil {
 		cost, err = frozenSeedanceCost(q, tokens.OutputTokens)
 		if err != nil {
 			return err

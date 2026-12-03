@@ -13,8 +13,8 @@ const { copyToClipboard } = useClipboard()
       <p class="crumb"><RouterLink to="/tutorial/seedance-video/api">API 文档</RouterLink> / {{ guide.category === 'video' ? '视频' : '图像' }} / {{ guide.family }}</p>
       <h1>{{ guide.label }}</h1>
       <div class="prose">
-        <p>运行示例前，请将有权调用此模型的分组 API 密钥设为本地环境变量 <code>SUB2API_KEY</code>。不要公开密钥。教程可公开阅读，但调用权限取决于密钥所属分组。</p>
-        <p><RouterLink :to="`/tutorial/${guide.slug}`">查看{{ guide.label }}原教程</RouterLink></p>
+        <p>运行示例前，请将 API 密钥设为本地环境变量 <code>SUB2API_KEY</code>。本页说明调用协议；是否可用取决于密钥所属分组、账号权限和站点配置。</p>
+        <p v-if="guide.tutorial"><RouterLink :to="`/tutorial/${guide.tutorial}`">查看{{ guide.label }}原教程</RouterLink></p>
       </div>
       <div v-for="endpoint in guide.endpoints" :key="`${endpoint.method}:${endpoint.path}`" class="endpoint">
         <span class="method" :class="endpoint.method.toLowerCase()">{{ endpoint.method }}</span>
@@ -22,20 +22,16 @@ const { copyToClipboard } = useClipboard()
       </div>
     </header>
     <section class="examples" aria-label="调用示例">
-      <SeedanceExamples :headings="{ request: '调用示例', response: '响应示例' }" :samples="guide.samples" :responses="[]" />
+      <SeedanceExamples :headings="{ request: '调用示例', response: '响应示例' }" :samples="guide.samples" :responses="guide.responses ?? []" />
     </section>
     <div class="fields prose">
-      <section><h2>获取结果</h2><p>{{ guide.result }}</p></section>
-      <section>
-        <h2>请求参数</h2>
+      <section v-if="guide.result"><h2>获取结果</h2><p>{{ guide.result }}</p></section>
+      <section><h2>请求参数</h2>
         <dl>
-          <div>
-            <dt><code>model</code> 模型 ID</dt>
-            <dd class="api-model-id"><code>{{ guide.model }}</code><button type="button" aria-label="复制 API 模型 ID" @click="copyToClipboard(guide.model)">复制</button></dd>
-          </div>
-          <div v-for="[name, description] in guide.fields" :key="name">
-            <dt><code>{{ name }}</code></dt><dd>{{ description }}</dd>
-          </div>
+          <div><dt><code>model</code> 模型 ID</dt>
+            <dd class="api-model-id"><code>{{ guide.model }}</code><button type="button" aria-label="复制 API 模型 ID" @click="copyToClipboard(guide.model)">复制</button></dd></div>
+          <div v-if="guide.aliases?.length"><dt>兼容短名称</dt><dd>{{ guide.aliases.join('、') }}</dd></div>
+          <div v-for="[name, description] in guide.fields" :key="name"><dt><code>{{ name }}</code></dt><dd>{{ description }}</dd></div>
         </dl>
       </section>
     </div>

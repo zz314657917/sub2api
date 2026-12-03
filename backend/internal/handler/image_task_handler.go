@@ -45,6 +45,42 @@ func (h *AsyncImageHandler) BindEngine(engine *gin.Engine) {
 	h.engine = engine
 }
 
+// Midjourney uses the normal images authorization, scheduler and billing path,
+// but supplies its own durable action ledger (independent of S3 async mode).
+func (h *AsyncImageHandler) Midjourney(c *gin.Context) {
+	if h == nil || h.openAI == nil || h.tasks == nil {
+		imageTaskError(c, service.ErrImageTaskUnavailable)
+		return
+	}
+	c.Set("midjourney.action.service", h.tasks)
+	h.openAI.Images(c)
+}
+func (h *AsyncImageHandler) GetMidjourney(c *gin.Context) {
+	if h == nil || h.openAI == nil || h.tasks == nil {
+		imageTaskError(c, service.ErrImageTaskUnavailable)
+		return
+	}
+	k, ok := middleware2.GetAPIKeyFromContext(c)
+	if !ok {
+		imageTaskError(c, service.ErrImageTaskForbidden)
+		return
+	}
+	k, ok = h.openAI.resolveAPIKeyForModelRequest(c, k, "midjourney", true)
+	if !ok {
+		return
+	}
+	if !h.openAI.ensureImageGenerationAllowed(c, k) {
+		return
+	}
+	body, err := h.tasks.GetMidjourney(c.Request.Context(), k, c.Param("task_id"), h.openAI.gatewayService)
+	if err != nil {
+		imageTaskError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.Data(http.StatusOK, "application/json", body)
+}
+
 // Submit accepts the same payload as the synchronous Images endpoint and
 // returns before the upstream image generation begins.
 func (h *AsyncImageHandler) Submit(c *gin.Context) {
@@ -85,6 +121,10 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 	}
 	if len(body) == 0 {
 		imageTaskJSONError(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
+		return
+	}
+	if c.Request.URL.Path == "/v1/images/generations/async" && isGrokSingleAsyncBody(body) {
+		h.submitGrok(c, body, "generate", "")
 		return
 	}
 	if asyncImageRequestStreams(c.GetHeader("Content-Type"), body) {
@@ -165,6 +205,10 @@ func (h *AsyncImageHandler) Get(c *gin.Context) {
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok || apiKey == nil || apiKey.UserID <= 0 || apiKey.ID <= 0 {
 		imageTaskError(c, service.ErrImageTaskForbidden)
+		return
+	}
+	if service.IsGrokTaskID(c.Param("task_id")) {
+		h.getBoundGrok(c, apiKey)
 		return
 	}
 	task, err := h.tasks.Get(c.Request.Context(), service.ImageTaskOwner{UserID: apiKey.UserID, APIKeyID: apiKey.ID}, c.Param("task_id"))

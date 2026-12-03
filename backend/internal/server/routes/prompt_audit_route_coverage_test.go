@@ -28,24 +28,28 @@ func TestEveryGatewayPOSTRouteIsClassifiedForPromptAuditCoverage(t *testing.T) {
 	}
 
 	audited := map[string][]string{
-		"/messages":                 {"gateway_handler.go", "openai_gateway_handler.go"},
-		"/responses":                {"gateway_handler_responses.go", "openai_gateway_handler.go"},
-		"/responses/*subpath":       {"gateway_handler_responses.go", "openai_gateway_handler.go"},
-		"/chat/completions":         {"gateway_handler_chat_completions.go", "openai_chat_completions.go"},
-		"/embeddings":               {"openai_embeddings.go"},
-		"/live":                     {"openai_live.go"},
-		"/realtime/calls":           {"openai_live.go"},
-		"/images/generations":       {"openai_images.go"},
-		"/images/edits":             {"openai_images.go"},
-		"/midjourney/generations":   {"openai_images.go"},
-		"/images/generations/async": {"image_task_handler.go"},
-		"/images/edits/async":       {"image_task_handler.go"},
-		"/videos/generations":       {"openai_videos.go"},
-		"/models/*modelAction":      {"gemini_v1beta_handler.go"},
-		"/cachedContents":           {"gemini_cached_contents_handler.go"},
+		"/messages":                          {"gateway_handler.go", "openai_gateway_handler.go"},
+		"/responses":                         {"gateway_handler_responses.go", "openai_gateway_handler.go"},
+		"/responses/*subpath":                {"gateway_handler_responses.go", "openai_gateway_handler.go"},
+		"/chat/completions":                  {"gateway_handler_chat_completions.go", "openai_chat_completions.go"},
+		"/embeddings":                        {"openai_embeddings.go"},
+		"/live":                              {"openai_live.go"},
+		"/realtime/calls":                    {"openai_live.go"},
+		"/images/generations":                {"openai_images.go"},
+		"/images/edits":                      {"openai_images.go"},
+		"/midjourney/generations":            {"openai_images.go"},
+		"/midjourney/generations/:action":    {"openai_images.go"},
+		"/images/generations/async":          {"image_task_handler.go"},
+		"/images/tasks/:task_id/segment":     {"openai_images.go"},
+		"/images/tasks/:task_id/region_edit": {"openai_images.go"},
+		"/images/edits/async":                {"image_task_handler.go"},
+		"/videos/generations":                {"openai_videos.go"},
+		"/models/*modelAction":               {"gemini_v1beta_handler.go"},
+		"/cachedContents":                    {"gemini_cached_contents_handler.go"},
 	}
 	excluded := map[string]string{
-		"/messages/count_tokens": "tokenization only; it does not execute a model request",
+		"/images/billing-receipts/lookup": "authenticated read-only receipt lookup; no prompt or model invocation",
+		"/messages/count_tokens":          "tokenization only; it does not execute a model request",
 	}
 
 	unclassified := make([]string, 0)

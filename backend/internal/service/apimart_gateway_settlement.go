@@ -98,9 +98,9 @@ func (s *OpenAIGatewayService) apimartUsageIntent(ctx context.Context, in *OpenA
 	}
 	r := in.Result
 	kind := "chat"
-	if r.ImageCount > 0 || IsImageGenerationEndpoint(in.InboundEndpoint) {
+	if r.ImageCount > 0 || r.ImageProcurementOnly || IsImageGenerationEndpoint(in.InboundEndpoint) {
 		kind = "image"
-		if r.ImageCount == 0 {
+		if r.ImageCount == 0 && (!r.ImageProcurementOnly || len(r.APIMartTaskIDs) == 0) {
 			return nil
 		}
 		// Legacy measured image usage may contain only the old cost override and
@@ -115,6 +115,9 @@ func (s *OpenAIGatewayService) apimartUsageIntent(ctx context.Context, in *OpenA
 	}
 	for _, id := range r.APIMartTaskIDs {
 		if apimartReceiptID(id) == "" {
+			if r.ImageProcurementOnly {
+				return nil
+			}
 			i.TaskIDs = nil
 			break
 		}
@@ -132,6 +135,18 @@ func (s *OpenAIGatewayService) apimartUsageIntent(ctx context.Context, in *OpenA
 	i.Multiplier = rate
 	if kind == "image" && len(i.TaskIDs) > 0 {
 		i.TaskActualUSD = r.APIMartTaskActualUSD
+		if r.ImageProcurementOnly {
+			i.Policy = "fixed" // retain procurement now or on reconciliation; never charge the caller
+			i.Multiplier = 0
+			if len(i.TaskIDs) == len(i.TaskActualUSD) {
+				total := 0.
+				for _, id := range i.TaskIDs {
+					total += i.TaskActualUSD[id]
+				}
+				i.ActualUSD = &total
+			}
+			return i
+		}
 		if r.CostOverride != nil {
 			actual := r.CostOverride.TotalCost
 			i.ActualUSD = &actual

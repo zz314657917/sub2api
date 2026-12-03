@@ -674,11 +674,13 @@ func isModelAwareBillingEndpoint(path string) bool {
 		return true
 	case path == "/v1/embeddings" || path == "/embeddings":
 		return true
+	case path == "/v1/images/generations/async" || strings.HasPrefix(path, "/v1/images/tasks/imgtask_grok_"):
+		return true
 	case path == "/v1/images/generations" || path == "/images/generations":
 		return true
 	case path == "/v1/images/edits" || path == "/images/edits":
 		return true
-	case path == "/v1/midjourney/generations" || path == "/midjourney/generations":
+	case path == "/v1/midjourney/generations" || path == "/midjourney/generations" || service.IsMidjourneyActionPath(path) || strings.HasPrefix(path, "/v1/midjourney/tasks/"):
 		return true
 	case strings.HasPrefix(path, "/v1beta/models/") || strings.HasPrefix(path, "/antigravity/v1beta/models/"):
 		return true

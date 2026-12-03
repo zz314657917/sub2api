@@ -231,10 +231,14 @@ func RegisterGatewayRoutes(
 			}
 			h.OpenAIGateway.Images(c)
 		})
+		gateway.POST("/midjourney/generations/:action", h.AsyncImage.Midjourney)
+		gateway.GET("/midjourney/tasks/:task_id", h.AsyncImage.GetMidjourney)
 		gateway.POST("/images/billing-receipts/lookup", h.OpenAIGateway.LookupStudioImageReceipt)
 		gateway.POST("/images/generations/async", h.AsyncImage.Submit)
 		gateway.POST("/images/edits/async", h.AsyncImage.Submit)
 		gateway.GET("/images/tasks/:task_id", h.AsyncImage.Get)
+		gateway.POST("/images/tasks/:task_id/segment", h.AsyncImage.GrokChild)
+		gateway.POST("/images/tasks/:task_id/region_edit", h.AsyncImage.GrokChild)
 		gateway.POST("/videos/generations", func(c *gin.Context) {
 			if !resolveAPIKeyRouteForJSONModel(c, apiKeyService, "/v1/videos/generations", false) {
 				return

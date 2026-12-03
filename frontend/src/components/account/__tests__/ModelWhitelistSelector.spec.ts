@@ -76,6 +76,19 @@ describe('ModelWhitelistSelector', () => {
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
   })
 
+  it('offers gateway-only image IDs and short names without selecting or granting any', async () => {
+    const wrapper = mountSelector()
+    await wrapper.get('div.cursor-pointer').trigger('click')
+    expect(wrapper.text()).not.toContain('flux-3-image-klein')
+    await wrapper.setProps({ imageGatewayOptions: true })
+    for (const model of ['flux-3-image-klein', 'grok-imagine-1.5-ext', 'nano-banana-pro-ext', 'qwen-image-3.0-pro']) {
+      expect(findModelRow(wrapper, model).exists()).toBe(true)
+    }
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    await wrapper.setProps({ imageGatewayOptions: false })
+    expect(wrapper.text()).not.toContain('flux-3-image-klein')
+  })
+
   it('keeps the existing model selection behavior', async () => {
     const wrapper = mountSelector()
     await wrapper.get('div.cursor-pointer').trigger('click')

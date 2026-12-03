@@ -152,6 +152,7 @@ import { useAppStore } from '@/stores/app'
 import { accountsAPI } from '@/api/admin/accounts'
 import type { SyncUpstreamPreviewParams } from '@/api/admin/accounts'
 import { useClipboard } from '@/composables/useClipboard'
+import { imageModelOptions } from '@/utils/imageModelCatalog'
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { allModels, getModelsByPlatform } from '@/composables/useModelWhitelist'
@@ -160,6 +161,7 @@ const { t } = useI18n()
 
 const props = defineProps<{
   modelValue: string[]
+  imageGatewayOptions?: boolean
   platform?: string
   platforms?: string[]
   accountId?: number
@@ -226,7 +228,12 @@ const availableOptions = computed(() => {
     }
   }
 
-  return allModels.filter(model => allowedModels.has(model.value))
+  const options = allModels.filter(model => allowedModels.has(model.value))
+  // Offer protocol choices only on the compatible account. Do not auto-fill or grant them.
+  if (props.imageGatewayOptions && normalizedPlatforms.value.includes('openai')) {
+    options.push(...imageModelOptions.filter(model => !allowedModels.has(model)).map(value => ({ value, label: value })))
+  }
+  return options
 })
 
 const filteredModels = computed(() => {

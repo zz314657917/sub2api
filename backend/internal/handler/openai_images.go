@@ -68,7 +68,12 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		setOpsRequestContext(c, "", false, body)
 	}
 
-	parsed, err := h.gatewayService.ParseOpenAIImagesRequest(c, body)
+	var parsed *service.OpenAIImagesRequest
+	if spec, ok := c.Get(grokBoundContextKey); ok {
+		parsed = spec.(*grokBoundIngress).request
+	} else {
+		parsed, err = h.gatewayService.ParseOpenAIImagesRequest(c, body)
+	}
 	if err != nil {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
@@ -141,6 +146,34 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		return
 	}
 
+	if a := parsed.GrokAction; a != nil {
+		v, _ := c.Get(grokBoundContextKey)
+		ingress := v.(*grokBoundIngress)
+		if subject.UserID != apiKey.UserID || apiKey.Group == nil || apiKey.Group.Platform != service.PlatformOpenAI {
+			imageTaskError(c, service.ErrImageTaskNotFound)
+			return
+		}
+		bound, err := ingress.tasks.PrepareGrokBound(c.Request.Context(), apiKey, a, c.GetHeader("Idempotency-Key"), ingress.accepted)
+		if err != nil {
+			imageTaskError(c, err)
+			return
+		}
+		c.Request = c.Request.WithContext(bound)
+	}
+	if a := parsed.MJAction; a != nil {
+		v, _ := c.Get("midjourney.action.service")
+		tasks, _ := v.(*service.ImageTaskService)
+		if subject.UserID != apiKey.UserID || apiKey.Group == nil || apiKey.Group.Platform != service.PlatformOpenAI {
+			imageTaskError(c, service.ErrImageTaskNotFound)
+			return
+		}
+		bound, err := tasks.PrepareMidjourney(c.Request.Context(), apiKey, a, c.GetHeader("Idempotency-Key"))
+		if err != nil {
+			imageTaskError(c, err)
+			return
+		}
+		c.Request = c.Request.WithContext(bound)
+	}
 	sessionHash := h.gatewayService.GenerateExplicitSessionHash(c, body)
 
 	maxAccountSwitches := h.maxAccountSwitches
@@ -273,8 +306,20 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		if result != nil && result.FirstTokenMs != nil {
 			service.SetOpsLatencyMs(c, service.OpsTimeToFirstTokenMsKey, int64(*result.FirstTokenMs))
 		}
+		if parsed.MJAction != nil || parsed.GrokAction != nil {
+			if err != nil {
+				imageTaskError(c, err)
+				return
+			}
+			if result == nil {
+				return
+			} // Modal and uncharged failed tasks are not image receipts.
+		}
 		if err != nil {
-			if result != nil && result.ImageCount > 0 {
+			if result != nil && result.ImageProcurementOnly {
+				h.handleStreamingAwareError(c, http.StatusBadGateway, "api_error", "Image generation failed", streamStarted)
+				// The accepted task cannot be resubmitted. Continue only to record its supplier cost.
+			} else if result != nil && result.ImageCount > 0 {
 				reqLog.Warn("openai.images.forward_partial_error_with_image_result",
 					zap.Int64("account_id", account.ID),
 					zap.Int("image_count", result.ImageCount),
@@ -371,6 +416,13 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		if parsed.Multipart {
 			requestPayloadHash = service.HashUsageRequestPayload([]byte(parsed.StickySessionSeed()))
 		}
+		var billingIdentity string
+		if parsed.GrokAction != nil {
+			billingIdentity, requestPayloadHash = parsed.GrokAction.BillingIdentity()
+		}
+		if parsed.MJAction != nil {
+			billingIdentity, requestPayloadHash = parsed.MJAction.BillingIdentity()
+		}
 		inboundEndpoint := GetInboundEndpoint(c)
 		upstreamEndpoint := GetUpstreamEndpoint(c, account.Platform)
 		quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
@@ -392,6 +444,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 				UserAgent:           userAgent,
 				IPAddress:           clientIP,
 				SessionID:           sessionID,
+				RequestIDOverride:   billingIdentity,
 				RequestPayloadHash:  requestPayloadHash,
 				RequestStartedAt:    requestStart,
 				RequireBalanceCheck: preflightCost != nil,

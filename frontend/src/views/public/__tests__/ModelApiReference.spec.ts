@@ -8,6 +8,9 @@ import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import SeedanceApiReference from '../SeedanceApiReference.vue'
 import { modelApiPath } from '../modelApiCatalog'
+import { imageSeriesReferences } from '../imageSeriesReferences'
+import { imageApiGuides } from '../imageApiGuides'
+import { imageModelFamilies, imageModelOptions } from '@/utils/imageModelCatalog'
 
 const modelDocLink = (docKey: string) => `${modelApiPath}/${docKey}`
 
@@ -27,6 +30,18 @@ const catalog: ModelMarketCatalog = {
     ] },
     { id: 'gpt-image-2', title: '未公开组', category: 'image', enabled: false, sort_order: 3, rows: [row('1k', '1K')] }
   ] satisfies ModelMarketGroup[]
+}
+// Published IDs are a compatibility contract, independent of the current guide data.
+const adaptedImageModels = [
+  'gpt-image-2', 'gpt-image-2-official',
+  'gemini-3-pro-image-preview', 'gemini-3-pro-image-preview-official',
+  'gemini-3.1-flash-image-preview', 'gemini-3.1-flash-image-preview-official',
+  'midjourney', 'grok-imagine-2.0-ext', 'grok-imagine-image-2.0', 'seedream-5-0-pro', 'seedream-5-0-lite',
+]
+const imageSlug = (model: string) => model.replace(/\./g, '-')
+const imageLink = (slug: string) => modelDocLink(`guide-${slug}`)
+function showImageCatalog() {
+  getCatalog.mockResolvedValue(success({ ...catalog, groups: [{ ...catalog.groups[2], enabled: true }] }))
 }
 const cleanups: Array<() => void> = []
 
@@ -80,19 +95,135 @@ describe('model call reference', () => {
     expect(wrapper.get('article .fields').text()).toContain('choices[0].message.content')
   })
 
-  it('opens all eleven published image guides when the image category is visible', async () => {
-    const image = { ...catalog.groups[2], enabled: true }
-    getCatalog.mockResolvedValue(success({ ...catalog, groups: [image] }))
-    const { wrapper, router } = await setup()
-    const links = wrapper.findAll('.reference-sidebar a[href*="/guide-"]')
-    expect(links).toHaveLength(11)
-    for (const link of links) {
-      await router.push(link.attributes('href'))
-      await flushPromises()
-      const model = wrapper.get('article .api-model-id code').text()
-      expect(wrapper.get('article .examples pre').text()).toContain(`"model": "${model}"`)
-      expect(wrapper.get('article .examples pre').text()).toContain('https://ai.3zapi.cc/')
+  it('lists tested image protocols without implying account permissions or emitting private fields', async () => {
+    showImageCatalog()
+    const { wrapper } = await setup()
+    const ids = Object.values(imageModelFamilies).flat().sort()
+    const documented = new Set(imageApiGuides.flatMap(g => g.samples.flatMap(s => [...s.source.matchAll(/"model": "([^"]+)"/g)].slice(0, 1).map(m => m[1]))))
+    expect(ids).toHaveLength(52)
+    expect([...documented].sort()).toEqual(ids)
+    expect(ids.every(id => imageModelOptions.includes(id))).toBe(true)
+    for (const selector of ['.reference-sidebar .model-entry', '.cards a']) {
+      const links = wrapper.findAll(selector)
+      expect(links.map(l => l.attributes('href')).sort()).toEqual(imageApiGuides.map(g => modelDocLink(g.key)).sort())
+      expect(links.every(l => l.get('.method').text() === 'POST')).toBe(true)
     }
+    expect(JSON.stringify([imageApiGuides, spec])).not.toMatch(/apimart|apimark|upstream_model|upstream_cost|cost_multiplier/i)
+    expect(JSON.stringify(imageApiGuides)).not.toMatch(/actual_cost|\bwebhook\b/i)
+  })
+
+  it('covers the 15 Nano Banana, GPT Image and Seedream series under their public names', async () => {
+    showImageCatalog()
+    const { wrapper } = await setup()
+    const series = [
+      ['nano-banana', 'Nano Banana（原版）'], ['gemini-3-1-flash-image-preview', 'Nano Banana 2'],
+      ['nano-banana-2-1', 'Nano Banana 2.1'], ['gemini-3-pro-image-preview', 'Nano Banana Pro'],
+      ['gpt-image-2', 'GPT Image 2'], ['gpt-image-2-5', 'GPT Image 2.5'], ['gpt-image-2-5-ext', 'GPT Image 2.5 Ext'],
+      ['gpt-image-2-6', 'GPT Image 2.6'], ['gpt-image-2-6-ext', 'GPT Image 2.6 Ext'],
+      ['seedream-4-0', 'Seedream 4.0'], ['seedream-4-5', 'Seedream 4.5'], ['seedream-5-0-pro', 'Seedream 5.0 Pro'],
+      ['seedream-5-0-lite', 'Seedream 5.0 Lite'], ['seedream-5-0-flash', 'Seedream 5.0 Flash'], ['seedream-5-5', 'Seedream 5.5'],
+    ]
+    for (const [slug, name] of series) {
+      expect(wrapper.get(`.reference-sidebar a[href="${imageLink(slug)}"]`).text()).toContain(name)
+    }
+  })
+
+  it.each(adaptedImageModels)('preserves the %s deep link and documents its supported calls', async model => {
+    showImageCatalog()
+    const slug = imageSlug(model)
+    const { wrapper } = await setup(imageLink(slug))
+    const detail = wrapper.get('article')
+    expect(detail.get('.api-model-id code').text()).toBe(model)
+    expect(detail.find(`.intro a[href="/tutorial/${slug}"]`).exists()).toBe(true)
+    if (model.startsWith('gemini-')) {
+      const prefix = model.startsWith('gemini-3-pro') ? 'Nano Banana Pro' : 'Nano Banana 2'
+      expect(detail.get('h1').text()).toBe(model.endsWith('-official') ? `${prefix} 官方版` : prefix)
+      expect(detail.get('.crumb').text()).toContain('Nano Banana')
+    }
+
+    const syncOnly = model === 'midjourney'
+    const syncPath = syncOnly ? '/v1/midjourney/generations' : '/v1/images/generations'
+    const endpoints = detail.findAll('.endpoint').map(el => `${el.get('.method').text()} ${el.get('code').text()}`)
+    expect(endpoints).toEqual(syncOnly ? [`POST ${syncPath}`] : [
+      `POST ${syncPath}`, `POST ${syncPath}/async`, 'GET /v1/images/tasks/{task_id}',
+      ...(model === 'grok-imagine-2.0-ext' ? ['POST /v1/images/tasks/{task_id}/segment', 'POST /v1/images/tasks/{task_id}/region_edit'] : []),
+    ])
+    const examples = detail.get('.examples')
+    const source = () => examples.get('pre code').text()
+    const expectPost = (path: string) => {
+      expect(source()).toMatch(/\bcurl\b.*\bPOST\b/)
+      expect(source().match(/https:\/\/ai\.3zapi\.cc([^\s'"]+)/)?.[1]).toBe(path)
+      expect(source().match(/"model"\s*:\s*"([^"]+)"/)?.[1]).toBe(model)
+    }
+    expectPost(syncPath)
+    const result = detail.get('.fields section').text()
+    expect(result).toMatch(/(?:^|[^.\w])data\[\]\.url/)
+    if (syncOnly) {
+      expect(detail.text()).not.toMatch(/异步提交|查询任务|\/async|\/tasks\/|poll_url|task_id|HTTP 202/)
+      return
+    }
+    const tab = (name: string) => examples.findAll('[role="tab"]').find(el => el.text() === name)!
+    await tab('异步提交').trigger('click')
+    expectPost(`${syncPath}/async`)
+    await tab('查询任务').trigger('click')
+    expect(source()).toContain('https://ai.3zapi.cc/v1/images/tasks/$TASK_ID')
+    expect(source()).toContain('task_id')
+    expect(source()).toContain('Authorization: Bearer $SUB2API_KEY')
+    expect(source()).not.toMatch(/\bPOST\b|data\.(?:id|poll_url)/)
+    for (const field of ['202', 'poll_url', 'completed', 'result.data[].url', 'failed', 'error']) expect(result).toContain(field)
+    expect(result).not.toMatch(/data\.(?:id|poll_url|result\.images)/)
+  })
+
+  it.each(imageSeriesReferences)('upgrades $key in place to a verified call', async guide => {
+    showImageCatalog()
+    const { wrapper } = await setup(modelDocLink(guide.key))
+    const detail = wrapper.get('article')
+    expect(detail.get('h1').text()).toBe(guide.label)
+    expect(detail.get('.api-model-id code').text()).toBe(guide.model)
+    expect(detail.get('.intro').text()).toContain('账号权限')
+    expect(detail.findAll('.endpoint')).toHaveLength(3)
+    expect(detail.text()).not.toContain('待验证')
+    expect(detail.get('.examples pre code').text()).toContain('https://ai.3zapi.cc/v1/images/generations')
+    expect(detail.get('.fields').text()).toContain('result.data[].url')
+  })
+
+  it('provides a keyed sample for every sequential action and a read-only local task query', async () => {
+    showImageCatalog()
+    const { wrapper } = await setup(imageLink('midjourney-actions'))
+    const paths = wrapper.findAll('article .endpoint code').map(el => el.text())
+    const names = 'imagine edits blend describe video upscale variation high-variation low-variation reroll zoom pan remix-subtle remix-strong inpaint modal'.split(' ')
+    expect(paths).toEqual([...names.map(n => `/v1/midjourney/generations/${n}`), '/v1/midjourney/tasks/{task_id}'])
+    const samples = imageApiGuides.find(g => g.key === 'guide-midjourney-actions')!.samples
+    expect(samples.filter(s => s.source.includes('Idempotency-Key:'))).toHaveLength(16)
+    expect(samples.at(-1)?.source).toContain('/v1/midjourney/tasks/$TASK_ID')
+    expect(wrapper.get('article').text()).toContain('child_task_id')
+    const sample = (name: string) => samples.find(s => s.source.includes(`/generations/${name}'`))!.source
+    for (const name of ['zoom', 'pan', 'inpaint']) expect(sample(name).split('"task_id":')[1]).toContain('upscale')
+    for (const name of ['remix-subtle', 'remix-strong', 'reroll']) expect(sample(name).split('"task_id":')[1]).toContain('imagine')
+    expect(imageApiGuides.filter(g => g.model !== 'midjourney').every(g => g.result.includes('不保证幂等') && g.samples.filter(s => s.source.includes("/v1/images/generations'")).every(s => !s.source.includes('Idempotency-Key')))).toBe(true)
+  })
+
+  it('keeps reference edits and parent-bound Grok actions on the original guide', async () => {
+    showImageCatalog()
+    const { wrapper } = await setup(imageLink('grok-imagine-2-0-ext'))
+    const detail = wrapper.get('article')
+    const sample = async (label: string) => {
+      await detail.findAll('[role="tab"]').find(t => t.text() === label)!.trigger('click')
+      return detail.get('.examples pre code').text()
+    }
+    const edit = await sample('参考图编辑')
+    expect(edit).toContain('"image_urls"')
+    expect(edit).toContain('"n": 1')
+    expect(edit).not.toMatch(/resolution|Idempotency-Key/)
+    for (const [tab, path] of [['异步提交', 'generations/async'], ['分割', 'GENERATION_TASK_ID/segment'], ['区域编辑', 'SEGMENT_TASK_ID/region_edit']]) {
+      const command = await sample(tab)
+      expect(command).toContain(path)
+      expect(command).toContain('Idempotency-Key:')
+      expect(command).not.toMatch(/source_task_id|image_id|credits_cost/)
+      if (tab === '区域编辑') expect(command).toContain('"object_indices"')
+    }
+    expect(detail.text()).toContain('旧 object_indices 不继承')
+    expect(detail.text()).toContain('miss 时不能继续区域编辑')
   })
 
   it('documents Muse creation, polling and download only for its visible catalog row', async () => {

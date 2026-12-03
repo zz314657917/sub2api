@@ -11,7 +11,7 @@ export const museApiGuide: MediaApiGuide = {
   family: 'Muse',
   label: 'Muse 视频生成',
   model: 'muse-video',
-  slug: 'muse-video',
+  slug: 'muse-video', tutorial: 'muse-video',
   endpoints: [
     { method: 'POST', path, label: '创建视频任务' },
     { method: 'GET', path: taskPath, label: '查询任务状态' },

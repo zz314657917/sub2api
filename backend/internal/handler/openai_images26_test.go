@@ -12,6 +12,30 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+// Exercise the full handler error path with the real scheduler and a fake HTTP transport.
+func TestImageCatalogFailedHandlerDoesNotResubmitOrLeak(t *testing.T) {
+	h, accounts, up := featureSizeHandler(t)
+	accounts.accounts[0].Credentials["base_url"] = "https://api.apimart.ai"
+	accounts.accounts[0].Credentials["model_mapping"] = map[string]any{"seedream-5-5": "seedream-5-5"}
+	var methods []string
+	up.respond = func(r *http.Request, _ int64, _ int) *http.Response {
+		methods = append(methods, r.Method)
+		wire := `{"data":[{"task_id":"private-image-task"}]}`
+		if r.Method == "GET" {
+			wire = `{"data":{"id":"private-image-task","status":"failed","credits_cost":3.5,"message":"private-provider-diagnostic"}}`
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(bytes.NewBufferString(wire))}
+	}
+	c, w := featureSizeHandlerContext("/v1/images/generations", "application/json", []byte(`{"model":"seedream-5-5","prompt":"pear"}`))
+	h.Images(c)
+	require.Equal(t, []string{"POST", "GET"}, methods, w.Body.String())
+	require.Equal(t, 502, w.Code)
+	require.Equal(t, "Image generation failed", gjson.Get(w.Body.String(), "error.message").String())
+	for _, key := range []string{"private-", "apimart", "credits_cost", "3.5", "account_id"} {
+		require.NotContains(t, w.Body.String(), key)
+	}
+}
+
 func TestFeature20261108Image26HandlerNativeParametersAndNoReplay(t *testing.T) {
 	for _, model := range []string{"gpt-image-2.6-flare", "gpt-image-2.6-sunburst"} {
 		for _, endpoint := range []string{"generations", "edits"} {

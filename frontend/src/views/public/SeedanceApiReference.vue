@@ -27,7 +27,7 @@
               <RouterLink v-for="protocol in section.protocols" :key="protocol.key" class="entry" :to="modelDocRoute(protocol.key)"><span class="method post">POST</span>{{ protocol.label }}</RouterLink>
               <details v-for="[family, models] in section.families" :key="family" class="family-group" open>
                 <summary>{{ family }}<Icon class="disclosure" name="chevronRight" size="xs" aria-hidden="true" /></summary>
-                <RouterLink v-for="doc in models" :key="doc.key" class="entry model-entry" :to="modelDocRoute(doc.key)" :title="doc.label"><span v-if="doc.methods.includes('POST')" class="method post">POST</span>{{ doc.navLabel }}</RouterLink>
+                <RouterLink v-for="doc in models" :key="doc.key" class="entry model-entry" :to="modelDocRoute(doc.key)" :title="doc.label"><span v-if="doc.badge" class="method" :class="doc.badge === 'POST' ? 'post' : 'pending'">{{ doc.badge }}</span>{{ doc.navLabel }}</RouterLink>
               </details>
             </details>
           </section>
@@ -47,7 +47,7 @@
             <h3>{{ section.label }}</h3>
             <RouterLink v-for="protocol in section.protocols" :key="protocol.key" :to="modelDocRoute(protocol.key)"><span class="method post">POST</span>{{ protocol.label }}</RouterLink>
             <details v-for="[family, models] in section.families" :key="family" open><summary>{{ family }}</summary>
-              <RouterLink v-for="doc in models" :key="doc.key" :to="modelDocRoute(doc.key)" :title="doc.label"><span v-if="doc.methods.includes('POST')" class="method post">POST</span>{{ doc.navLabel }}</RouterLink>
+              <RouterLink v-for="doc in models" :key="doc.key" :to="modelDocRoute(doc.key)" :title="doc.label"><span v-if="doc.badge" class="method" :class="doc.badge === 'POST' ? 'post' : 'pending'">{{ doc.badge }}</span>{{ doc.navLabel }}</RouterLink>
             </details>
           </section></div>
         </article>
@@ -145,19 +145,21 @@ const modelSections = computed(() => {
   const term = query.value.trim().toLowerCase()
   return modelApiCategories.map(category => {
     const entries = docs.value.filter(doc => doc.category === category.id && (category.id !== 'image' || doc.call))
-    type DirectoryItem = { key: string; label: string; navLabel: string; methods: string[] }
+    type DirectoryItem = { key: string; label: string; navLabel: string; badge?: 'POST' | '待验证' }
     const families = new Map<string, DirectoryItem[]>()
     for (const guide of mediaGuides.value.filter(guide => guide.category === category.id)) {
       const methods = [...new Set(guide.endpoints.map(endpoint => endpoint.method))]
-      if (![category.label, guide.family, guide.label, guide.model, ...methods].some(value => value.toLowerCase().includes(term))) continue
+      const badge = methods.includes('POST') ? 'POST' : undefined
+      const modelNames = guide.fields.find(([name]) => name === 'model')?.[1] ?? ''
+      if (![category.label, guide.family, guide.label, guide.model, modelNames, ...(guide.aliases ?? []), ...methods].some(value => value.toLowerCase().includes(term))) continue
       if (!families.has(guide.family)) families.set(guide.family, [])
-      families.get(guide.family)!.push({ key: guide.key, label: guide.label, navLabel: guide.label, methods })
+      families.get(guide.family)!.push({ key: guide.key, label: guide.label, navLabel: guide.label, badge })
     }
     for (const doc of category.id === 'chat' ? [] : entries) {
       if (![category.label, doc.family, doc.label, doc.call?.model, ...doc.rows.flatMap(row => [row.spec, row.model])]
         .some(value => value?.toLowerCase().includes(term))) continue
       if (!families.has(doc.family)) families.set(doc.family, [])
-      if (doc.key !== museApiGuide.key) families.get(doc.family)!.push({ ...doc, methods: doc.call ? ['POST', 'GET'] : [] })
+      if (doc.key !== museApiGuide.key) families.get(doc.family)!.push({ ...doc, badge: doc.call ? 'POST' : undefined })
     }
     families.get('Seedance')?.sort((a, b) => (seedanceRank.get(a.key) ?? seedanceOrder.length) - (seedanceRank.get(b.key) ?? seedanceOrder.length))
     const protocols = category.id === 'chat' && entries.length ? textApiProtocols.filter(p =>
@@ -277,6 +279,7 @@ onBeforeUnmount(() => { request.abort(); catalogRequest?.abort() })
 .entry:hover,.card a:hover,.overview-link:hover { background:var(--public-bg-soft); } .reference-sidebar .router-link-exact-active { color:var(--public-accent-strong); background:var(--public-accent-soft); }
 .reference :deep(.method) { font:650 .65rem/1.4 var(--public-font-mono); text-transform:uppercase; border-radius:4px; padding:.12rem .3rem; flex:none; }
 .reference :deep(.method.get) { color:#23674d;background:#e3efe6; } .reference :deep(.method.post) { color:#375e82;background:#e4edf5; }
+.reference :deep(.method.pending) { color:var(--public-body); background:var(--public-bg-muted); }
 .mobile-menu {display:none} .layout :deep(h1) { font-size:clamp(1.8rem,3vw,2.5rem); font-weight:650; line-height:1.25; margin:.65rem 0 1rem; }
 .overview { max-width:52rem; } .overview h2,.prose :deep(h3) { font-size:1.2rem; font-weight:650; margin:1.4rem 0 .6rem; }
 .cards {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem} .card {padding:.8rem} .card h3 { font-weight:600; margin:0 .5rem .3rem; }

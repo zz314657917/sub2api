@@ -65,7 +65,7 @@ export const seedance25Specs = [
   { resolution: '4k', plain: 'seedance-2-5-4k', reference: 'seedance-2-5-4k-input' },
 ] as const
 const resolutions = (ids: readonly string[], values: readonly string[]) => Object.fromEntries(ids.map((id, i) => [id, values[i]]))
-// Exact sizes in apimart_gpt_image2_pricing.go. The API may return default
+// Exact supported pricing sizes. The API may return default
 // colon keys or persisted (normalized) hyphen keys for the same identity.
 const officialImageSizes = '1024x1024 1024x1280 1024x1536 1024x2048 1024x3072 1024x768 1086x1448 1122x1402 1152x2048 1152x2688 1280x1024 1280x3840 1360x2048 1402x1122 1448x1086 1536x1024 1536x512 1536x864 1648x3840 1672x941 1774x887 1881x836 1915x821 2016x864 2048x1024 2048x1152 2048x1360 2048x2048 2160x3840 2576x3216 2688x1152 2880x2880 3072x1024 3216x2576 3840x1280 3840x1648 3840x2160 512x1536 768x1024 821x1915 836x1881 864x1536 864x2016 887x1774 941x1672'.split(' ')
 const officialImageRows = ['default', ...officialImageSizes.flatMap(size =>
