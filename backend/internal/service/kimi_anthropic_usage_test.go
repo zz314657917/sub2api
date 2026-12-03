@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
@@ -239,12 +240,17 @@ func TestCNProviderAnthropicUsageBillsUncachedInput(t *testing.T) {
 			uncachedInput := max(openAIUsage.InputTokens-openAIUsage.CacheReadInputTokens-openAIUsage.CacheCreationInputTokens, 0)
 			require.Equal(t, tt.wantInput, uncachedInput)
 
-			cost, err := billing.CalculateCost(tt.model, UsageTokens{
-				InputTokens:         uncachedInput,
-				OutputTokens:        openAIUsage.OutputTokens,
-				CacheCreationTokens: openAIUsage.CacheCreationInputTokens,
-				CacheReadTokens:     openAIUsage.CacheReadInputTokens,
-			}, 1)
+			// Compare uncached usage at base rates, independent of DeepSeek peak hours.
+			cost, err := billing.CalculateCostUnified(CostInput{
+				Ctx: t.Context(), Model: tt.model, RateMultiplier: 1,
+				PricingAt: time.Date(2026, 10, 22, 0, 0, 0, 0, time.UTC),
+				Tokens: UsageTokens{
+					InputTokens:         uncachedInput,
+					OutputTokens:        openAIUsage.OutputTokens,
+					CacheCreationTokens: openAIUsage.CacheCreationInputTokens,
+					CacheReadTokens:     openAIUsage.CacheReadInputTokens,
+				},
+			})
 			require.NoError(t, err)
 			require.Positive(t, cost.InputCost, "uncached input must contribute to the final charge")
 

@@ -163,7 +163,7 @@ export default {
       force: 'Force enable',
       filter: 'Filter'
     },
-    openaiFastPolicyHint: 'OpenAI only: follow the client, force Fast, or filter it out. Fast uses priority pricing. Group/global policies take precedence; reconnect WS after changes.',
+    openaiFastPolicyHint: 'OpenAI only: follow the client, force Fast, or filter it out. Fast uses priority prices; group and global policies take precedence. Reconnect existing WebSocket (WS) sessions after changes.',
     accountPoolStrategyLabel: 'Account Pool Strategy',
     accountPoolStrategyHint: 'When another group is selected, the key can still try your private accounts first and fall back to the selected shared pool.',
     accountPoolStrategy: {

@@ -21,16 +21,17 @@ describe('admin settings tabs dark theme', () => {
   it('keeps the settings tabs on a dark surface in dark mode', () => {
     expect(settingsView).not.toContain(':global(.dark) .settings-tabs')
     expect(settingsView).not.toContain(':global(.dark) .settings-tab')
-    expect(settingsView).toContain('.settings-tabs-shell:is(.dark *)')
-    expect(settingsView).toContain('dark:bg-slate-950/95')
-    expect(settingsView).toContain('rgb(15 23 42 / 0.96)')
-    expect(settingsView).toContain('rgb(2 6 23 / 0.9)')
-    expect(settingsView).toContain('.settings-tabs-scroll:is(.dark *)')
-    expect(settingsView).toContain('rgb(2 6 23 / 0.42)')
-    expect(settingsView).toContain('dark:text-slate-400')
-    expect(settingsView).toContain('.settings-tab:is(.dark *)::before')
-    expect(settingsView).toContain('.settings-tab-active:is(.dark *)')
-    expect(settingsView).toContain('rgb(204 120 92 / 0.18)')
-    expect(settingsView).toContain('.settings-tab:is(.dark *):hover')
+    const rule = (selector: string) => settingsView.split(`${selector} {`)[1]?.split('}')[0]
+    expect(rule('.settings-tabs-shell')).toContain('dark:bg-slate-950/95')
+    for (const selector of ['.settings-tabs-shell:is(.dark *)', '.dark .settings-tabs-shell']) {
+      expect(rule(selector)).toContain('background: var(--console-surface)')
+      expect(rule(selector)).toContain('border-color: var(--console-border)')
+    }
+    expect(rule('.settings-tabs-scroll:is(.dark *)')).toContain('background: var(--console-surface)')
+    expect(rule('.settings-tab')).toContain('dark:text-slate-400')
+    expect(rule('.settings-tab:is(.dark *)')).toContain('color: var(--console-muted)')
+    expect(rule('.settings-tab:is(.dark *)::before')).toContain('background: var(--console-surface-hover)')
+    expect(rule('.settings-tab-active:is(.dark *)')).toContain('background: var(--console-accent-soft)')
+    expect(rule('.settings-tab:is(.dark *):hover,\n.settings-tab:is(.dark *):focus-visible')).toContain('color: var(--console-text)')
   })
 })

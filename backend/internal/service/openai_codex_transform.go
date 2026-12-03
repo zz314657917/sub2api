@@ -1459,8 +1459,12 @@ func filterCodexInputWithOptions(input []any, opts codexInputFilterOptions) []an
 }
 
 func normalizeCodexFilterCallID(itemType, id string, preserve bool) string {
-	if preserve && len(id) <= codexCallIDMaxLength {
-		return id
+	if preserve {
+		if len(id) <= codexCallIDMaxLength {
+			return id
+		}
+		// Hash the original replay ID: distinct IDs can normalize to the same candidate.
+		return compactCodexCallIDForItemType(itemType, id)
 	}
 	return normalizeCodexCallIDForItemType(itemType, id)
 }

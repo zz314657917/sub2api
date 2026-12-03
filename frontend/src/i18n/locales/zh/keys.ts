@@ -163,7 +163,7 @@ export default {
       force: '强制启用',
       filter: '过滤'
     },
-    openaiFastPolicyHint: '仅限 OpenAI：透传跟随客户端，强制开启 Fast，过滤移除 Fast。Fast 按 priority 计费；分组/全局策略优先，WS 需重连。',
+    openaiFastPolicyHint: '仅限 OpenAI：透传跟随客户端，强制开启 Fast，过滤移除 Fast。Fast 按 priority 价格计费；分组和全局策略优先。更改后需重新连接已有的 WebSocket（WS）会话。',
     accountPoolStrategyLabel: '账号池策略',
     accountPoolStrategyHint: '选其他分组时也可以先用自己的私有账号；私有池不可用时，按所选分组共享池兜底。',
     accountPoolStrategy: {

@@ -9,6 +9,9 @@ node_modules/
 dist/
 ../backend/internal/web/dist/
 
+# Vendored Redoc 2.0.0 distribution (keep tutorial scripts linted)
+/public/tutorial/seedance-api/redoc-2.0.0/redoc.standalone.js
+
 # 忽略缓存
 .cache/
 .vite/

@@ -45,7 +45,7 @@ func newSparkShadowHTTPResponse() *http.Response {
 			"",
 			"data: [DONE]",
 			"",
-		}, "\\n"))),
+		}, "\n"))),
 	}
 }
 

@@ -8,25 +8,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAPIKeyService_RejectsV22AndAcceptsScopedV23(t *testing.T) {
+func TestAPIKeyService_RejectsLegacySnapshotsAndAcceptsCurrentScopedSnapshot(t *testing.T) {
 	svc := &APIKeyService{}
 	groupID := int64(9)
-	snapshot := &APIKeyAuthSnapshot{Version: 22, GroupID: &groupID, OpenAIFastPolicy: "filter",
+	snapshot := &APIKeyAuthSnapshot{GroupID: &groupID, OpenAIFastPolicy: "filter",
 		Group: &APIKeyAuthGroupSnapshot{ID: groupID, ForceOpenAIUltrafast: true}}
-	key, hit, err := svc.applyAuthCacheEntry("local", &APIKeyAuthCacheEntry{Snapshot: snapshot})
-	require.NoError(t, err)
-	require.False(t, hit)
-	require.Nil(t, key)
+	for _, version := range []int{22, 23} {
+		snapshot.Version = version
+		key, hit, err := svc.applyAuthCacheEntry("local", &APIKeyAuthCacheEntry{Snapshot: snapshot})
+		require.NoError(t, err)
+		require.False(t, hit, "version %d", version)
+		require.Nil(t, key)
+	}
 
-	snapshot.Version = 23
+	snapshot.Version = apiKeyAuthSnapshotVersion
+	snapshot.RiskAlertsMuted = true
+	snapshot.User.KeyRiskAlertsEnabled = true
 	snapshot.User.UserGroupRPMOverrideGroupID = groupID
 	wire, err := json.Marshal(snapshot)
 	require.NoError(t, err)
 	var decoded APIKeyAuthSnapshot
 	require.NoError(t, json.Unmarshal(wire, &decoded))
-	key, hit, err = svc.applyAuthCacheEntry("local", &APIKeyAuthCacheEntry{Snapshot: &decoded})
+	key, hit, err := svc.applyAuthCacheEntry("local", &APIKeyAuthCacheEntry{Snapshot: &decoded})
 	require.NoError(t, err)
 	require.True(t, hit)
+	require.True(t, key.RiskAlertsMuted)
+	require.True(t, key.User.KeyRiskAlertsEnabled)
 	require.Equal(t, groupID, key.User.UserGroupRPMOverrideGroupID)
 	require.Nil(t, key.User.UserGroupRPMOverride)
 	require.Equal(t, "filter", key.OpenAIFastPolicy)

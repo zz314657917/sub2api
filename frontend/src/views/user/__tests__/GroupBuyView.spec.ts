@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
+import { createI18n } from 'vue-i18n'
+import zh from '@/i18n/locales/zh'
 import GroupBuyView from '../GroupBuyView.vue'
 
 const {
@@ -52,6 +54,16 @@ vi.mock('@/api/groupBuy', () => ({
     myOrders,
     bindKey,
   },
+}))
+
+vi.mock('@/api/cafe', () => ({
+  cafeAPI: {
+    overview: vi.fn().mockResolvedValue({ data: { rooms: [] } }),
+    listMyRooms: vi.fn().mockResolvedValue({ data: { items: [] } }),
+  },
+}))
+vi.mock('@/api/payment', () => ({
+  paymentAPI: { getCheckoutInfo: vi.fn().mockResolvedValue({ data: { methods: {} } }) },
 }))
 
 vi.mock('@/stores', () => ({
@@ -157,6 +169,7 @@ function mountView() {
   return mount(GroupBuyView, {
     attachTo: document.body,
     global: {
+      plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })],
       stubs: {
         AppLayout: AppLayoutStub,
         RouterLink: { template: '<a><slot /></a>' },

@@ -28,6 +28,9 @@ vi.mock('@/api', () => ({
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ showError: api.showError, showSuccess: api.showSuccess })
 }))
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ user: { key_risk_alerts_enabled: false } })
+}))
 vi.mock('@/stores/onboarding', () => ({
   useOnboardingStore: () => ({ isCurrentStep: () => false, nextStep: vi.fn() })
 }))
@@ -210,12 +213,9 @@ describe('KeysView OpenAI Fast policy form', () => {
     expect(api.create).toHaveBeenCalledTimes(1)
     const args = api.create.mock.calls[0]
     expect(args.slice(0, 2)).toEqual(['new-key', 2])
-    if (policy === 'passthrough') {
-      expect(args).toHaveLength(11)
-    } else {
-      expect(args).toHaveLength(12)
-      expect(args[11]).toBe(policy)
-    }
+    // The final argument controls risk alerts, independently of Fast policy.
+    expect(args).toHaveLength(13)
+    expect(args.slice(11)).toEqual([policy === 'passthrough' ? undefined : policy, false])
     expect(wrapper.find('#key-form').exists()).toBe(false)
     await openCreate(wrapper)
     expect(field(wrapper).get('button').text()).toBe(policyLabel('passthrough'))

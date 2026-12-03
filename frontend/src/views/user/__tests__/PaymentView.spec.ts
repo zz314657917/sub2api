@@ -241,6 +241,53 @@ describe('PaymentView WeChat JSAPI flow', () => {
     }
   })
 
+  it.each([
+    { state: 'eligible', claimed: false, fixed: 7, first: 13, effectiveFirst: 13, credited: 120,
+      gifts: [['Fixed bonus', '✪ 7'], ['Estimated first recharge bonus', '✪ 13']] },
+    { state: 'claimed', claimed: true, fixed: 7, first: 13, effectiveFirst: 0, credited: 107,
+      gifts: [['Fixed bonus', '✪ 7'], ['Estimated first recharge bonus', 'Already claimed']] },
+    { state: 'fixed only', claimed: false, fixed: 7, first: 0, effectiveFirst: 0, credited: 107,
+      gifts: [['Fixed bonus', '✪ 7']] },
+    { state: 'no gifts', claimed: false, fixed: 0, first: 0, effectiveFirst: 0, credited: 100, gifts: [] },
+  ])('itemizes $state package credits without changing the charge', async ({ claimed, fixed, first, effectiveFirst, credited, gifts }) => {
+    routeState.query = {}
+    getCheckoutInfo.mockResolvedValue({ data: {
+      ...checkoutInfoFixture().data,
+      recharge_fee_rate: 2,
+      monthly_recharge_bonus_claimed: claimed,
+      recharge_packages: [{ id: 'pack', pay_amount: 100, credited_amount: 100 + fixed + first,
+        bonus_amount: fixed + first, fixed_bonus_amount: fixed, first_bonus_amount: first,
+        effective_first_bonus_amount: effectiveFirst, effective_bonus_amount: fixed + effectiveFirst,
+        effective_credited_amount: credited, sort_order: 1 }],
+    } })
+    createOrder.mockResolvedValue({ ...jsapiOrderFixture('pack-token'), result_type: 'qr_code', qr_code: 'mock-qr' })
+    const wrapper = shallowMount(PaymentView, {
+      global: { stubs: { AppLayout: { template: '<div><slot /></div>' } } },
+    })
+    try {
+      await flushPromises()
+      const card = wrapper.get('button.pricing-preset')
+      expect(card.findAll('span').map(span => span.text())).toEqual([
+        '¥100', `Credits ✪ ${credited}`, ...gifts.map(([label, value]) => `${label}: ${value}`),
+      ])
+      await card.trigger('click')
+      const summary = wrapper.get('.pricing-recharge-summary')
+      const rows = summary.findAll('div').filter(div => div.element.children.length === 2 &&
+        Array.from(div.element.children).every(child => child.tagName === 'SPAN'))
+      const pairs = rows.map(row => row.findAll('span').map(span => span.text()))
+      expect(pairs.filter(([label]) => label.includes('bonus'))).toEqual(gifts)
+      expect(pairs).toEqual(expect.arrayContaining([
+        ['Purchase amount', '¥100'], ['payment.creditedBalance', `✪ ${credited}`],
+        ['payment.fee (2%)', '¥2'], ['Total due', '¥102'],
+      ]))
+      await summary.get('button').trigger('click')
+      expect(createOrder).toHaveBeenCalledTimes(1)
+      expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ amount: 100, recharge_package_id: 'pack', order_type: 'balance' }))
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it.each([false, true])('shows the loaded transaction count and scrolls with reduced motion=%s', async (reduceMotion) => {
     routeState.query = {}
     getMyOrders.mockResolvedValue({ data: { items: [{ id: 11 }, { id: 12 }], total: 42 } })

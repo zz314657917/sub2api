@@ -133,12 +133,12 @@
                               :disabled="!rechargePackageAvailable(pkg)"
                               @click="selectRechargePackage(pkg.id)"
                             >
-                              <span v-if="pkg.effective_bonus_amount > 0" class="absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-orange-500 px-2 py-0.5 text-[10px] font-bold text-white">
-                                {{ pt((pkg.effective_first_bonus_amount ?? 0) > 0 ? 'firstBonusBadge' : 'bonusBadge', { amount: formatNumber(pkg.effective_bonus_amount) }) }}
-                              </span>
                               <span class="block text-[1.65rem] font-black leading-none">{{ formatSelectedPaymentAmount(pkg.pay_amount) }}</span>
                               <span class="pricing-caption mt-2 block text-xs leading-5">
                                 {{ pt('creditedAmountLine', { amount: formatRechargeCreditAmount(pkg.effective_credited_amount) }) }}
+                              </span>
+                              <span v-for="gift in rechargeGiftLines(pkg)" :key="gift.label" class="pricing-caption block text-xs leading-5">
+                                {{ gift.label }}: {{ gift.value }}
                               </span>
                             </button>
                           </div>
@@ -180,14 +180,9 @@
                             <span class="pricing-muted">{{ t('payment.creditedBalance') }}</span>
                             <span class="pricing-strong font-semibold">{{ formatRechargeCreditAmount(effectiveCreditedAmount) }}</span>
                           </div>
-                          <div v-if="selectedRechargePackage && selectedRechargePackage.bonus_amount > 0" class="flex items-center justify-between gap-4">
-                            <span class="pricing-muted">{{ pt('bonusAmount') }}</span>
-                            <span class="pricing-strong font-semibold">
-                              {{ selectedRechargePackage.effective_bonus_amount > 0
-                                ? formatRechargeCreditAmount(selectedRechargePackage.effective_bonus_amount)
-                                : pt('bonusAlreadyClaimedSummary')
-                              }}
-                            </span>
+                          <div v-for="gift in selectedRechargePackage ? rechargeGiftLines(selectedRechargePackage) : []" :key="gift.label" class="flex items-center justify-between gap-4">
+                            <span class="pricing-muted">{{ gift.label }}</span>
+                            <span class="pricing-strong font-semibold">{{ gift.value }}</span>
                           </div>
                           <div v-if="selectedMethodLabel" class="flex items-center justify-between gap-4">
                             <span class="pricing-muted">{{ t('payment.paymentMethod') }}</span>
@@ -701,7 +696,8 @@ const pricingCatalog = {
     rechargeStep: '第一步：选择积分档位',
     monthlyBonusAvailable: '首次充值赠送可用',
     monthlyBonusClaimed: '已完成首充',
-    firstBonusBadge: '首充+{amount}',
+    fixedGift: '固定赠额',
+    firstGiftEstimate: '预计首充赠额',
     noRechargePackages: '后台暂未配置可用积分档位',
     bonusBadge: '+{amount}',
     creditedAmountLine: '到账 {amount}',
@@ -788,7 +784,8 @@ const pricingCatalog = {
     rechargeStep: 'Step 1: choose a credit package',
     monthlyBonusAvailable: 'First recharge bonus available',
     monthlyBonusClaimed: 'First recharge completed',
-    firstBonusBadge: 'First recharge +{amount}',
+    fixedGift: 'Fixed bonus',
+    firstGiftEstimate: 'Estimated first recharge bonus',
     noRechargePackages: 'No credit packages are currently available',
     bonusBadge: '+{amount}',
     creditedAmountLine: 'Credits {amount}',
@@ -1271,6 +1268,24 @@ function formatMembershipDate(value: string): string {
 function formatRechargeCreditAmount(value: number): string {
   const amount = Number.isFinite(value) ? value : 0
   return formatCreditAmount(amount, { minimumFractionDigits: 0, maximumFractionDigits: 4 })
+}
+
+function rechargeGiftLines(pkg: RechargePackage): { label: string; value: string }[] {
+  const lines = []
+  if (pkg.fixed_bonus_amount !== undefined && pkg.fixed_bonus_amount > 0) {
+    lines.push({ label: pt('fixedGift'), value: formatRechargeCreditAmount(pkg.fixed_bonus_amount) })
+  }
+  if (pkg.effective_first_bonus_amount !== undefined && pkg.effective_first_bonus_amount > 0) {
+    lines.push({ label: pt('firstGiftEstimate'), value: formatRechargeCreditAmount(pkg.effective_first_bonus_amount) })
+  } else if (checkout.value.monthly_recharge_bonus_claimed && (pkg.first_bonus_amount ?? 0) > 0) {
+    lines.push({ label: pt('firstGiftEstimate'), value: pt('bonusAlreadyClaimedSummary') })
+  }
+  // Older checkout responses only report a total. Do not infer a first gift from it.
+  if (pkg.fixed_bonus_amount === undefined && pkg.effective_first_bonus_amount === undefined && pkg.bonus_amount > 0) {
+    lines.push({ label: pt('bonusAmount'), value: pkg.effective_bonus_amount > 0
+      ? formatRechargeCreditAmount(pkg.effective_bonus_amount) : pt('bonusAlreadyClaimedSummary') })
+  }
+  return lines
 }
 
 const membershipCurrentLabel = computed(() => {
