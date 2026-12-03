@@ -105,7 +105,9 @@ describe('model call reference', () => {
     expect(ids.every(id => imageModelOptions.includes(id))).toBe(true)
     for (const selector of ['.reference-sidebar .model-entry', '.cards a']) {
       const links = wrapper.findAll(selector)
-      expect(links.map(l => l.attributes('href')).sort()).toEqual(imageApiGuides.map(g => modelDocLink(g.key)).sort())
+      const listed = imageApiGuides.filter(g => ['GPT Image', 'Nano Banana', 'Midjourney', 'Grok Imagine', 'Seedream'].includes(g.family))
+      expect(links).toHaveLength(25)
+      expect(links.map(l => l.attributes('href')).sort()).toEqual(listed.map(g => modelDocLink(g.key)).sort())
       expect(links.every(l => l.get('.method').text() === 'POST')).toBe(true)
     }
     expect(JSON.stringify([imageApiGuides, spec])).not.toMatch(/apimart|apimark|upstream_model|upstream_cost|cost_multiplier/i)

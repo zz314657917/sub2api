@@ -141,6 +141,7 @@ const seedanceOrder = [
   'seedance-2-0', 'seedance-2-0-fast', 'seedance-2-0-mini', 'seedance-2-0-special', 'seedance-2-0-fast-special', 'seedance-2-0-mini-special'
 ]
 const seedanceRank = new Map(seedanceOrder.map((key, index) => [key, index]))
+const listedImageFamilies = new Set(['GPT Image', 'Nano Banana', 'Midjourney', 'Grok Imagine', 'Seedream'])
 const modelSections = computed(() => {
   const term = query.value.trim().toLowerCase()
   return modelApiCategories.map(category => {
@@ -148,6 +149,7 @@ const modelSections = computed(() => {
     type DirectoryItem = { key: string; label: string; navLabel: string; badge?: 'POST' | '待验证' }
     const families = new Map<string, DirectoryItem[]>()
     for (const guide of mediaGuides.value.filter(guide => guide.category === category.id)) {
+      if (guide.category === 'image' && !listedImageFamilies.has(guide.family)) continue
       const methods = [...new Set(guide.endpoints.map(endpoint => endpoint.method))]
       const badge = methods.includes('POST') ? 'POST' : undefined
       const modelNames = guide.fields.find(([name]) => name === 'model')?.[1] ?? ''
