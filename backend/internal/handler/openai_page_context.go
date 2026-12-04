@@ -11,10 +11,15 @@ import (
 
 var codexSelectedPageName = regexp.MustCompile(`^codex_apps_selected_page_part_([1-9][0-9]*)_of_([1-9][0-9]*)$`)
 
-// Desktop page snapshots are standalone outputs, not results of a model call.
+var codexContextTagName = regexp.MustCompile(`^[A-Za-z0-9_]{1,128}$`)
+
+// Codex sends external agent context as standalone outputs, not results of a model call.
 // Keep their contents as untrusted user text, including when replaying history.
 func normalizeCodexPageContext(body []byte) ([]byte, bool) {
-	if !bytes.Contains(body, []byte("codex_apps_")) || !hasUniqueJSONMembers(body) {
+	if !bytes.Contains(body, []byte(`\u`)) && (!bytes.Contains(body, []byte("function_call_output")) || !bytes.Contains(body, []byte("agent"))) {
+		return body, false
+	}
+	if !hasUniqueJSONMembers(body) {
 		return body, false
 	}
 	var request map[string]json.RawMessage
@@ -45,15 +50,19 @@ func normalizeCodexPageContext(body []byte) ([]byte, bool) {
 				continue
 			}
 		}
-		name, output := readString("name"), readString("output")
-		if !validCodexPageContext(name, output) {
+		var output *string
+		if json.Unmarshal(item["output"], &output) != nil || output == nil {
+			continue
+		}
+		text, ok := codexAgentContextText(readString("name"), *output)
+		if !ok {
 			continue
 		}
 		encoded, err := json.Marshal(map[string]any{
 			"type": "message", "role": "user",
 			"content": []map[string]string{{
 				"type": "input_text",
-				"text": "<external_" + name + ">\n" + output + "\n</external_" + name + ">",
+				"text": text,
 			}},
 		})
 		if err != nil {
@@ -75,6 +84,25 @@ func normalizeCodexPageContext(body []byte) ([]byte, bool) {
 		return body, false
 	}
 	return encoded, true
+}
+
+func codexAgentContextText(name, output string) (string, bool) {
+	switch {
+	case name == "codex_apps_open_page" || codexSelectedPageName.MatchString(name):
+		if !validCodexPageContext(name, output) {
+			return "", false
+		}
+		output = "\n" + output + "\n"
+	case name == "browser_info" || name == "browser_tabs" || name == "terminal_info" || name == "goal_objective" || name == "untrusted_context" || name == "ide_context":
+		if strings.TrimSpace(output) == "" {
+			return "", false
+		}
+	case name == "proposed_plan" && output == "":
+		return "", false
+	case !codexContextTagName.MatchString(name):
+		name = "agent_context"
+	}
+	return "<external_" + name + ">" + output + "</external_" + name + ">", true
 }
 
 func validCodexPageContext(name, output string) bool {

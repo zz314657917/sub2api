@@ -61,7 +61,9 @@ func TestUpstreamEightPageRejectsAmbiguity(t *testing.T) {
 		upstreamEightPage(t, "codex_apps_open_page", `{"page_id":""}`, ""),
 		upstreamEightPage(t, "codex_apps_open_page", `[]`, ""),
 		upstreamEightPage(t, "codex_apps_open_page", `null`, ""),
-		upstreamEightPage(t, "codex_apps_unknown", `{"page_id":"p"}`, ""),
+		upstreamEightPage(t, "browser_tabs", "  ", ""),
+		`{"type":"function_call_output","namespace":"agent","name":"browser_tabs","output":{}}`,
+		`{"type":"function_call_output","name":"browser_tabs","output":"tabs"}`,
 		upstreamEightPage(t, "codex_apps_selected_page_part_2_of_1", "Companion Page snapshot part 2 of 1:\n{}", ""),
 		upstreamEightPage(t, "codex_apps_selected_page_part_1_of_2", "Companion Page snapshot part 2 of 2:\n{}", ""),
 		upstreamEightPage(t, "codex_apps_selected_page_part_1_of_2", "Companion Page snapshot part 1 of 2:\n ", ""),
@@ -78,6 +80,25 @@ func TestUpstreamEightPageRejectsAmbiguity(t *testing.T) {
 	got, changed := normalizeCodexPageContext(body)
 	require.False(t, changed)
 	require.Equal(t, body, got)
+}
+
+func TestCodexStandaloneAgentContext(t *testing.T) {
+	for _, tc := range []struct{ name, tag string }{
+		{"browser_tabs", "browser_tabs"},
+		{"codex_apps_unknown", "codex_apps_unknown"},
+		{"bad><tag", "agent_context"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := upstreamEightPage(t, tc.name, "tab list", `,"call_id":" "`)
+			item = strings.Replace(item, `"agent"`, `"\u0061gent"`, 1)
+			body := []byte(`{"input":[` + item + `,{"type":"function_call_output","call_id":"call_1","output":"actual result"}]}`)
+			got, changed := normalizeCodexPageContext(body)
+			require.True(t, changed)
+			require.Equal(t, "user", gjson.GetBytes(got, "input.0.role").String())
+			require.Equal(t, "<external_"+tc.tag+">tab list</external_"+tc.tag+">", gjson.GetBytes(got, "input.0.content.0.text").String())
+			require.Equal(t, gjson.GetBytes(body, "input.1").Raw, gjson.GetBytes(got, "input.1").Raw)
+		})
+	}
 }
 
 func TestUpstreamEightPageMixedBootstrap(t *testing.T) {
