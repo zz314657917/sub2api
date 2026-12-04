@@ -1741,6 +1741,57 @@ func TestHandleGeminiStreamingResponse_ForwardedCommentFrames(t *testing.T) {
 	}
 }
 
+func TestAntigravityClaudeTerminalFrames(t *testing.T) {
+	svc := newAntigravityTestService(&config.Config{})
+	const text = `{"candidates":[{"content":{"parts":[{"text":"partial"}]}}]}`
+	const thought = `{"candidates":[{"content":{"parts":[{"thought":true,"text":"thinking"}]}}]}`
+	const safety = `{"candidates":[{"finishReason":"SAFETY"}]}`
+	const invalid = `{"candidates":[{"finishReason":"UNEXPECTED_TOOL_CALL"}]}`
+	const blocked = `{"promptFeedback":{"blockReason":"SAFETY"}}`
+	const usage = `{"usageMetadata":{"promptTokenCount":9}}`
+	for _, tc := range []struct {
+		name   string
+		stream bool
+		frames []string
+		want   string
+		status int
+	}{
+		{"text_then_safety", false, []string{text, safety, usage}, `"stop_reason":"refusal"`, 200},
+		{"thinking_then_invalid", false, []string{thought, invalid, usage}, `upstream_error`, 502},
+		{"empty_invalid_then_usage", false, []string{invalid, usage}, `upstream_error`, 502},
+		{"prompt_block_then_usage", false, []string{blocked, usage}, `"stop_reason":"refusal"`, 200},
+		{"stream_prompt_block", true, []string{blocked, usage}, `"stop_reason":"refusal"`, 200},
+		{"stream_safety", true, []string{safety, usage}, `"stop_reason":"refusal"`, 200},
+		{"stream_invalid", true, []string{invalid, usage}, `event: error`, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			var body strings.Builder
+			for _, frame := range tc.frames {
+				fmt.Fprintf(&body, "data: {\"response\":%s}\n\n", frame)
+			}
+			forward := svc.handleClaudeStreamToNonStreaming
+			if tc.stream {
+				forward = svc.handleClaudeStreamingResponse
+			}
+			result, err := forward(c, &http.Response{Body: io.NopCloser(strings.NewReader(body.String()))}, time.Now(), "gemini-4-argon")
+			require.Equal(t, tc.status, rec.Code)
+			require.Contains(t, rec.Body.String(), tc.want)
+			if tc.status == 502 {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, 9, result.usage.InputTokens)
+			if tc.want == `event: error` {
+				require.NotContains(t, rec.Body.String(), "event: message_stop")
+			}
+		})
+	}
+}
+
 func TestAntigravityCommittedEmptyStreamDoesNotReplay(t *testing.T) {
 	svc := newAntigravityTestService(&config.Config{})
 	for _, committed := range []bool{false, true} {

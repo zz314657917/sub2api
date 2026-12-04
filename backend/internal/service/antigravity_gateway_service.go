@@ -3818,6 +3818,8 @@ func (s *AntigravityGatewayService) handleClaudeStreamToNonStreaming(c *gin.Cont
 	var firstTokenMs *int
 	var last map[string]any
 	var lastWithParts map[string]any
+	var terminalReason string
+	var terminalResponse, blockedResponse, latestUsage map[string]any
 	var collectedParts []map[string]any // 收集所有 parts（包括 text、thinking、functionCall、inlineData 等）
 
 	type scanEvent struct {
@@ -3909,8 +3911,20 @@ func (s *AntigravityGatewayService) handleClaudeStreamToNonStreaming(c *gin.Cont
 
 			// A terminal failure may have no parts; detect it before selecting
 			// lastWithParts so earlier content cannot turn a failure into success.
-			if extractGeminiFinishReason(parsed) == "MALFORMED_FUNCTION_CALL" {
-				return nil, s.writeClaudeError(c, http.StatusBadGateway, "malformed_function_call", antigravity.ErrMalformedFunctionCall.Error())
+			if reason := extractGeminiFinishReason(parsed); reason != "" {
+				if reason == "MALFORMED_FUNCTION_CALL" {
+					return nil, s.writeClaudeError(c, http.StatusBadGateway, "malformed_function_call", antigravity.ErrMalformedFunctionCall.Error())
+				}
+				terminalReason = reason
+				terminalResponse = parsed
+			}
+			if u, ok := parsed["usageMetadata"].(map[string]any); ok {
+				latestUsage = u
+			}
+			feedback, _ := parsed["promptFeedback"].(map[string]any)
+			candidates, _ := parsed["candidates"].([]any)
+			if reason, _ := feedback["blockReason"].(string); reason != "" && len(candidates) == 0 {
+				blockedResponse = parsed
 			}
 
 			// 记录首 token 时间
@@ -3953,9 +3967,22 @@ returnResponse:
 		}
 	}
 
-	// 将收集的所有 parts 合并到最终响应中
-	if len(collectedParts) > 0 {
+	// A terminal reason and the final usage can arrive in frames without parts.
+	if blockedResponse != nil {
+		finalResponse = blockedResponse
+	} else {
+		if lastWithParts == nil && terminalResponse != nil {
+			finalResponse = terminalResponse
+		}
 		finalResponse = mergeCollectedPartsToResponse(finalResponse, collectedParts)
+		if candidates, _ := finalResponse["candidates"].([]any); terminalReason != "" && len(candidates) > 0 {
+			if candidate, ok := candidates[0].(map[string]any); ok {
+				candidate["finishReason"] = terminalReason
+			}
+		}
+	}
+	if latestUsage != nil {
+		finalResponse["usageMetadata"] = latestUsage
 	}
 
 	// 序列化为 JSON（Gemini 格式）
@@ -4109,7 +4136,7 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 		select {
 		case ev, ok := <-events:
 			if !ok {
-				if !processor.HasContent() && c.Writer.Written() && !cw.Disconnected() {
+				if !processor.HasContent() && !processor.HasTerminalOutcome() && c.Writer.Written() && !cw.Disconnected() {
 					return nil, newAntigravityCompatCommittedNoContentError("antigravity stream ended without content after response commitment")
 				}
 				// 上游完成，发送结束事件
