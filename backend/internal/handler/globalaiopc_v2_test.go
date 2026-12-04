@@ -17,6 +17,24 @@ import (
 	"time"
 )
 
+type localV2PricingStore struct {
+	modelMarketSettingRepoStub
+	reads int
+	err   error
+}
+
+func (s *localV2PricingStore) GetMultiple(ctx context.Context, keys []string) (map[string]string, error) {
+	for _, key := range keys {
+		if key == "globalaiopc_v2_seedance_special_multiplier" {
+			s.reads++
+			if s.err != nil {
+				return nil, s.err
+			}
+		}
+	}
+	return s.modelMarketSettingRepoStub.GetMultiple(ctx, keys)
+}
+
 type localV2BillingCache struct{ service.BillingCache }
 
 func (localV2BillingCache) GetUserBalance(context.Context, int64) (float64, error) { return 100, nil }
@@ -49,7 +67,7 @@ func (l *localV2HandlerLedger) Observe(ctx context.Context, id, aid int64, tid s
 	return &l.task, nil
 }
 func TestGlobalAIOPCV2HandlerLocalLifecycle(t *testing.T) {
-	const body = `{"model":"video-test","prompt":"sample"}`
+	const body = `{"model":"sd_2.5_flash_special","prompt":"sample"}`
 	const id = "mcp-example"
 	root := service.GlobalAIOPCV2TasksPath
 	var posts, gets atomic.Int32
@@ -73,14 +91,17 @@ func TestGlobalAIOPCV2HandlerLocalLifecycle(t *testing.T) {
 	}))
 	defer mock.Close()
 	gid := int64(100)
-	g := &service.Group{ID: gid, Platform: service.PlatformOpenAI, Status: service.StatusActive, AllowImageGeneration: true, RoutingScope: service.GroupRoutingScopeVideo, Hydrated: true, ModelMatchPatterns: []string{"video-*"}}
+	g := &service.Group{ID: gid, Platform: service.PlatformOpenAI, Status: service.StatusActive, AllowImageGeneration: true, RoutingScope: service.GroupRoutingScopeVideo, Hydrated: true, ModelMatchPatterns: []string{"sd_2.5_flash_special"}}
 	k := &service.APIKey{ID: 3, UserID: 7, User: &service.User{ID: 7, Status: service.StatusActive}, GroupID: &gid, Group: g}
 	a := service.Account{ID: 4, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true, GroupIDs: []int64{gid}, Credentials: map[string]any{"base_url": mock.URL, "api_key": "local"}, Extra: map[string]any{service.GlobalAIOPCV2EnabledExtraKey: true}}
-	sku := service.GlobalAIOPCV2SKU{ModelKey: "video-test", SKU: "s", Revision: "rev", BillingUnit: "CALL_BASED", UnitPrice: "3", Configured: true}
+	sku := service.GlobalAIOPCV2SKU{ModelKey: "sd_2.5_flash_special", SKU: "s", Revision: "rev", BillingUnit: "TIME_BASED", UnitPrice: "3", Configured: true}
 	for key, v := range service.NewGlobalAIOPCV2CatalogUpdate(&a, []service.GlobalAIOPCV2SKU{sku}) {
 		a.Extra[key] = v
 	}
-	rule, e := service.NewGlobalAIOPCV2RuleUpdate(&a, service.GlobalAIOPCV2Rule{SKU: "s", SKURevision: "rev", Mode: "cost_multiplier", CreditRate: "1", MaxCredits: "10", CostMultiplier: "1", Confirmed: true})
+	store := &localV2PricingStore{modelMarketSettingRepoStub: modelMarketSettingRepoStub{values: map[string]string{"globalaiopc_v2_seedance_special_multiplier": "1.30"}}}
+	settings := service.NewSettingService(store, &config.Config{})
+	rule, e := service.NewGlobalAIOPCV2RuleUpdate(&a, service.GlobalAIOPCV2Rule{SKU: "s", SKURevision: "rev", Mode: "cost_multiplier", CreditRate: "1", MaxCredits: "10", CostMultiplier: "1.30", Confirmed: true}, service.NewGlobalAIOPCV2Multiplier(context.Background(), settings))
+	store.reads = 0
 	require.NoError(t, e)
 	for key, v := range rule {
 		a.Extra[key] = v
@@ -91,7 +112,7 @@ func TestGlobalAIOPCV2HandlerLocalLifecycle(t *testing.T) {
 	conc := service.NewConcurrencyService(nil)
 	billing := service.NewBillingCacheService(localV2BillingCache{}, nil, nil, nil, nil, nil, cfg)
 	t.Cleanup(billing.Stop)
-	gateway := service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, nil, cfg, nil, conc, nil, nil, billing, localArkHTTP{server: mock}, &service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil)
+	gateway := service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, nil, cfg, nil, conc, nil, nil, billing, localArkHTTP{server: mock}, &service.DeferredService{}, nil, nil, nil, nil, nil, settings, nil)
 	ledger := &localV2HandlerLedger{v2SubmitLedger{fresh: true}}
 	h := &OpenAIGatewayHandler{gatewayService: gateway, v2Ledger: ledger, billingCacheService: billing, concurrencyHelper: NewConcurrencyHelper(conc, SSEPingFormatNone, time.Second), apiKeyService: &service.APIKeyService{}, cfg: cfg}
 	call := func(key *service.APIKey, method, idem, requestBody string) *httptest.ResponseRecorder {
@@ -113,7 +134,7 @@ func TestGlobalAIOPCV2HandlerLocalLifecycle(t *testing.T) {
 	}
 	require.Equal(t, 400, call(k, "POST", "", body).Code)
 	for _, callback := range []string{`"callback_url":"https://example.test/task"`, `"options":{"webHookUrl":"https://example.test/task"}`} {
-		w := call(k, "POST", "blocked", `{"model":"video-test",`+callback+`}`)
+		w := call(k, "POST", "blocked", `{"model":"sd_2.5_flash_special",`+callback+`}`)
 		require.Equal(t, 400, w.Code)
 		require.Contains(t, w.Body.String(), "query the task")
 		require.Zero(t, posts.Load())
@@ -130,11 +151,22 @@ func TestGlobalAIOPCV2HandlerLocalLifecycle(t *testing.T) {
 	require.Zero(t, gets.Load())
 
 	h.cfg = cfg
+	store.err = errors.New("private settings database diagnostic")
+	w = call(k, "POST", "i", body)
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	require.NotContains(t, w.Body.String(), store.err.Error())
+	require.True(t, ledger.fresh)
+	require.Zero(t, posts.Load())
+	require.Equal(t, 1, store.reads)
+	store.err = nil
 	w = call(k, "POST", "i", body)
 	require.Equal(t, 201, w.Code, w.Body.String())
 	require.JSONEq(t, `{"id":"mcp-example","status":"queued"}`, w.Body.String())
+	require.Equal(t, "1.30", ledger.task.Snapshot.CostMultiplier)
+	require.Equal(t, 2, store.reads)
+	store.err = errors.New("settings offline during replay and GET")
 	h.cfg = &simpleCfg
-	w = call(k, "POST", "i", `{"model":"video-test","prompt":"different"}`)
+	w = call(k, "POST", "i", `{"model":"sd_2.5_flash_special","prompt":"different"}`)
 	require.Equal(t, http.StatusConflict, w.Code)
 	alter := *k
 	alterGroup := *g
@@ -153,6 +185,10 @@ func TestGlobalAIOPCV2HandlerLocalLifecycle(t *testing.T) {
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.JSONEq(t, completed, w.Body.String())
 	require.Equal(t, "3", *ledger.task.Amount)
+	require.Equal(t, 2, store.reads, "bound requests must not consult current policy")
+	charged, err := ledger.task.Snapshot.Charge(*ledger.task.Amount)
+	require.NoError(t, err)
+	require.Equal(t, "3.90000000", charged)
 	require.EqualValues(t, 1, posts.Load())
 	require.EqualValues(t, 2, gets.Load())
 }

@@ -66,6 +66,7 @@ func (s *OpenAIGatewayService) ReadVideoRetailPrices(ctx context.Context, key *A
 	}
 	groups := key.routeGroupsByID()
 	prices := map[VideoRetailSpecification]VideoRetailPrice{}
+	v2Multiplier := s.GlobalAIOPCV2Multiplier(ctx)
 	pool := NormalizeAccountPoolStrategy(key.AccountPoolStrategy)
 	for id, group := range groups {
 		if group.Platform != PlatformOpenAI || !group.IsActive() || !GroupAllowsImageGeneration(group) {
@@ -217,7 +218,7 @@ func (s *OpenAIGatewayService) ReadVideoRetailPrices(ctx context.Context, key *A
 			if !allowed {
 				continue
 			}
-			catalog, err := ReadGlobalAIOPCV2Catalog(a)
+			catalog, err := readStoredV2Catalog(a)
 			if err != nil {
 				continue
 			}
@@ -240,7 +241,10 @@ func (s *OpenAIGatewayService) ReadVideoRetailPrices(ctx context.Context, key *A
 					if _, err := ParseGlobalAIOPCV2Request(payload); err != nil {
 						continue
 					}
-					q, err := QuoteGlobalAIOPCV2(a, payload)
+					q, err := QuoteGlobalAIOPCV2(a, payload, v2Multiplier)
+					if errors.Is(err, ErrGlobalAIOPCV2PricingUnavailable) {
+						return out, err
+					}
 					if err != nil || q.SKU != sku.SKU {
 						continue
 					}

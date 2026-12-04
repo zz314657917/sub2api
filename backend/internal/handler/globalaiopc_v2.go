@@ -156,6 +156,7 @@ func (h *OpenAIGatewayHandler) GlobalAIOPCV2Tasks(c *gin.Context) {
 			h.errorResponse(c, status, code, msg)
 			return
 		}
+		multiplier := h.gatewayService.GlobalAIOPCV2Multiplier(ctx)
 		selection, account, snapshot, err = selectQuotedV2Account(ctx, key.PinnedAccountID, func(excluded map[int64]struct{}) (*service.AccountSelectionResult, error) {
 			s, _, e := h.gatewayService.SelectAccountWithSchedulerForCapabilityForUser(ctx, key.GroupID, "", "", info.Model, excluded, service.OpenAIUpstreamTransportHTTPSSE, service.OpenAIEndpointCapabilityGlobalAIOPCV2, false, subject.UserID, service.PlatformOpenAI)
 			return s, e
@@ -164,7 +165,10 @@ func (h *OpenAIGatewayHandler) GlobalAIOPCV2Tasks(c *gin.Context) {
 			if e != nil {
 				return nil, service.GlobalAIOPCV2PriceSnapshot{}, e
 			}
-			price, e := service.QuoteGlobalAIOPCV2(a, body)
+			price, e := service.QuoteGlobalAIOPCV2(a, body, multiplier)
+			if errors.Is(e, service.ErrGlobalAIOPCV2PricingUnavailable) {
+				return nil, price, e
+			}
 			if e != nil {
 				return nil, price, errNoV2Quote
 			}

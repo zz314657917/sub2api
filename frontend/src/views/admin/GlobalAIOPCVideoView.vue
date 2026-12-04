@@ -5,8 +5,9 @@
         <div><h1 class="text-xl font-semibold">GlobalAIOPC V2 视频</h1><p class="input-hint">仅管理账号价格树中的 video_gen。TTS、Suno、图像及 Ark 不在此目录。</p></div>
         <RouterLink to="/admin/accounts" class="btn btn-secondary">管理账号开关</RouterLink>
       </div>
-      <nav class="flex gap-2" aria-label="视频运营">
+      <nav class="flex flex-wrap gap-2" aria-label="视频运营">
         <button type="button" :class="['btn', tab === 'catalog' ? 'btn-primary' : 'btn-secondary']" :disabled="busy" @click="tab = 'catalog'">账号目录与售价</button>
+        <button type="button" :class="['btn', tab === 'pricing' ? 'btn-primary' : 'btn-secondary']" :disabled="busy" @click="tab = 'pricing'">Seedance 定价倍率</button>
         <button type="button" :class="['btn', tab === 'review' ? 'btn-primary' : 'btn-secondary']" :disabled="busy" @click="tab = 'review'">待对账任务</button>
       </nav>
       <section v-show="tab === 'catalog'" class="space-y-4">
@@ -51,6 +52,7 @@
           </table></div>
         </div>
       </section>
+      <SeedancePricingForm v-if="tab === 'pricing'" @busy="busy = $event" @saved="invalidatePricingCatalog" />
       <GlobalAIOPCReviewPanel v-if="tab === 'review'" @busy="busy = $event" />
     </main>
   </AppLayout>
@@ -61,10 +63,11 @@ import { computed, onMounted, ref } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import GlobalAIOPCSaleForm from '@/components/account/GlobalAIOPCSaleForm.vue'
 import GlobalAIOPCReviewPanel from '@/components/account/GlobalAIOPCReviewPanel.vue'
+import SeedancePricingForm from '@/components/account/SeedancePricingForm.vue'
 import { list as listAccounts } from '@/api/admin/accounts'
 import { videoAdmin, type SaleRule, type VideoCatalog, type VideoSKU } from '@/api/admin/globalaiopcVideo'
 import { extractApiErrorMessage } from '@/utils/apiError'
-const tab = ref<'catalog' | 'review'>('catalog')
+const tab = ref<'catalog' | 'review' | 'pricing'>('catalog')
 const accounts = ref<{ id: number; name: string }[]>([])
 const accountID = ref(0)
 const accountsLoaded = ref(false)
@@ -81,6 +84,10 @@ function pricingLabel(rule?: SaleRule) {
   return `${rule.mode === 'official_discount' ? `对客折扣 ${rule.customer_discount}` : `成本倍率 ${rule.cost_multiplier}`} · 每积分 ${rule.credit_rate} · 上限 ${rule.max_credits} 积分`
 }
 function resetCatalog() { editing.value = null; catalog.value = null; search.value = ''; error.value = ''; notice.value = '' }
+function invalidatePricingCatalog() {
+  resetCatalog()
+  if (accountID.value) notice.value = '倍率已更新，请重新读取已同步目录以查看当前售价。'
+}
 async function loadAccounts() {
   if (busy.value) return
   busy.value = true; resetCatalog(); accountID.value = 0; accounts.value = []; accountsLoaded.value = false

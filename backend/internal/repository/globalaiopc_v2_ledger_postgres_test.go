@@ -263,14 +263,16 @@ func TestGlobalAIOPCV2LedgerPostgres(t *testing.T) {
 		for k, v := range service.NewGlobalAIOPCV2CatalogUpdate(a, []service.GlobalAIOPCV2SKU{sku}) {
 			a.Extra[k] = v
 		}
-		rules, err := service.NewGlobalAIOPCV2RuleUpdate(a, service.GlobalAIOPCV2Rule{SKU: sku.SKU, SKURevision: sku.Revision, Confirmed: true, Mode: "cost_multiplier", CreditRate: "1", MaxCredits: "2", CostMultiplier: "1.3"})
+		// Simulate a task sold before the default changed to 1.15.
+		legacy := func() (string, error) { return "1.30", nil }
+		rules, err := service.NewGlobalAIOPCV2RuleUpdate(a, service.GlobalAIOPCV2Rule{SKU: sku.SKU, SKURevision: sku.Revision, Confirmed: true, Mode: "cost_multiplier", CreditRate: "1", MaxCredits: "2", CostMultiplier: "1.30"}, legacy)
 		require.NoError(t, err)
 		for k, v := range rules {
 			a.Extra[k] = v
 		}
 		order := in
 		order.IdempotencyKey = "special-retail"
-		order.Snapshot, err = service.QuoteGlobalAIOPCV2(a, []byte(`{"model":"sd_2.5_flash_special","resolution":"720p"}`))
+		order.Snapshot, err = service.QuoteGlobalAIOPCV2(a, []byte(`{"model":"sd_2.5_flash_special","resolution":"720p"}`), legacy)
 		require.NoError(t, err)
 		held, fresh, err := repo.Reserve(ctx, order)
 		require.NoError(t, err)

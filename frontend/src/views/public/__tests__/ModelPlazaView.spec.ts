@@ -179,31 +179,31 @@ describe('ModelPlazaView model discovery', () => {
 
   it('renders discounted Seedance video token prices without the historical currency multiplier', async () => {
     const catalog = createCatalog()
-    catalog.version = 19
+    catalog.version = 30
     catalog.groups = [{
       id: 'seedance-2-5',
       title: 'Doubao Seedance 2.5',
       category: 'video',
       platform: 'bytedance',
-      description: '官方视频 token 单价九折',
+      description: '标准版、Flash 为官方价的 72.45%；官转版（ORelay）为 82.8%。',
       price_multiplier: 1,
       sort_order: 1,
       enabled: true,
       rows: [{
         id: 'row-1786974745545',
         spec: '1080P',
-        our_price: '¥69.3/M token',
+        our_price: '¥55.7865/M token',
         official_price: '¥77/M token',
-        saving: '10%',
+        saving: '27.55%',
         note: '无参考视频',
         sort_order: 1,
         enabled: true
       }, {
         id: 'row-1786974750779',
         spec: '1080P-input',
-        our_price: '¥41.4/M token',
+        our_price: '¥33.327/M token',
         official_price: '¥46/M token',
-        saving: '10%',
+        saving: '27.55%',
         note: '有参考视频，输入与输出视频用量合计计费',
         sort_order: 2,
         enabled: true
@@ -215,12 +215,14 @@ describe('ModelPlazaView model discovery', () => {
 
     const text = wrapper.get('.model-card-grid').text()
     const columns = ['规格', '官方价格', '我们的价格', '节省']
-    expect(wrapper.findAll('td[data-label="节省"]').map((cell) => cell.text())).toEqual(['10%', '10%'])
+    expect(wrapper.findAll('td[data-label="节省"]').map((cell) => cell.text())).toEqual(['27.55%', '27.55%'])
     expect(wrapper.findAll('thead th').map((cell) => cell.text())).toEqual(columns)
     expect(wrapper.get('tbody tr').findAll('td').map((cell) => cell.attributes('data-label'))).toEqual(columns)
     expect(wrapper.findAll('td[data-label="官方价格"]').map((cell) => cell.text())).toEqual(['¥77/M token', '¥46/M token'])
-    expect(text).toContain('✪69.3/M token')
-    expect(text).toContain('✪41.4/M token')
+    expect(text).toContain(catalog.groups[0].description)
+    expect(text).not.toMatch(/八折|九折/)
+    expect(text).toContain('✪55.7865/M token')
+    expect(text).toContain('✪33.327/M token')
     expect(text).toContain('有参考视频，输入与输出视频用量合计计费')
     expect(text).not.toContain('/秒')
   })
@@ -255,7 +257,7 @@ describe('ModelPlazaView model discovery', () => {
   it('separates official five-second estimates from the customer price and hides supplier credits', async () => {
     const catalog = createCatalog()
     catalog.groups = [{ ...catalog.groups[2], id: 'seedance-2-5-special', title: 'Doubao Seedance 2.5 按秒特价版', hide_saving: true,
-      rows: ['flash-720p', 'flash-720p-ref', 'unknown'].map(id => ({ ...catalog.groups[2].rows[0], id, official_price: '0.35 积分/秒', our_price: id.endsWith('-ref') ? '1.82 积分/秒' : '0.455 积分/秒' })) }]
+      rows: ['flash-720p', 'flash-720p-ref', 'unknown'].map(id => ({ ...catalog.groups[2].rows[0], id, official_price: '0.35 积分/秒', our_price: id.endsWith('-ref') ? '1.61 积分/秒' : '0.4025 积分/秒' })) }]
     getCatalogMock.mockResolvedValue(catalog)
     const wrapper = mountModelPlaza()
     await flushPromises()
@@ -263,10 +265,10 @@ describe('ModelPlazaView model discovery', () => {
     expect(card.get('h2').text()).toBe('Doubao Seedance 2.5 特价版')
     expect(card.findAll('table')).toHaveLength(1)
     expect(card.findAll('thead th').map(cell => cell.text())).toEqual(['规格', '官方参考价（元/秒）', '我们的价格', '节省'])
-    expect(card.findAll('td[data-label="节省"]').map(cell => cell.text())).toEqual(['省 54%', '最高省 57%', '—'])
+    expect(card.findAll('td[data-label="节省"]').map(cell => cell.text())).toEqual(['省 59%', '最高省 62%', '—'])
     expect(card.findAll('td[data-label="官方参考价（元/秒）"]').map(cell => cell.text())).toEqual(['0.99 元/秒', '1.09–4.23 元/秒', '—'])
     expect(card.text()).not.toContain('0.35 积分/秒')
-    expect(card.get('td[data-label="我们的价格"]').text()).toBe('0.455 积分/秒')
+    expect(card.findAll('td[data-label="我们的价格"]').map(cell => cell.text())).toEqual(['✪0.4025/秒', '✪1.61/秒', '✪0.4025/秒'])
     expect(card.get('.seedance-badges').text()).toContain('不返回官方结果链接')
     expect(card.text()).not.toContain('Token')
   })

@@ -54,7 +54,19 @@ export type ReviewAction =
 
 const catalogBase = (accountID: number) => `/admin/accounts/${accountID}/globalaiopc-v2`
 const reviewBase = '/admin/globalaiopc-v2/reconciliation'
+export interface SeedanceOverrides {
+  official_multiplier: string
+  special_multiplier: string
+}
+export interface SeedancePolicy extends SeedanceOverrides { default_multiplier: string }
+const seedancePricingPath = '/admin/globalaiopc-v2/seedance-pricing'
 export const videoAdmin = {
+  async seedancePolicy(): Promise<SeedancePolicy> {
+    return (await apiClient.get<SeedancePolicy>(seedancePricingPath)).data
+  },
+  async updateSeedancePolicy(patch: Partial<SeedanceOverrides>): Promise<SeedancePolicy> {
+    return (await apiClient.patch<SeedancePolicy>(seedancePricingPath, patch)).data
+  },
   async catalog(accountID: number): Promise<VideoCatalog> {
     return (await apiClient.get(`${catalogBase(accountID)}/catalog`)).data
   },

@@ -19,7 +19,7 @@ const (
 	ModelMarketCategoryImage = "image"
 	ModelMarketCategoryVideo = "video"
 
-	modelMarketCatalogVersion = 29
+	modelMarketCatalogVersion = 30
 	seedance20SaleRate        = 0.85
 
 	// Public catalog display only: APIMart original USD price multiplied by 7.
@@ -92,6 +92,29 @@ func (s *SettingService) GetModelMarketCatalog(ctx context.Context) (*ModelMarke
 		return nil, err
 	}
 	return s.hydrateModelMarketSupportedGroups(ctx, catalog)
+}
+
+// GetPublicModelMarketCatalog projects the live policy onto a freshly loaded catalog.
+// Never save this projection: admin catalog edits use the canonical default quotes.
+func (s *SettingService) GetPublicModelMarketCatalog(ctx context.Context) (*ModelMarketCatalog, error) {
+	catalog, err := s.GetModelMarketCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := s.GetSeedancePricingPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	official := decimal.RequireFromString(policy.EffectiveOfficial())
+	applySeedanceRetailTokenQuotes(catalog, official, false)
+	applySeedanceSpecialQuotes(catalog, policy.EffectiveSpecial(), false)
+	for i := range catalog.Groups {
+		g := &catalog.Groups[i]
+		if g.Category == ModelMarketCategoryVideo && (g.ID == "seedance-2-5" || strings.EqualFold(g.Title, "Doubao Seedance 2.5")) {
+			g.Description = strings.TrimSpace(g.Description + "\n" + fmt.Sprintf("官方版参考报价：标准版、Flash 为官方价的 %s%%；官转版（ORelay）为 %s%%。不含按秒特价版。", official.Mul(decimal.RequireFromString(seedance25MarketRate)).Shift(2), official.Mul(decimal.RequireFromString(seedance25RelayMarketRate)).Shift(2)))
+		}
+	}
+	return catalog, nil
 }
 
 func (s *SettingService) SetModelMarketCatalog(ctx context.Context, catalog *ModelMarketCatalog) (*ModelMarketCatalog, error) {
@@ -443,8 +466,9 @@ func migrateModelMarketCatalog(catalog *ModelMarketCatalog) {
 	if catalog.Version < 28 {
 		applySeedance25MarketDiscount(catalog)
 	}
-	if catalog.Version < 29 {
-		migrateSeedanceSpecialMarketReferences(catalog)
+	if catalog.Version < 30 {
+		applySeedanceRetailTokenQuotes(catalog, decimal.RequireFromString(DefaultSeedanceMultiplier), true)
+		applySeedanceSpecialQuotes(catalog, DefaultSeedanceMultiplier, true)
 	}
 	applyModelMarketPriceMultiplierDefaults(catalog)
 	applyModelMarketOurPriceCurrency(catalog)
@@ -727,9 +751,106 @@ func removeLegacySeedanceMarketPrices(catalog *ModelMarketCatalog) {
 	}
 }
 
+// Build the shipped token rows without consulting the current retail catalog.
+// The v22 migration also needs these references and must not depend on future discounts.
+func seedanceTokenQuoteReferences() *ModelMarketCatalog {
+	refs := &ModelMarketCatalog{Groups: []ModelMarketGroup{
+		doubaoSeedanceVideoModelMarketGroup(), doubaoSeedanceMiniModelMarketGroup(), doubaoSeedance25ModelMarketGroup(),
+	}}
+	applySeedanceTokenModelMarketPricingMigration(refs)
+	removeLegacySeedanceMarketPrices(refs)
+	ensureSeedance4KPrices(refs)
+	return refs
+}
+
+// Administrators can rename shipped rows. Prefer their stable IDs; only use
+// a spec as a fallback where older migrations supported it and it is unique.
+func seedanceQuoteRow(rows []ModelMarketPriceRow, ref ModelMarketPriceRow, allowSpec bool) *ModelMarketPriceRow {
+	var bySpec *ModelMarketPriceRow
+	for i := range rows {
+		if rows[i].ID == ref.ID {
+			return &rows[i]
+		}
+		if allowSpec && strings.EqualFold(rows[i].Spec, ref.Spec) {
+			if bySpec != nil {
+				allowSpec = false
+				bySpec = nil
+			} else {
+				bySpec = &rows[i]
+			}
+		}
+	}
+	return bySpec
+}
+
+const (
+	seedance25MarketRate      = "0.63"
+	seedance25RelayMarketRate = "0.72"
+)
+
+// The previous release stored retail quotes, not ownership markers. Match the
+// shipped row, list price and retail value before replacing it; an edited price
+// or a custom row is not an input to a new markup calculation.
+func seedanceMarketRates(groupID, rowID string) (measured, previous string) {
+	switch {
+	case groupID == "seedance-2-5":
+		return seedance25MarketRate, "0.85"
+	case groupID == "group-1783505248249":
+		return "0.26", "0.5"
+	case strings.Contains(rowID, "-fast-"):
+		return "0.36", "0.6"
+	case strings.Contains(rowID, "-4k"):
+		return "0.75", "0.9"
+	default:
+		return "0.62", "0.85"
+	}
+}
+
+func seedanceTokenMarketPrice(list, rate decimal.Decimal) string {
+	return "¥" + list.Mul(rate).String() + "/M token"
+}
+
+func applySeedanceRetailTokenQuotes(catalog *ModelMarketCatalog, multiplier decimal.Decimal, migrate bool) {
+	defaultMultiplier := decimal.RequireFromString(DefaultSeedanceMultiplier)
+	for _, ref := range seedanceTokenQuoteReferences().Groups {
+		for i := range catalog.Groups {
+			g := &catalog.Groups[i]
+			if g.Category != ModelMarketCategoryVideo || (g.ID != ref.ID && !strings.EqualFold(g.Title, ref.Title)) {
+				continue
+			}
+			if migrate {
+				switch ref.ID {
+				case "doubao-seedance-video":
+					g.Description = strings.ReplaceAll(g.Description, "标准版 4K 九折，其他标准规格八五折，Fast 六折，Mini 五折", "标准版和快速版按规格报价")
+				case "seedance-2-5":
+					g.Description = strings.ReplaceAll(g.Description, "Seedance 2.5 按官方视频 token 单价八五折", "Seedance 2.5 按视频 token 报价")
+				}
+			}
+			for _, price := range ref.Rows {
+				row := seedanceQuoteRow(g.Rows, price, ref.ID != "seedance-2-5")
+				// A renamed 2.0 row must still be an official token quote, not
+				// a replacement per-second/custom row sharing its old spec.
+				if row == nil || row.OfficialPrice != price.OfficialPrice {
+					continue
+				}
+				list := decimal.RequireFromString(strings.TrimSuffix(strings.TrimPrefix(price.OfficialPrice, "¥"), "/M token"))
+				measured, previous := seedanceMarketRates(ref.ID, price.ID)
+				rate := decimal.RequireFromString(measured)
+				if row.OurPrice != seedanceTokenMarketPrice(list, rate.Mul(defaultMultiplier)) &&
+					!(migrate && row.OurPrice == seedanceTokenMarketPrice(list, decimal.RequireFromString(previous))) {
+					continue
+				}
+				retailRate := rate.Mul(multiplier)
+				row.OurPrice = seedanceTokenMarketPrice(list, retailRate)
+				row.Saving = decimal.Max(decimal.Zero, decimal.NewFromInt(1).Sub(retailRate)).Shift(2).String() + "%"
+			}
+		}
+	}
+}
+
 // Update only known Seedance 2.0 price fields; retain administrator metadata and custom rows.
 func updateSeedance20MarketDiscount(catalog *ModelMarketCatalog) {
-	defaults := DefaultModelMarketCatalog()
+	defaults := seedanceTokenQuoteReferences()
 	for _, reference := range defaults.Groups {
 		if reference.ID != "doubao-seedance-video" && reference.ID != "group-1783505248249" {
 			continue
@@ -740,13 +861,9 @@ func updateSeedance20MarketDiscount(catalog *ModelMarketCatalog) {
 				continue
 			}
 			g.Description = strings.ReplaceAll(g.Description, "两版均按官方价八折计费", "两版均按官方价八五折计费")
-			for j := range g.Rows {
-				row := &g.Rows[j]
-				for _, price := range reference.Rows {
-					if row.ID == price.ID || strings.EqualFold(row.Spec, price.Spec) {
-						row.OurPrice, row.OfficialPrice, row.Saving = price.OurPrice, price.OfficialPrice, price.Saving
-						break
-					}
+			for _, price := range reference.Rows {
+				if row := seedanceQuoteRow(g.Rows, price, true); row != nil {
+					row.OurPrice, row.OfficialPrice, row.Saving = price.OurPrice, price.OfficialPrice, price.Saving
 				}
 			}
 		}
@@ -1287,11 +1404,11 @@ const (
 	seedance25SpecialFeatures           = " · 支持素材引用 · 不返回官方结果链接"
 )
 
-func seedanceSpecialMarketPrice(cost string) string {
-	return decimal.RequireFromString(cost).Mul(decimal.RequireFromString(seedanceSpecialCostMultiplier)).String() + " 积分/秒"
+func seedanceSpecialMarketPrice(cost, multiplier string) string {
+	return decimal.RequireFromString(cost).Mul(decimal.RequireFromString(multiplier)).String() + " 积分/秒"
 }
 
-func migrateSeedanceSpecialMarketReferences(catalog *ModelMarketCatalog) {
+func applySeedanceSpecialQuotes(catalog *ModelMarketCatalog, multiplier string, migrate bool) {
 	for _, reference := range append(seedanceSpecialEditions(), seedance25SpecialMarketGroup()) {
 		legacyDescription := "按秒计费"
 		if reference.ID == "seedance-2-5-special" {
@@ -1302,19 +1419,18 @@ func migrateSeedanceSpecialMarketReferences(catalog *ModelMarketCatalog) {
 			if group.ID != reference.ID || group.Category != reference.Category {
 				continue
 			}
-			if group.Description == legacyDescription {
+			if migrate && group.Description == legacyDescription {
 				group.Description = reference.Description
 			}
-			for j := range group.Rows {
-				row := &group.Rows[j]
-				if row.OurPrice != "待定" {
+			for _, shipped := range reference.Rows {
+				row := seedanceQuoteRow(group.Rows, shipped, false)
+				if row == nil || row.OfficialPrice != shipped.OfficialPrice {
 					continue
 				}
-				for _, shipped := range reference.Rows {
-					if row.ID == shipped.ID && row.OfficialPrice == shipped.OfficialPrice {
-						row.OurPrice = shipped.OurPrice
-						break
-					}
+				cost := strings.TrimSuffix(shipped.OfficialPrice, " 积分/秒")
+				// v29 materialized the old 1.3 quote; v28 stored placeholders.
+				if row.OurPrice == shipped.OurPrice || (migrate && (row.OurPrice == seedanceSpecialMarketPrice(cost, "1.3") || (catalog.Version < 29 && row.OurPrice == "待定"))) {
+					row.OurPrice = seedanceSpecialMarketPrice(cost, multiplier)
 				}
 			}
 		}
@@ -1336,7 +1452,7 @@ func seedance25SpecialMarketGroup() ModelMarketGroup {
 		{"v1-1080p-ref", "V1 · 1080p · 有参考视频", "sd_2_5_special_v1", "2.6"},
 	} {
 		group.Rows = append(group.Rows, ModelMarketPriceRow{ID: spec.id, Spec: spec.label, Note: spec.model,
-			OfficialPrice: spec.credits + " 积分/秒", OurPrice: seedanceSpecialMarketPrice(spec.credits), SortOrder: (i + 1) * 100, Enabled: true})
+			OfficialPrice: spec.credits + " 积分/秒", OurPrice: seedanceSpecialMarketPrice(spec.credits, DefaultSeedanceMultiplier), SortOrder: (i + 1) * 100, Enabled: true})
 	}
 	return group
 }
@@ -1354,7 +1470,7 @@ func seedanceSpecialEditions() []ModelMarketGroup {
 			if i == 1 {
 				id += "-ref"
 			}
-			g.Rows = append(g.Rows, ModelMarketPriceRow{ID: normalizeModelMarketID(id), Spec: variant + " · " + resolution + " · " + ref, Note: model, OfficialPrice: credits + " 积分/秒", OurPrice: seedanceSpecialMarketPrice(credits), SortOrder: (len(g.Rows) + 1) * 100, Enabled: true})
+			g.Rows = append(g.Rows, ModelMarketPriceRow{ID: normalizeModelMarketID(id), Spec: variant + " · " + resolution + " · " + ref, Note: model, OfficialPrice: credits + " 积分/秒", OurPrice: seedanceSpecialMarketPrice(credits, DefaultSeedanceMultiplier), SortOrder: (len(g.Rows) + 1) * 100, Enabled: true})
 		}
 	}
 	addPair(&relay, "官转", "sd_2.5_ORelay_special", "720p", "0.6", "2.4")
@@ -1491,5 +1607,6 @@ func DefaultModelMarketCatalog() *ModelMarketCatalog {
 	ensureSeedance4KPrices(catalog)
 	applySeedanceFastMiniDiscounts(catalog, true)
 	applySeedance25MarketDiscount(catalog)
+	applySeedanceRetailTokenQuotes(catalog, decimal.RequireFromString(DefaultSeedanceMultiplier), true)
 	return catalog
 }

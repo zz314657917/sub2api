@@ -290,7 +290,11 @@ func TestVideoRetailV2AdmittedButMissingSecondEvidence(t *testing.T) {
 		a.Extra[k] = v
 	}
 	for _, sku := range skus {
-		update, err := NewGlobalAIOPCV2RuleUpdate(a, effectiveV2SaleRule(sku, GlobalAIOPCV2Rule{SKU: sku.SKU, SKURevision: sku.Revision, Mode: "cost_multiplier", CreditRate: "0.2", MaxCredits: "10", CostMultiplier: "2", Confirmed: true}))
+		rule := GlobalAIOPCV2Rule{SKU: sku.SKU, SKURevision: sku.Revision, Mode: "cost_multiplier", CreditRate: "0.2", MaxCredits: "10", CostMultiplier: "2", Confirmed: true}
+		if isRetailV2Seedance(sku) {
+			rule = effectiveV2SaleRule(rule, DefaultSeedanceMultiplier)
+		}
+		update, err := NewGlobalAIOPCV2RuleUpdate(a, rule, defaultTestV2Multiplier)
 		require.NoError(t, err)
 		for k, v := range update {
 			a.Extra[k] = v
@@ -298,7 +302,7 @@ func TestVideoRetailV2AdmittedButMissingSecondEvidence(t *testing.T) {
 	}
 	g := &Group{ID: 7, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, AllowImageGeneration: true, RoutingScope: GroupRoutingScopeVideo, SubscriptionType: "standard"}
 	key := &APIKey{ID: 9, UserID: 5, User: &User{ID: 5}, Status: StatusActive, Group: g, GroupID: &g.ID}
-	s := &OpenAIGatewayService{accountRepo: retailAccounts{rows: []Account{*a}}}
+	s := &OpenAIGatewayService{accountRepo: retailAccounts{rows: []Account{*a}}, settingService: NewSettingService(&partialPayloadSettingRepoStub{}, nil)}
 	for _, allowed := range []bool{false, true} {
 		r, err := s.ReadVideoRetailPrices(context.Background(), key, nil, retailV2{allowed: allowed}, time.Now())
 		require.NoError(t, err)

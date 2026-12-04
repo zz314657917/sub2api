@@ -54,7 +54,29 @@ func TestGlobalAIOPCV2CatalogAdminRule(t *testing.T) {
 	require.Equal(t, http.StatusOK, got.Code)
 	require.Contains(t, got.Body.String(), `"cost_multiplier":"1.5"`)
 	require.Equal(t, 1, stub.writes)
+	// A form loaded before the policy changed cannot confirm at the old price.
+	sku.ModelKey = "sd_2.5_flash_special"
+	for key, v := range service.NewGlobalAIOPCV2CatalogUpdate(a, []service.GlobalAIOPCV2SKU{sku}) {
+		a.Extra[key] = v
+	}
+	settings := service.NewSettingService(newTestSettingRepo(), nil)
+	h.SetGlobalAIOPCV2PricingSettings(settings)
+	got = call("GET", "")
+	require.Equal(t, http.StatusOK, got.Code)
+	require.Contains(t, got.Body.String(), `"fixed_cost_multiplier":"1.15"`)
+	stale := strings.NewReplacer(`"0.1"`, `"1"`, `"1.5"`, `"1.15"`).Replace(valid)
+	override := "1.42"
+	require.NoError(t, settings.UpdateSeedancePricingPolicy(context.Background(), nil, &override))
+	require.Equal(t, http.StatusBadRequest, call("PUT", stale).Code)
+	require.Equal(t, 1, stub.writes)
+	require.Contains(t, call("GET", "").Body.String(), `"fixed_cost_multiplier":"1.42"`)
+	current := strings.Replace(stale, "1.15", override, 1)
+	require.Equal(t, http.StatusOK, call("PUT", current).Code)
+	h.SetGlobalAIOPCV2PricingSettings(nil)
+	require.Equal(t, http.StatusServiceUnavailable, call("GET", "").Code)
+	require.Equal(t, http.StatusServiceUnavailable, call("PUT", current).Code)
+	require.Equal(t, 2, stub.writes)
 	a.OwnerUserID = new(int64)
 	require.Equal(t, http.StatusBadRequest, call("PUT", valid).Code)
-	require.Equal(t, 1, stub.writes)
+	require.Equal(t, 2, stub.writes)
 }

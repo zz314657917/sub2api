@@ -53,8 +53,10 @@ func ProvideAdminHandlers(
 	auditLogHandler *admin.AuditLogHandler,
 	upstreamBillingProbe *service.UpstreamBillingProbeService,
 	v2Ledger service.GlobalAIOPCV2Ledger,
+	settings *service.SettingService,
 ) *AdminHandlers {
 	accountHandler.SetUpstreamBillingProbeService(upstreamBillingProbe)
+	accountHandler.SetGlobalAIOPCV2PricingSettings(settings)
 	return &AdminHandlers{
 		V2Reconciliation:       admin.NewGlobalAIOPCV2ReconciliationHandler(v2Ledger),
 		Dashboard:              dashboardHandler,

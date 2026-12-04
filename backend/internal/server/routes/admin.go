@@ -35,6 +35,8 @@ func RegisterAdminRoutes(
 			plans.POST("/:id/resume", h.PelicanTest.ResumePlan)
 			plans.POST("/:id/cleanup", h.PelicanTest.CleanupPlan)
 		}
+		admin.GET("/globalaiopc-v2/seedance-pricing", h.Admin.Setting.GetSeedancePricingPolicy)
+		admin.PATCH("/globalaiopc-v2/seedance-pricing", h.Admin.Setting.UpdateSeedancePricingPolicy)
 		if h.Admin != nil && h.Admin.V2Reconciliation != nil {
 			review := admin.Group("/globalaiopc-v2/reconciliation")
 			review.GET("", h.Admin.V2Reconciliation.List)

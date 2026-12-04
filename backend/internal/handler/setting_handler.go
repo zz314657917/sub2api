@@ -173,7 +173,7 @@ func (h *SettingHandler) GetModelMarketCatalog(c *gin.Context) {
 			return
 		}
 	}
-	catalog, err := h.settingService.GetModelMarketCatalog(c.Request.Context())
+	catalog, err := h.settingService.GetPublicModelMarketCatalog(c.Request.Context())
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

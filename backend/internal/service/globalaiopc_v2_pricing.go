@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/shopspring/decimal"
 )
@@ -18,8 +20,26 @@ const (
 	GlobalAIOPCV2EnabledExtraKey                                   = "globalaiopc_v2_enabled"
 	GlobalAIOPCV2CatalogExtraKey                                   = "globalaiopc_v2_catalog"
 	GlobalAIOPCV2RulePrefix                                        = "globalaiopc_v2_rule_"
-	seedanceSpecialCostMultiplier                                  = "1.3"
 )
+
+// A request-scoped lookup, shared across candidate accounts. Only exact
+// TIME_BASED Seedance matches need settings; bound tasks never need a lookup.
+type GlobalAIOPCV2Multiplier func() (string, error)
+
+var ErrGlobalAIOPCV2PricingUnavailable = errors.New("video pricing policy unavailable")
+
+func NewGlobalAIOPCV2Multiplier(ctx context.Context, settings *SettingService) GlobalAIOPCV2Multiplier {
+	return sync.OnceValues(func() (string, error) {
+		if settings == nil {
+			return "", ErrGlobalAIOPCV2PricingUnavailable
+		}
+		policy, err := settings.GetSeedancePricingPolicy(ctx)
+		if err != nil {
+			return "", ErrGlobalAIOPCV2PricingUnavailable
+		}
+		return policy.EffectiveSpecial(), nil
+	})
+}
 
 func (a *Account) IsGlobalAIOPCV2() bool {
 	if a == nil || a.OwnerUserID != nil || a.Platform != PlatformOpenAI || a.Type != AccountTypeAPIKey || strings.TrimSpace(a.GetCredential("base_url")) == "" {
@@ -185,7 +205,35 @@ func decodeV2Extra(value any, out any) error {
 	}
 	return json.Unmarshal(b, out)
 }
-func ReadGlobalAIOPCV2Catalog(a *Account) (GlobalAIOPCV2Catalog, error) {
+func ReadGlobalAIOPCV2Catalog(a *Account, multiplier GlobalAIOPCV2Multiplier) (GlobalAIOPCV2Catalog, error) {
+	catalog, err := readStoredV2Catalog(a)
+	if err != nil {
+		return catalog, err
+	}
+	for i, sku := range catalog.SKUs {
+		if !isRetailV2Seedance(sku) {
+			continue
+		}
+		m, err := multiplier.value()
+		if err != nil {
+			return GlobalAIOPCV2Catalog{}, err
+		}
+		catalog.SKUs[i].FixedCostMultiplier = m
+		if r, exists := catalog.Rules[sku.SKU]; exists {
+			catalog.Rules[sku.SKU] = effectiveV2SaleRule(r, m)
+		}
+	}
+	return catalog, nil
+}
+
+func (f GlobalAIOPCV2Multiplier) value() (string, error) {
+	if f == nil {
+		return "", ErrGlobalAIOPCV2PricingUnavailable
+	}
+	return f()
+}
+
+func readStoredV2Catalog(a *Account) (GlobalAIOPCV2Catalog, error) {
 	catalog := GlobalAIOPCV2Catalog{SKUs: []GlobalAIOPCV2SKU{}, Rules: map[string]GlobalAIOPCV2Rule{}}
 	if !a.IsGlobalAIOPCV2() {
 		return catalog, errors.New("GlobalAIOPC V2 is not enabled on this account")
@@ -202,10 +250,7 @@ func ReadGlobalAIOPCV2Catalog(a *Account) (GlobalAIOPCV2Catalog, error) {
 		return catalog, nil
 	}
 	catalog.SKUs = stored.SKUs
-	for i, sku := range stored.SKUs {
-		if isRetailV2Seedance(sku) {
-			catalog.SKUs[i].FixedCostMultiplier = seedanceSpecialCostMultiplier
-		}
+	for _, sku := range stored.SKUs {
 		raw := a.Extra[v2RuleKey(sku.SKU)]
 		if raw == nil {
 			continue
@@ -220,17 +265,15 @@ func ReadGlobalAIOPCV2Catalog(a *Account) (GlobalAIOPCV2Catalog, error) {
 		if rule.SKURevision != sku.Revision {
 			rule.Confirmed = false
 		}
-		catalog.Rules[sku.SKU] = effectiveV2SaleRule(sku, rule)
+		catalog.Rules[sku.SKU] = rule
 	}
 	return catalog, nil
 }
 
 // Only current rules are projected onto the new policy. Ledger snapshots remain immutable.
-func effectiveV2SaleRule(s GlobalAIOPCV2SKU, r GlobalAIOPCV2Rule) GlobalAIOPCV2Rule {
-	if isRetailV2Seedance(s) {
-		r.Mode, r.CreditRate, r.CostMultiplier = "cost_multiplier", "1", seedanceSpecialCostMultiplier
-		r.PurchaseDiscount, r.CustomerDiscount = "", ""
-	}
+func effectiveV2SaleRule(r GlobalAIOPCV2Rule, multiplier string) GlobalAIOPCV2Rule {
+	r.Mode, r.CreditRate, r.CostMultiplier = "cost_multiplier", "1", multiplier
+	r.PurchaseDiscount, r.CustomerDiscount = "", ""
 	return r
 }
 
@@ -253,15 +296,21 @@ func (r GlobalAIOPCV2Rule) snapshot(a *Account, s GlobalAIOPCV2SKU) (GlobalAIOPC
 	_, err := unchecked.ReserveAmount()
 	return p, err
 }
-func NewGlobalAIOPCV2RuleUpdate(a *Account, r GlobalAIOPCV2Rule) (map[string]any, error) {
-	c, e := ReadGlobalAIOPCV2Catalog(a)
+func NewGlobalAIOPCV2RuleUpdate(a *Account, r GlobalAIOPCV2Rule, multiplier GlobalAIOPCV2Multiplier) (map[string]any, error) {
+	c, e := readStoredV2Catalog(a)
 	if e != nil {
 		return nil, e
 	}
 	for _, s := range c.SKUs {
 		if s.SKU == r.SKU {
-			if effectiveV2SaleRule(s, r) != r {
-				return nil, errors.New("this SKU uses the fixed Seedance per-second sale policy; reload the catalog")
+			if isRetailV2Seedance(s) {
+				m, err := multiplier.value()
+				if err != nil {
+					return nil, err
+				}
+				if effectiveV2SaleRule(r, m) != r {
+					return nil, errors.New("this SKU uses the fixed Seedance per-second sale policy; reload the catalog")
+				}
 			}
 			if _, e := r.snapshot(a, s); e != nil {
 				return nil, e
@@ -274,9 +323,9 @@ func NewGlobalAIOPCV2RuleUpdate(a *Account, r GlobalAIOPCV2Rule) (map[string]any
 
 // Resolve against every matching catalog entry, including unpriced/disabled ones.
 // A sale rule must never turn an ambiguous provider request into a unique SKU.
-func QuoteGlobalAIOPCV2(a *Account, body []byte) (GlobalAIOPCV2PriceSnapshot, error) {
+func QuoteGlobalAIOPCV2(a *Account, body []byte, multiplier GlobalAIOPCV2Multiplier) (GlobalAIOPCV2PriceSnapshot, error) {
 	var zero GlobalAIOPCV2PriceSnapshot
-	catalog, err := ReadGlobalAIOPCV2Catalog(a)
+	catalog, err := readStoredV2Catalog(a)
 	if err != nil {
 		return zero, err
 	}
@@ -348,6 +397,13 @@ func QuoteGlobalAIOPCV2(a *Account, body []byte) (GlobalAIOPCV2PriceSnapshot, er
 	r, ok := catalog.Rules[match.SKU]
 	if !ok || !r.Confirmed {
 		return zero, errors.New("SKU price not confirmed")
+	}
+	if isRetailV2Seedance(*match) {
+		m, err := multiplier.value()
+		if err != nil {
+			return zero, err
+		}
+		r = effectiveV2SaleRule(r, m)
 	}
 	return r.snapshot(a, *match)
 }

@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func defaultTestV2Multiplier() (string, error) { return DefaultSeedanceMultiplier, nil }
+
 func v2CatalogTestAccount() *Account {
 	return &Account{ID: 21, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"base_url": "https://mock.example/kyyReactApiServer/v2", "api_key": "fake-local"}, Extra: map[string]any{GlobalAIOPCV2EnabledExtraKey: true}}
 }
@@ -62,14 +64,14 @@ func TestGlobalAIOPCV2CatalogPaginationMatchingAndRules(t *testing.T) {
 			r.CustomerDiscount = "0.9"
 			r.PurchaseDiscount = "0.85"
 		}
-		update, e := NewGlobalAIOPCV2RuleUpdate(a, r)
+		update, e := NewGlobalAIOPCV2RuleUpdate(a, r, defaultTestV2Multiplier)
 		require.NoError(t, e)
 		for k, v := range update {
 			a.Extra[k] = v
 		}
 	}
 	for _, tc := range []struct{ request, sku, amount string }{{`{"model":"Future-MixedCase","resolution":"720p"}`, "s720", "0.10588236"}, {`{"model":"Future-MixedCase","resolution":"720p","reference_images":["a"],"reference_videos":["b"]}`, "sref", "0.20000002"}, {`{"model":"Future-Call"}`, "scall", "0.20000002"}} {
-		p, e := QuoteGlobalAIOPCV2(a, []byte(tc.request))
+		p, e := QuoteGlobalAIOPCV2(a, []byte(tc.request), defaultTestV2Multiplier)
 		require.NoError(t, e)
 		require.Equal(t, tc.sku, p.SKU)
 		require.True(t, p.MatchesAccount(a))
@@ -83,20 +85,20 @@ func TestGlobalAIOPCV2CatalogPaginationMatchingAndRules(t *testing.T) {
 		require.Error(t, e)
 	}
 	for _, bad := range []string{`{"model":"Future-MixedCase"}`, `{"model":"Future-MixedCase","resolution":"4k"}`, `{"model":"future-mixedcase"}`, `{"model":"Audio"}`, `{"model":"Future-Call","model":"Future-Call"}`, `{"model":"Future-MixedCase","reference_videos":"bad"}`} {
-		_, e := QuoteGlobalAIOPCV2(a, []byte(bad))
+		_, e := QuoteGlobalAIOPCV2(a, []byte(bad), defaultTestV2Multiplier)
 		require.Error(t, e, bad)
 	}
-	p, e := QuoteGlobalAIOPCV2(a, []byte(`{"model":"Future-Call"}`))
+	p, e := QuoteGlobalAIOPCV2(a, []byte(`{"model":"Future-Call"}`), defaultTestV2Multiplier)
 	require.NoError(t, e)
 	skus[2].Revision = "updated"
 	for k, v := range NewGlobalAIOPCV2CatalogUpdate(a, skus) {
 		a.Extra[k] = v
 	}
-	_, e = QuoteGlobalAIOPCV2(a, []byte(`{"model":"Future-Call"}`))
+	_, e = QuoteGlobalAIOPCV2(a, []byte(`{"model":"Future-Call"}`), defaultTestV2Multiplier)
 	require.Error(t, e)
 	a.Credentials["api_key"] = "fake-rotated"
 	require.False(t, p.MatchesAccount(a))
-	c, e := ReadGlobalAIOPCV2Catalog(a)
+	c, e := ReadGlobalAIOPCV2Catalog(a, defaultTestV2Multiplier)
 	require.NoError(t, e)
 	require.Empty(t, c.SKUs)
 }
@@ -124,8 +126,8 @@ func TestGlobalAIOPCV2FastSpecialReferencePricing(t *testing.T) {
 	for _, row := range rows {
 		require.Equal(t, "720p", row.Resolution)
 		require.NotNil(t, row.HasReferenceVideo)
-		rule := GlobalAIOPCV2Rule{SKU: row.SKU, SKURevision: row.Revision, Mode: "cost_multiplier", CreditRate: "1", MaxCredits: "10", CostMultiplier: "1.3", Confirmed: true}
-		update, err := NewGlobalAIOPCV2RuleUpdate(a, rule)
+		rule := GlobalAIOPCV2Rule{SKU: row.SKU, SKURevision: row.Revision, Mode: "cost_multiplier", CreditRate: "1", MaxCredits: "10", CostMultiplier: DefaultSeedanceMultiplier, Confirmed: true}
+		update, err := NewGlobalAIOPCV2RuleUpdate(a, rule, defaultTestV2Multiplier)
 		require.NoError(t, err)
 		for k, v := range update {
 			a.Extra[k] = v
@@ -141,7 +143,7 @@ func TestGlobalAIOPCV2FastSpecialReferencePricing(t *testing.T) {
 		}
 		body, err := json.Marshal(fields)
 		require.NoError(t, err)
-		p, err := QuoteGlobalAIOPCV2(a, body)
+		p, err := QuoteGlobalAIOPCV2(a, body, defaultTestV2Multiplier)
 		require.NoError(t, err)
 		require.Equal(t, tc.sku, p.SKU)
 		for _, row := range rows {
@@ -159,7 +161,7 @@ func TestGlobalAIOPCV2FastSpecialReferencePricing(t *testing.T) {
 	for k, v := range NewGlobalAIOPCV2CatalogUpdate(a, rows) {
 		a.Extra[k] = v
 	}
-	_, err := QuoteGlobalAIOPCV2(a, []byte(`{"model":"sd_2.0_fast_special","resolution":"720p"}`))
+	_, err := QuoteGlobalAIOPCV2(a, []byte(`{"model":"sd_2.0_fast_special","resolution":"720p"}`), defaultTestV2Multiplier)
 	require.ErrorContains(t, err, "does not uniquely match")
 }
 
@@ -173,27 +175,27 @@ func TestGlobalAIOPCV2SeedanceSpecialNewSnapshots(t *testing.T) {
 			}
 			body, err := json.Marshal(map[string]string{"model": model, "resolution": "720p"})
 			require.NoError(t, err)
-			_, err = QuoteGlobalAIOPCV2(a, body)
+			_, err = QuoteGlobalAIOPCV2(a, body, defaultTestV2Multiplier)
 			require.Error(t, err, "newly synced SKU must not go on sale")
-			legacy := GlobalAIOPCV2Rule{SKU: "s", SKURevision: "v1", Mode: "cost_multiplier", CreditRate: "0.2", CostMultiplier: "2", MaxCredits: "10", Confirmed: true}
+			legacy := GlobalAIOPCV2Rule{SKU: "s", SKURevision: "v1", Mode: "cost_multiplier", CreditRate: "1", CostMultiplier: "1.30", MaxCredits: "10", Confirmed: true}
 			old, err := legacy.snapshot(a, sku)
 			require.NoError(t, err)
 			a.Extra[v2RuleKey(sku.SKU)] = legacy // stored before the policy change
-			p, err := QuoteGlobalAIOPCV2(a, body)
+			p, err := QuoteGlobalAIOPCV2(a, body, defaultTestV2Multiplier)
 			require.NoError(t, err)
-			catalog, err := ReadGlobalAIOPCV2Catalog(a)
+			catalog, err := ReadGlobalAIOPCV2Catalog(a, defaultTestV2Multiplier)
 			require.NoError(t, err)
 			rule := catalog.Rules[sku.SKU]
-			require.Equal(t, "1.3", catalog.SKUs[0].FixedCostMultiplier)
+			require.Equal(t, "1.15", catalog.SKUs[0].FixedCostMultiplier)
 			require.Equal(t, p.CostMultiplier, rule.CostMultiplier)
-			_, err = NewGlobalAIOPCV2RuleUpdate(a, legacy)
+			_, err = NewGlobalAIOPCV2RuleUpdate(a, legacy, defaultTestV2Multiplier)
 			require.Error(t, err, "admin writes must not appear to change fixed pricing")
-			_, err = NewGlobalAIOPCV2RuleUpdate(a, rule)
+			_, err = NewGlobalAIOPCV2RuleUpdate(a, rule, defaultTestV2Multiplier)
 			require.NoError(t, err)
 			for _, tc := range []struct {
 				p             GlobalAIOPCV2PriceSnapshot
 				credits, want string
-			}{{old, "1.4", "0.56000000"}, {p, "1.4", "1.82000000"}, {p, "10", "13.00000000"}, {p, "0", "0.00000000"}} {
+			}{{old, "1.4", "1.82000000"}, {p, "1.4", "1.61000000"}, {p, "10", "11.50000000"}, {p, "0", "0.00000000"}} {
 				got, err := tc.p.Charge(tc.credits)
 				require.NoError(t, err)
 				require.Equal(t, tc.want, got)
@@ -204,7 +206,7 @@ func TestGlobalAIOPCV2SeedanceSpecialNewSnapshots(t *testing.T) {
 				r := legacy
 				change(&r)
 				a.Extra[v2RuleKey(sku.SKU)] = r
-				_, err = QuoteGlobalAIOPCV2(a, body)
+				_, err = QuoteGlobalAIOPCV2(a, body, defaultTestV2Multiplier)
 				require.Error(t, err)
 			}
 		})
@@ -224,14 +226,14 @@ func TestGlobalAIOPCV2CatalogTokenRateAndExplicitResolution(t *testing.T) {
 		a.Extra[k] = v
 	}
 	r := GlobalAIOPCV2Rule{SKU: row.BillingSKUKey, SKURevision: skus[0].Revision, Mode: "cost_multiplier", CreditRate: "1", MaxCredits: "10", CostMultiplier: "1", Confirmed: true}
-	update, err := NewGlobalAIOPCV2RuleUpdate(a, r)
+	update, err := NewGlobalAIOPCV2RuleUpdate(a, r, defaultTestV2Multiplier)
 	require.NoError(t, err)
 	for k, v := range update {
 		a.Extra[k] = v
 	}
-	_, err = QuoteGlobalAIOPCV2(a, []byte(`{"model":"SingleSpec"}`))
+	_, err = QuoteGlobalAIOPCV2(a, []byte(`{"model":"SingleSpec"}`), defaultTestV2Multiplier)
 	require.ErrorContains(t, err, "resolution required")
-	_, err = QuoteGlobalAIOPCV2(a, []byte(`{"model":"SingleSpec","resolution":"768p"}`))
+	_, err = QuoteGlobalAIOPCV2(a, []byte(`{"model":"SingleSpec","resolution":"768p"}`), defaultTestV2Multiplier)
 	require.NoError(t, err)
 	row.Price.UnitPrice = "3"
 	row.Price.OutputTokenPrice = ""
@@ -282,7 +284,7 @@ func TestGlobalAIOPCV2WireAndOptIn(t *testing.T) {
 		require.False(t, a.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityGlobalAIOPCV2))
 		_, e := s.CreateGlobalAIOPCV2Task(ctx, a, body)
 		require.Error(t, e)
-		_, e = ReadGlobalAIOPCV2Catalog(a)
+		_, e = ReadGlobalAIOPCV2Catalog(a, defaultTestV2Multiplier)
 		require.Error(t, e)
 	}
 	require.Equal(t, 2, up.callCount)

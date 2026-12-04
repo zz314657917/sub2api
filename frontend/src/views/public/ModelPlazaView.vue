@@ -150,7 +150,8 @@
                     <li>支持素材引用</li>
                     <li>返回官方视频链接</li>
                   </ul>
-                  <p>有参考视频选 -input；只有图片或文字，选不带 -input 的规格。</p>
+                  <p v-if="group.description">{{ group.description }}</p>
+                  <p v-else>有参考视频选 -input；只有图片或文字，选不带 -input 的规格。</p>
                 </template>
                 <template v-else-if="isSeedanceSpecial(group)">
                   <ul class="seedance-badges" aria-label="模型特点">
@@ -553,10 +554,8 @@ function selectedRateMultiplier(group: ModelMarketGroup): number {
 function displayOurPrice(group: ModelMarketGroup, price: string): string {
   const normalizedPrice = normalizeOurPriceCurrency(price)
   const rate = groupPriceMultiplier(group) * selectedRateMultiplier(group)
-  if (Math.abs(rate - 1) < 0.0000001) {
-    return normalizedPrice
-  }
-  return multiplyPriceText(normalizedPrice, rate)
+  const scaled = Math.abs(rate - 1) < 0.0000001 ? normalizedPrice : multiplyPriceText(normalizedPrice, rate)
+  return scaled.replace(/(\d+(?:\.\d+)?(?:\s*[-–~至]\s*\d+(?:\.\d+)?)?)\s*积分/g, `${CREDIT_SYMBOL}$1`)
 }
 
 function groupPriceMultiplier(group: ModelMarketGroup): number {

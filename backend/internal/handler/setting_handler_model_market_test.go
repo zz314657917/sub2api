@@ -223,6 +223,27 @@ func (catalogGroupRepo) GetByIDLite(_ context.Context, id int64) (*service.Group
 	return &service.Group{ID: id, Name: "Exclusive", Status: service.StatusActive, IsExclusive: true}, nil
 }
 
+func TestModelMarketCatalogHTTPUsesOnlyRetailPolicyValues(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc := service.NewSettingService(&modelMarketSettingRepoStub{values: map[string]string{
+		service.SettingKeyModelPlazaEnabled:           "true",
+		"globalaiopc_v2_seedance_official_multiplier": "1.21",
+		"globalaiopc_v2_seedance_special_multiplier":  "1.12345678",
+	}}, &config.Config{})
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/model-market/catalog", nil)
+	NewSettingHandler(svc, "test").GetModelMarketCatalog(c)
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	require.Contains(t, body, "Flash 为官方价的 76.23%")
+	require.Contains(t, body, "ORelay）为 87.12%")
+	require.Contains(t, body, "0.393209873 积分/秒")
+	for _, private := range []string{"official_multiplier", "special_multiplier", "1.12345678", "0.35 积分/秒"} {
+		require.NotContains(t, body, private)
+	}
+}
+
 func TestModelMarketCatalogHTTPPricePrivacy(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	catalog := &service.ModelMarketCatalog{}

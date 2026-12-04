@@ -61,6 +61,7 @@ type AccountHandler struct {
 	rpmCache                service.RPMCache
 	tokenCacheInvalidator   service.TokenCacheInvalidator
 	upstreamBillingProbe    *service.UpstreamBillingProbeService
+	v2PricingSettings       *service.SettingService
 }
 
 // SetUpstreamBillingProbeService attaches the optional remote billing probe service.

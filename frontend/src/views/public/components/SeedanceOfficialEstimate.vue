@@ -28,7 +28,7 @@ const price = computed(() => {
   const [plain, low, high] = row
   const rates = props.rowId.endsWith('-ref') ? [(low / 5).toFixed(2), (high / 5).toFixed(2)] : [plain]
   if (props.retailPrice === undefined) return `${rates.join('–')} 元/秒`
-  const match = /^(\d+(?:\.\d+)?)\s*积分\s*\/\s*秒$/.exec(props.retailPrice.trim())
+  const match = /^✪(\d+(?:\.\d+)?)\s*\/\s*秒$/.exec(props.retailPrice.trim())
   if (!match) return '—'
   const retail = Number(match[1]) // Plaza comparison only: one site credit equals one yuan.
   if (!Number.isFinite(retail)) return '—'

@@ -196,6 +196,10 @@ func ResolveGlobalAIOPCV2BoundKey(key *APIKey, t *GlobalAIOPCV2Task) (*APIKey, b
 	return nil, false
 }
 
+func (s *OpenAIGatewayService) GlobalAIOPCV2Multiplier(ctx context.Context) GlobalAIOPCV2Multiplier {
+	return NewGlobalAIOPCV2Multiplier(ctx, s.settingService)
+}
+
 func (s *OpenAIGatewayService) LoadGlobalAIOPCV2BoundAccount(ctx context.Context, id, groupID int64) (*Account, error) {
 	a, err := s.accountRepo.GetByID(ctx, id)
 	if err != nil {
