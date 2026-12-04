@@ -23,11 +23,12 @@ const (
 )
 
 var (
-	ErrWelfareDrawDisabled    = infraerrors.Forbidden("WELFARE_DRAW_DISABLED", "recharge draw is paused")
-	ErrWelfareDrawIneligible  = infraerrors.Forbidden("WELFARE_DRAW_INELIGIBLE", "the round's net recharge minimum has not been met")
-	ErrWelfareDrawClosed      = infraerrors.Conflict("WELFARE_DRAW_CLOSED", "the selected round is not open")
-	ErrWelfareDrawAlreadyOpen = infraerrors.Conflict("WELFARE_DRAW_ALREADY_OPEN", "a recharge draw round is already open")
-	ErrWelfareDrawInvalid     = infraerrors.BadRequest("WELFARE_DRAW_INVALID", "invalid recharge draw parameters")
+	ErrWelfareDrawDisabled      = infraerrors.Forbidden("WELFARE_DRAW_DISABLED", "recharge draw is paused")
+	ErrWelfareDrawIneligible    = infraerrors.Forbidden("WELFARE_DRAW_INELIGIBLE", "the round's net recharge minimum has not been met")
+	ErrWelfareDrawClosed        = infraerrors.Conflict("WELFARE_DRAW_CLOSED", "the selected round is not open")
+	ErrWelfareDrawAlreadyOpen   = infraerrors.Conflict("WELFARE_DRAW_ALREADY_OPEN", "a recharge draw round is already open")
+	ErrWelfareDrawCancelSettled = infraerrors.Conflict("WELFARE_DRAW_CANCEL_SETTLED", "this round has already been settled")
+	ErrWelfareDrawInvalid       = infraerrors.BadRequest("WELFARE_DRAW_INVALID", "invalid recharge draw parameters")
 )
 
 type WelfareRechargeDrawParams struct {
@@ -57,6 +58,8 @@ type WelfareRechargeDrawRound struct {
 	JoinedCount int        `json:"joined_count"`
 	OpenedAt    time.Time  `json:"opened_at"`
 	SettledAt   *time.Time `json:"settled_at,omitempty"`
+	CanceledAt  *time.Time `json:"canceled_at,omitempty"`
+	CanceledBy  *int64     `json:"canceled_by,omitempty"`
 }
 
 type WelfareRechargeDrawEntry struct {
@@ -64,6 +67,7 @@ type WelfareRechargeDrawEntry struct {
 	MinimumNetRecharge float64    `json:"minimum_net_recharge"`
 	JoinedAt           time.Time  `json:"joined_at"`
 	SettledAt          *time.Time `json:"settled_at,omitempty"`
+	CanceledAt         *time.Time `json:"canceled_at,omitempty"`
 	RewardAmount       float64    `json:"reward_amount"`
 }
 
@@ -91,7 +95,9 @@ type WelfareRechargeDrawView struct {
 type welfareRechargeDrawRepository interface {
 	RechargeDrawYesterdaySpend(context.Context, int64, time.Time, time.Time, float64) (string, bool, error)
 	RechargeDrawQualification(context.Context, int64, float64) (float64, bool, error)
-	RechargeDrawRounds(context.Context, int) ([]WelfareRechargeDrawRound, error)
+	RechargeDrawRounds(context.Context, int, bool) ([]WelfareRechargeDrawRound, error)
+	CountRechargeDrawEntries(context.Context, int64) (int, error)
+	MarkRechargeDrawCanceled(context.Context, int64, int64, time.Time) error
 	RechargeDrawHistory(context.Context, int64, int) ([]WelfareRechargeDrawEntry, error)
 	RechargeDrawMyWins(context.Context, int64, int) ([]WelfareRechargeDrawEntry, error)
 	RechargeDrawCounts(context.Context, int64) (int64, int64, error)
@@ -120,7 +126,7 @@ func (s *WelfareService) buildRechargeDrawView(ctx context.Context, userID int64
 		return nil, err
 	}
 	view := &WelfareRechargeDrawView{}
-	rounds, err := repo.RechargeDrawRounds(ctx, 1)
+	rounds, err := repo.RechargeDrawRounds(ctx, 1, false)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +173,7 @@ func (s *WelfareService) ListRechargeDrawRounds(ctx context.Context) ([]WelfareR
 	if err != nil {
 		return nil, err
 	}
-	return repo.RechargeDrawRounds(ctx, 20)
+	return repo.RechargeDrawRounds(ctx, 20, true)
 }
 
 // The HTTP operation owns the Ent transaction so that caches are invalidated
@@ -212,6 +218,43 @@ func (s *WelfareService) OpenRechargeDrawRound(ctx context.Context, adminID int6
 	return round, nil
 }
 
+// CancelRechargeDrawRound shares the row lock with signup. Check the entry
+// table in a separate statement after taking the lock to observe a prior signup.
+func (s *WelfareService) CancelRechargeDrawRound(ctx context.Context, adminID, roundID int64) (*WelfareRechargeDrawRound, error) {
+	if adminID <= 0 || roundID <= 0 {
+		return nil, ErrWelfareDrawInvalid
+	}
+	repo, err := s.rechargeDrawRepo()
+	if err != nil {
+		return nil, err
+	}
+	var round *WelfareRechargeDrawRound
+	err = s.withRechargeDrawTx(ctx, func(ctx context.Context) error {
+		var err error
+		round, err = repo.LockRechargeDrawRound(ctx, roundID)
+		if err != nil {
+			return err
+		}
+		if round.SettledAt != nil {
+			return ErrWelfareDrawCancelSettled
+		}
+		round.JoinedCount, err = repo.CountRechargeDrawEntries(ctx, roundID)
+		if err != nil || round.CanceledAt != nil {
+			return err
+		}
+		now := s.nowTime().Truncate(time.Microsecond)
+		if err := repo.MarkRechargeDrawCanceled(ctx, roundID, adminID, now); err != nil {
+			return err
+		}
+		round.CanceledAt, round.CanceledBy = &now, &adminID
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return round, nil
+}
+
 func rechargeDrawYesterday(now time.Time) (time.Time, time.Time) {
 	end := timezone.StartOfDay(now)
 	return end.AddDate(0, 0, -1), end
@@ -243,7 +286,7 @@ func (s *WelfareService) JoinRechargeDrawRound(ctx context.Context, userID, roun
 		if !enabled {
 			return ErrWelfareDrawDisabled
 		}
-		if round.SettledAt != nil {
+		if round.SettledAt != nil || round.CanceledAt != nil {
 			return ErrWelfareDrawClosed
 		}
 		_, eligible, err := repo.RechargeDrawQualification(ctx, userID, round.MinimumNetRecharge)

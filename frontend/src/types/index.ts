@@ -1443,6 +1443,8 @@ export interface WelfareRechargeDrawRound extends WelfareRechargeDrawParams {
   joined_count: number
   opened_at: string
   settled_at?: string
+  canceled_at?: string
+  canceled_by?: number
 }
 
 export interface WelfareRechargeDrawEntry {
@@ -1450,6 +1452,7 @@ export interface WelfareRechargeDrawEntry {
   minimum_net_recharge: number
   joined_at: string
   settled_at?: string
+  canceled_at?: string
   reward_amount: number
 }
 

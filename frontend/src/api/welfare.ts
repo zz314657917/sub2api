@@ -72,6 +72,10 @@ export const adminRechargeDrawAPI = {
   async openRound(params: WelfareRechargeDrawParams): Promise<WelfareRechargeDrawRound> {
     const { data } = await apiClient.post<WelfareRechargeDrawRound>(adminDrawRoundsPath, params)
     return data
+  },
+  async cancelRound(roundId: number): Promise<WelfareRechargeDrawRound> {
+    const { data } = await apiClient.post<WelfareRechargeDrawRound>(`${adminDrawRoundsPath}/${roundId}/cancel`)
+    return data
   }
 }
 

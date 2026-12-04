@@ -34,16 +34,17 @@ func (r *welfareRepository) RechargeDrawQualification(ctx context.Context, userI
 	return
 }
 
-const rechargeDrawRoundColumns = `r.id, r.capacity, r.winner_count, r.reward_amount, r.minimum_net_recharge, r.minimum_yesterday_spend, r.opened_at, r.settled_at`
+const rechargeDrawRoundColumns = `r.id, r.capacity, r.winner_count, r.reward_amount, r.minimum_net_recharge, r.minimum_yesterday_spend, r.opened_at, r.settled_at, r.canceled_at, r.canceled_by`
 
-func (r *welfareRepository) RechargeDrawRounds(ctx context.Context, limit int) ([]service.WelfareRechargeDrawRound, error) {
+func (r *welfareRepository) RechargeDrawRounds(ctx context.Context, limit int, includeCanceled bool) ([]service.WelfareRechargeDrawRound, error) {
 	exec, err := r.rechargeDrawExecutor(ctx)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := exec.QueryContext(ctx, `SELECT `+rechargeDrawRoundColumns+`,
 		(SELECT COUNT(*) FROM welfare_recharge_draw_entries e WHERE e.round_id = r.id)
-		FROM welfare_recharge_draw_rounds r ORDER BY r.settled_at DESC NULLS FIRST, r.id DESC LIMIT $1`, limit)
+		FROM welfare_recharge_draw_rounds r WHERE $2 OR r.canceled_at IS NULL
+		ORDER BY COALESCE(r.settled_at, r.canceled_at) DESC NULLS FIRST, r.id DESC LIMIT $1`, limit, includeCanceled)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +52,7 @@ func (r *welfareRepository) RechargeDrawRounds(ctx context.Context, limit int) (
 	result := make([]service.WelfareRechargeDrawRound, 0)
 	for rows.Next() {
 		var round service.WelfareRechargeDrawRound
-		if err := rows.Scan(&round.ID, &round.Capacity, &round.WinnerCount, &round.RewardAmount, &round.MinimumNetRecharge, &round.MinimumYesterdaySpend, &round.OpenedAt, &round.SettledAt, &round.JoinedCount); err != nil {
+		if err := rows.Scan(&round.ID, &round.Capacity, &round.WinnerCount, &round.RewardAmount, &round.MinimumNetRecharge, &round.MinimumYesterdaySpend, &round.OpenedAt, &round.SettledAt, &round.CanceledAt, &round.CanceledBy, &round.JoinedCount); err != nil {
 			return nil, err
 		}
 		result = append(result, round)
@@ -59,7 +60,7 @@ func (r *welfareRepository) RechargeDrawRounds(ctx context.Context, limit int) (
 	return result, rows.Err()
 }
 
-const rechargeDrawEntrySelect = `SELECT e.round_id, e.joined_at, r.settled_at, r.minimum_net_recharge,
+const rechargeDrawEntrySelect = `SELECT e.round_id, e.joined_at, r.settled_at, r.canceled_at, r.minimum_net_recharge,
 	CASE WHEN e.reward_redeem_code_id IS NOT NULL THEN r.reward_amount ELSE 0 END
 	FROM welfare_recharge_draw_entries e JOIN welfare_recharge_draw_rounds r ON r.id = e.round_id`
 
@@ -100,7 +101,7 @@ func (r *welfareRepository) RechargeDrawCounts(ctx context.Context, userID int64
 }
 
 func (r *welfareRepository) RechargeDrawMyWins(ctx context.Context, userID int64, limit int) ([]service.WelfareRechargeDrawEntry, error) {
-	query := `SELECT e.round_id, e.joined_at, r.settled_at, r.minimum_net_recharge, rc.value
+	query := `SELECT e.round_id, e.joined_at, r.settled_at, r.canceled_at, r.minimum_net_recharge, rc.value
 		FROM welfare_recharge_draw_entries e JOIN welfare_recharge_draw_rounds r ON r.id=e.round_id` + rechargeDrawPaidJoin + `
 		WHERE e.user_id=$1 AND r.settled_at IS NOT NULL ORDER BY r.settled_at DESC, r.id DESC LIMIT $2`
 	return r.listRechargeDrawEntries(ctx, query, userID, limit)
@@ -123,7 +124,7 @@ func (r *welfareRepository) listRechargeDrawEntries(ctx context.Context, query s
 	result := make([]service.WelfareRechargeDrawEntry, 0)
 	for rows.Next() {
 		var entry service.WelfareRechargeDrawEntry
-		if err := rows.Scan(&entry.RoundID, &entry.JoinedAt, &entry.SettledAt, &entry.MinimumNetRecharge, &entry.RewardAmount); err != nil {
+		if err := rows.Scan(&entry.RoundID, &entry.JoinedAt, &entry.SettledAt, &entry.CanceledAt, &entry.MinimumNetRecharge, &entry.RewardAmount); err != nil {
 			return nil, err
 		}
 		result = append(result, entry)
@@ -163,7 +164,7 @@ func (r *welfareRepository) LockRechargeDrawRound(ctx context.Context, roundID i
 	}
 	var round service.WelfareRechargeDrawRound
 	err = scanSingleRow(ctx, exec, `SELECT `+rechargeDrawRoundColumns+` FROM welfare_recharge_draw_rounds r WHERE id = $1 FOR UPDATE`,
-		[]any{roundID}, &round.ID, &round.Capacity, &round.WinnerCount, &round.RewardAmount, &round.MinimumNetRecharge, &round.MinimumYesterdaySpend, &round.OpenedAt, &round.SettledAt)
+		[]any{roundID}, &round.ID, &round.Capacity, &round.WinnerCount, &round.RewardAmount, &round.MinimumNetRecharge, &round.MinimumYesterdaySpend, &round.OpenedAt, &round.SettledAt, &round.CanceledAt, &round.CanceledBy)
 	if err == sql.ErrNoRows {
 		return nil, service.ErrWelfareDrawClosed
 	}
@@ -180,7 +181,7 @@ func (r *welfareRepository) GetRechargeDrawEntry(ctx context.Context, roundID, u
 	}
 	var entry service.WelfareRechargeDrawEntry
 	err = scanSingleRow(ctx, exec, rechargeDrawEntrySelect+` WHERE e.round_id = $1 AND e.user_id = $2`,
-		[]any{roundID, userID}, &entry.RoundID, &entry.JoinedAt, &entry.SettledAt, &entry.MinimumNetRecharge, &entry.RewardAmount)
+		[]any{roundID, userID}, &entry.RoundID, &entry.JoinedAt, &entry.SettledAt, &entry.CanceledAt, &entry.MinimumNetRecharge, &entry.RewardAmount)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -197,7 +198,7 @@ func (r *welfareRepository) InsertRechargeDrawRound(ctx context.Context, adminID
 	}
 	round := service.WelfareRechargeDrawRound{WelfareRechargeDrawParams: params}
 	err = scanSingleRow(ctx, exec, `INSERT INTO welfare_recharge_draw_rounds (opened_by, capacity, winner_count, reward_amount, minimum_net_recharge, minimum_yesterday_spend)
-		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT ((1)) WHERE settled_at IS NULL DO NOTHING RETURNING id, opened_at`,
+		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT ((1)) WHERE settled_at IS NULL AND canceled_at IS NULL DO NOTHING RETURNING id, opened_at`,
 		[]any{adminID, params.Capacity, params.WinnerCount, params.RewardAmount, params.MinimumNetRecharge, params.MinimumYesterdaySpend}, &round.ID, &round.OpenedAt)
 	if err == sql.ErrNoRows {
 		return nil, service.ErrWelfareDrawAlreadyOpen
@@ -238,8 +239,24 @@ func (r *welfareRepository) SetRechargeDrawReward(ctx context.Context, roundID, 
 		WHERE round_id = $1 AND user_id = $2 AND reward_redeem_code_id IS NULL`, roundID, userID, auditID)
 }
 
+func (r *welfareRepository) CountRechargeDrawEntries(ctx context.Context, roundID int64) (int, error) {
+	exec, err := r.rechargeDrawExecutor(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var count int
+	err = scanSingleRow(ctx, exec, `SELECT COUNT(*) FROM welfare_recharge_draw_entries WHERE round_id = $1`, []any{roundID}, &count)
+	return count, err
+}
+
+func (r *welfareRepository) MarkRechargeDrawCanceled(ctx context.Context, roundID, adminID int64, canceledAt time.Time) error {
+	return r.writeRechargeDrawRow(ctx, `UPDATE welfare_recharge_draw_rounds SET canceled_at = $2, canceled_by = $3
+		WHERE id = $1 AND settled_at IS NULL AND canceled_at IS NULL`, roundID, canceledAt, adminID)
+}
+
 func (r *welfareRepository) SettleRechargeDrawRound(ctx context.Context, roundID int64, settledAt time.Time) error {
-	return r.writeRechargeDrawRow(ctx, `UPDATE welfare_recharge_draw_rounds SET settled_at = $2 WHERE id = $1 AND settled_at IS NULL`, roundID, settledAt)
+	return r.writeRechargeDrawRow(ctx, `UPDATE welfare_recharge_draw_rounds SET settled_at = $2
+		WHERE id = $1 AND settled_at IS NULL AND canceled_at IS NULL`, roundID, settledAt)
 }
 
 func (r *welfareRepository) writeRechargeDrawRow(ctx context.Context, statement string, args ...any) error {

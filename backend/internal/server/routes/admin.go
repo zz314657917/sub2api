@@ -94,6 +94,7 @@ func RegisterAdminRoutes(
 		if h.Welfare != nil {
 			admin.GET("/welfare/recharge-draw/rounds", h.Welfare.ListRechargeDrawRounds)
 			admin.POST("/welfare/recharge-draw/rounds", h.Welfare.OpenRechargeDrawRound)
+			admin.POST("/welfare/recharge-draw/rounds/:round_id/cancel", h.Welfare.CancelRechargeDrawRound)
 		}
 
 		// 数据管理

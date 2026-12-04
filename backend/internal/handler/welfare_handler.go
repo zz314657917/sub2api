@@ -56,6 +56,23 @@ func (h *WelfareHandler) ListRechargeDrawRounds(c *gin.Context) {
 	}
 }
 
+func (h *WelfareHandler) CancelRechargeDrawRound(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok || subject.UserID <= 0 {
+		response.Unauthorized(c, "Unauthorized")
+		return
+	}
+	roundID, err := strconv.ParseInt(c.Param("round_id"), 10, 64)
+	if err != nil || roundID <= 0 {
+		response.ErrorFrom(c, service.ErrWelfareDrawInvalid)
+		return
+	}
+	round, err := h.welfareService.CancelRechargeDrawRound(c.Request.Context(), subject.UserID, roundID)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, round)
+	}
+}
+
 func (h *WelfareHandler) OpenRechargeDrawRound(c *gin.Context) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok || subject.UserID <= 0 {

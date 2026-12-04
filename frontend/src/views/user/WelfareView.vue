@@ -48,10 +48,13 @@
                 <p v-if="draw.round" class="mb-3 text-xs font-semibold tabular-nums text-primary-700 dark:text-primary-300">
                   {{ t('welfare.draw.numberedRound', { id: draw.round.id }) }}
                 </p>
-                <h2 class="text-2xl font-bold text-gray-900 dark:text-white sm:text-3xl">{{ t('welfare.draw.title') }}</h2>
+                <div class="flex flex-wrap items-center gap-3">
+                  <h2 class="text-2xl font-bold text-gray-900 dark:text-white sm:text-3xl">{{ t('welfare.draw.title') }}</h2>
+                  <button v-if="canManageDraw" type="button" class="btn btn-secondary" @click="drawSettingsOpen = true">{{ t('welfare.draw.settings') }}</button>
+                </div>
                 <p class="mt-2 text-sm leading-relaxed text-gray-600 dark:text-gray-300">{{ draw.round ? t('welfare.draw.rules', { minimum: draw.round.minimum_net_recharge }) : t('welfare.draw.rulesWithoutRound') }}</p>
                 <template v-if="draw.round?.minimum_yesterday_spend != null">
-                  <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ t('welfare.draw.spendRule', { minimum: formatCreditExact(draw.round.minimum_yesterday_spend) }) }}</p>
+                  <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ t('welfare.draw.spendRule', { minimum: draw.round.minimum_yesterday_spend }) }}</p>
                   <p v-if="draw.yesterday_spend != null" class="mt-1 break-words text-sm font-medium tabular-nums">{{ t('welfare.draw.spendAmount', { amount: formatCreditExact(Number(draw.yesterday_spend)) }) }}</p>
                 </template>
                 <p v-if="draw.round" class="mt-2 text-sm font-medium">{{ t('welfare.draw.prize', { winners: draw.round.winner_count, amount: formatAmount(draw.round.reward_amount), chance: drawChance }) }}</p>
@@ -123,8 +126,16 @@
               </li>
             </ul>
             <p v-else class="mt-4 text-sm text-gray-500 dark:text-gray-400">{{ t('welfare.draw.noMyWins') }}</p>
+            <ul v-if="canceledDrawEntries.length" class="mt-3 space-y-2 border-t border-gray-100 pt-3 text-sm text-gray-600 dark:border-dark-700 dark:text-gray-300">
+              <li v-for="entry in canceledDrawEntries" :key="entry.round_id">{{ t('welfare.draw.myRoundCanceled', { id: entry.round_id }) }}</li>
+            </ul>
           </section>
         </div>
+
+        <section v-else-if="canManageDraw" class="card flex flex-wrap items-center justify-between gap-3 p-5">
+          <h2 class="text-lg font-semibold">{{ t('welfare.draw.title') }} · {{ t('welfare.draw.paused') }}</h2>
+          <button type="button" class="btn btn-secondary" @click="drawSettingsOpen = true">{{ t('welfare.draw.settings') }}</button>
+        </section>
 
         <section v-if="trial && trial.enabled" class="card p-5">
           <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -323,6 +334,13 @@
           <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ t('welfare.emptyDescription') }}</p>
         </div>
       </template>
+      <WelfareDrawSettingsDialog
+        v-if="canManageDraw"
+        :show="drawSettingsOpen"
+        :enabled="Boolean(draw)"
+        :refresh-overview="refreshDrawOverview"
+        @close="drawSettingsOpen = false"
+      />
     </div>
   </AppLayout>
 </template>
@@ -335,6 +353,8 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { welfareAPI } from '@/api/welfare'
 import { useWelfareStore } from '@/stores/welfare'
+import { useAuthStore } from '@/stores/auth'
+import WelfareDrawSettingsDialog from './WelfareDrawSettingsDialog.vue'
 import type { WelfareDailyCheckin, WelfareDailyCheckinMilestone, WelfareNewUserTrial, WelfareOverview, WelfareRechargeDrawEntry } from '@/types'
 import { formatCreditAmount, formatCreditExact } from '@/utils/credits'
 
@@ -344,6 +364,13 @@ const welfareStore = useWelfareStore()
 
 const overview = computed<WelfareOverview | null>(() => welfareStore.overview)
 const draw = computed(() => overview.value?.recharge_draw)
+const authStore = useAuthStore()
+const canManageDraw = computed(() => authStore.isAdmin && overview.value?.enabled === true)
+const drawSettingsOpen = ref(false)
+async function refreshDrawOverview() {
+  welfareStore.setOverview(await welfareAPI.getWelfareOverview())
+}
+const canceledDrawEntries = computed(() => draw.value?.history.filter(entry => entry.canceled_at) ?? [])
 const joiningDraw = ref(false)
 const drawError = ref('')
 const drawChance = computed(() => {
@@ -389,7 +416,7 @@ const voucherWallet = computed(() => {
   const wallet = overview.value?.voucher_wallet
   return wallet && wallet.voucher_available > 0 ? wallet : null
 })
-const hasVisibleModule = computed(() => Boolean(draw.value || trial.value || daily.value?.enabled || voucherWallet.value))
+const hasVisibleModule = computed(() => Boolean(canManageDraw.value || draw.value || trial.value || daily.value?.enabled || voucherWallet.value))
 
 const checkedDateSet = computed(() => new Set(daily.value?.checkin_dates ?? []))
 
