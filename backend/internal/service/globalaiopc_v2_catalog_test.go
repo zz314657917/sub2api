@@ -100,6 +100,69 @@ func TestGlobalAIOPCV2CatalogPaginationMatchingAndRules(t *testing.T) {
 	require.NoError(t, e)
 	require.Empty(t, c.SKUs)
 }
+func TestGlobalAIOPCV2FastSpecialReferencePricing(t *testing.T) {
+	const model = "sd_2.0_fast_special"
+	const noRefSKU = "sku.mc.sd2_f_spec_nvid.resolution_720p"
+	const refSKU = "sku.mc.sd2_f_spec_vid.resolution_720p"
+	const raw = `{"modelKey":"sd_2.0_fast_special","children":[
+		{"modelKey":"sd2_f_spec_nvid","modelName":"不包含参考视频","billingSkus":[{"billingSkuKey":"sku.mc.sd2_f_spec_nvid.resolution_720p","modelAlias":"720p","billingType":"TIME_BASED","price":{"unitPrice":0.2}}]},
+		{"modelKey":"sd2_f_spec_vid","modelName":"包含参考视频","billingSkus":[{"billingSkuKey":"sku.mc.sd2_f_spec_vid.resolution_720p","modelAlias":"720p","billingType":"TIME_BASED","price":{"unitPrice":0.45}}]}]}`
+	var tree v2TreeModel
+	require.NoError(t, json.Unmarshal([]byte(raw), &tree))
+	a := v2CatalogTestAccount()
+	// Simulate sellable upstream rows; the redacted sample has no status fields.
+	for _, child := range tree.Children {
+		child.BillingSKUs[0].Configured = true
+		child.BillingSKUs[0].Price.Status = 1
+	}
+	var rows []GlobalAIOPCV2SKU
+	require.NoError(t, v2WalkModel(v2AccountIdentity(a), tree, tree, nil, map[string]bool{}, &rows, 0))
+	require.Len(t, rows, 2)
+	for k, v := range NewGlobalAIOPCV2CatalogUpdate(a, rows) {
+		a.Extra[k] = v
+	}
+	for _, row := range rows {
+		require.Equal(t, "720p", row.Resolution)
+		require.NotNil(t, row.HasReferenceVideo)
+		rule := GlobalAIOPCV2Rule{SKU: row.SKU, SKURevision: row.Revision, Mode: "cost_multiplier", CreditRate: "1", MaxCredits: "10", CostMultiplier: "1.3", Confirmed: true}
+		update, err := NewGlobalAIOPCV2RuleUpdate(a, rule)
+		require.NoError(t, err)
+		for k, v := range update {
+			a.Extra[k] = v
+		}
+	}
+	for _, tc := range []struct {
+		refs       []string
+		sku, price string
+	}{{nil, noRefSKU, "0.2"}, {[]string{"https://example.invalid/video.mp4"}, refSKU, "0.45"}} {
+		fields := map[string]any{"model": model, "duration": 4, "resolution": "720p"}
+		if tc.refs != nil {
+			fields["reference_videos"] = tc.refs
+		}
+		body, err := json.Marshal(fields)
+		require.NoError(t, err)
+		p, err := QuoteGlobalAIOPCV2(a, body)
+		require.NoError(t, err)
+		require.Equal(t, tc.sku, p.SKU)
+		for _, row := range rows {
+			if row.SKU == tc.sku {
+				require.Equal(t, tc.price, row.UnitPrice)
+			}
+		}
+	}
+	// Unrecognized labels must not be inferred from child IDs or rates.
+	for i := range tree.Children {
+		tree.Children[i].ModelName = "未指定"
+	}
+	rows = nil
+	require.NoError(t, v2WalkModel(v2AccountIdentity(a), tree, tree, nil, map[string]bool{}, &rows, 0))
+	for k, v := range NewGlobalAIOPCV2CatalogUpdate(a, rows) {
+		a.Extra[k] = v
+	}
+	_, err := QuoteGlobalAIOPCV2(a, []byte(`{"model":"sd_2.0_fast_special","resolution":"720p"}`))
+	require.ErrorContains(t, err, "does not uniquely match")
+}
+
 func TestGlobalAIOPCV2SeedanceSpecialNewSnapshots(t *testing.T) {
 	for _, model := range []string{"sd_2.0_special", "sd_2.0_fast_special", "sd_2.0_mini_special", "sd_2.5_flash_special", "sd_2.5_special_v1", "sd_2.5_ORelay_special"} {
 		t.Run(model, func(t *testing.T) {

@@ -116,10 +116,10 @@ var v2DiscountRE = regexp.MustCompile(`^([1-9](\.[0-9]+)?|10)\s*折$`)
 
 func v2ReferenceDimension(name string) *bool {
 	switch strings.TrimSpace(strings.ToLower(name)) {
-	case "无参考视频", "不含参考视频", "without reference video", "no reference video":
+	case "无参考视频", "不含参考视频", "不包含参考视频", "without reference video", "no reference video":
 		v := false
 		return &v
-	case "有参考视频", "含参考视频", "with reference video":
+	case "有参考视频", "含参考视频", "包含参考视频", "with reference video":
 		v := true
 		return &v
 	}
