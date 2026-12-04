@@ -19,6 +19,7 @@ type userUsageRepoCapture struct {
 	listParams   pagination.PaginationParams
 	listFilters  usagestats.UsageLogFilters
 	statsFilters usagestats.UsageLogFilters
+	statsResult  usagestats.UsageStats
 }
 
 func (s *userUsageRepoCapture) ListWithFilters(ctx context.Context, params pagination.PaginationParams, filters usagestats.UsageLogFilters) ([]service.UsageLog, *pagination.PaginationResult, error) {
@@ -34,7 +35,7 @@ func (s *userUsageRepoCapture) ListWithFilters(ctx context.Context, params pagin
 
 func (s *userUsageRepoCapture) GetStatsWithFilters(ctx context.Context, filters usagestats.UsageLogFilters) (*usagestats.UsageStats, error) {
 	s.statsFilters = filters
-	return &usagestats.UsageStats{}, nil
+	return &s.statsResult, nil
 }
 
 func newUserUsageRequestTypeTestRouter(repo *userUsageRepoCapture) *gin.Engine {
@@ -111,6 +112,25 @@ func TestUserUsageListInvalidGroupID(t *testing.T) {
 	router.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestUserUsageStatsHidesAccountCost(t *testing.T) {
+	accountCost := 912345.0
+	repo := &userUsageRepoCapture{statsResult: usagestats.UsageStats{
+		TotalAccountCost:  &accountCost,
+		Endpoints:         []usagestats.EndpointStat{{Endpoint: "/v1/messages", ActualCost: 2.4, AccountCost: accountCost}},
+		UpstreamEndpoints: []usagestats.EndpointStat{{Endpoint: "private-upstream", AccountCost: accountCost}},
+		EndpointPaths:     []usagestats.EndpointStat{{Endpoint: "private-path", AccountCost: accountCost}},
+	}}
+	rec := httptest.NewRecorder()
+	newUserUsageRequestTypeTestRouter(repo).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/usage/stats", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	require.Contains(t, body, `"actual_cost":2.4`)
+	require.Contains(t, body, "/v1/messages")
+	require.NotContains(t, body, "account_cost")
+	require.NotContains(t, body, "912345")
+	require.NotContains(t, body, "private-")
 }
 
 func TestUserUsageStatsGroupBillingAndRequestTypeFilters(t *testing.T) {

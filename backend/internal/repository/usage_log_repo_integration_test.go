@@ -1521,16 +1521,18 @@ func (s *UsageLogRepoSuite) TestGetModelStatsWithFilters() {
 
 	base := time.Date(2025, 1, 15, 12, 0, 0, 0, time.UTC)
 
+	accountRate := 0.4
 	log1 := &service.UsageLog{
-		UserID:       user.ID,
-		APIKeyID:     apiKey.ID,
-		AccountID:    account.ID,
-		Model:        "claude-3-opus",
-		InputTokens:  100,
-		OutputTokens: 200,
-		TotalCost:    0.5,
-		ActualCost:   0.5,
-		CreatedAt:    base,
+		UserID:                user.ID,
+		APIKeyID:              apiKey.ID,
+		AccountID:             account.ID,
+		Model:                 "claude-3-opus",
+		InputTokens:           100,
+		OutputTokens:          200,
+		TotalCost:             0.5,
+		ActualCost:            1.0,
+		AccountRateMultiplier: &accountRate,
+		CreatedAt:             base,
 	}
 	_, err := s.repo.Create(s.ctx, log1)
 	s.Require().NoError(err)
@@ -1546,6 +1548,7 @@ func (s *UsageLogRepoSuite) TestGetModelStatsWithFilters() {
 		ActualCost:   0.2,
 		CreatedAt:    base.Add(1 * time.Hour),
 	}
+	log2.BillingStatus = service.BillingSettlementPending
 	_, err = s.repo.Create(s.ctx, log2)
 	s.Require().NoError(err)
 
@@ -1566,6 +1569,24 @@ func (s *UsageLogRepoSuite) TestGetModelStatsWithFilters() {
 	stats, err = s.repo.GetModelStatsWithFilters(s.ctx, startTime, endTime, 0, 0, account.ID, 0, nil, nil, nil)
 	s.Require().NoError(err, "GetModelStatsWithFilters account filter")
 	s.Require().Len(stats, 2)
+	for _, stat := range stats {
+		switch stat.Model {
+		case "claude-3-opus":
+			s.Require().Equal(1.0, stat.ActualCost)
+		case "claude-3-sonnet":
+			s.Require().Zero(stat.ActualCost, "pending usage is not charged yet")
+		default:
+			s.FailNow("unexpected model", stat.Model)
+		}
+		s.Require().InEpsilon(0.2, stat.AccountCost, 0.0001)
+	}
+	report, err := s.repo.GetStatsWithFilters(s.ctx, UsageLogFilters{AccountID: account.ID, StartTime: &startTime, EndTime: &endTime})
+	s.Require().NoError(err)
+	for _, dimension := range [][]EndpointStat{report.Endpoints, report.UpstreamEndpoints, report.EndpointPaths} {
+		s.Require().Len(dimension, 1)
+		s.Require().Equal(1.0, dimension[0].ActualCost)
+		s.Require().InEpsilon(0.4, dimension[0].AccountCost, 0.0001)
+	}
 }
 
 // --- GetAccountUsageStats ---

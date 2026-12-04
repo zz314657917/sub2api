@@ -46,6 +46,45 @@ func (s *dailyUsageRepoStub) GetUsageTrendWithFilters(
 	return s.trend, nil
 }
 
+type gatewayUsageModelRepoStub struct{ dailyUsageRepoStub }
+
+func (*gatewayUsageModelRepoStub) GetAPIKeyDashboardStats(context.Context, int64) (*usagestats.UserDashboardStats, error) {
+	return nil, nil
+}
+
+func (*gatewayUsageModelRepoStub) GetModelStatsWithFilters(context.Context, time.Time, time.Time, int64, int64, int64, int64, *int16, *bool, *int8) ([]usagestats.ModelStat, error) {
+	return []usagestats.ModelStat{{Model: "video", Requests: 2, InputTokens: 3, OutputTokens: 5, TotalTokens: 8, Cost: 11, ActualCost: 7, AccountCost: 912345}}, nil
+}
+
+func TestGatewayUsageHTTPModelStatsExcludeAccountCost(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &GatewayHandler{usageService: service.NewUsageService(&gatewayUsageModelRepoStub{}, nil, nil, nil)}
+	for _, tc := range []struct {
+		mode  string
+		quota float64
+	}{{"quota_limited", 10}, {"unrestricted", 0}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodGet, "/v1/usage", nil)
+			c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 42})
+			c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{ID: 7, UserID: 42, Quota: tc.quota, Status: service.StatusAPIKeyActive, Group: &service.Group{SubscriptionType: service.SubscriptionTypeSubscription}})
+			h.Usage(c)
+			require.Equal(t, http.StatusOK, rec.Code)
+			var body struct {
+				Mode       string           `json:"mode"`
+				ModelStats []map[string]any `json:"model_stats"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			require.Equal(t, tc.mode, body.Mode)
+			require.Len(t, body.ModelStats, 1)
+			require.Equal(t, map[string]any{"model": "video", "requests": 2., "input_tokens": 3., "output_tokens": 5., "total_tokens": 8., "cache_creation_tokens": 0., "cache_read_tokens": 0., "cost": 11., "actual_cost": 7.}, body.ModelStats[0])
+			require.NotContains(t, rec.Body.String(), "account_cost")
+			require.NotContains(t, rec.Body.String(), "912345")
+		})
+	}
+}
+
 type modelSpendTrendRepoStub struct {
 	service.UsageLogRepository
 	filters usagestats.UsageLogFilters

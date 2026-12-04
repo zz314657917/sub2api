@@ -49,6 +49,7 @@ describe('EndpointDistributionChart', () => {
           account_cost: 0.4,
         }],
         enableBreakdown: false,
+        showAccountCost: false,
       },
       global: {
         stubs: {
@@ -61,7 +62,14 @@ describe('EndpointDistributionChart', () => {
     expect(row.text()).toContain('/v1/responses')
     expect(row.text()).toContain('$0.300')
 
+    expect(row.text()).not.toContain('$0.400')
+    expect(wrapper.findAll('th')).toHaveLength(5)
     await row.trigger('click')
     expect(getUserBreakdown).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ showAccountCost: true })
+    expect(wrapper.findAll('th')).toHaveLength(6)
+    expect(row.text()).toContain('$0.300')
+    expect(row.text()).toContain('$0.400')
   })
 })

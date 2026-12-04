@@ -42,7 +42,28 @@ func TestParseSSEUsage_MessageStart(t *testing.T) {
 	require.Equal(t, 100, usage.InputTokens)
 	require.Equal(t, 50, usage.CacheCreationInputTokens)
 	require.Equal(t, 200, usage.CacheReadInputTokens)
-	require.Equal(t, 0, usage.OutputTokens, "message_start 不应设置 output_tokens")
+	require.Equal(t, 0, usage.OutputTokens, "message_start 未携带 output_tokens 时输出用量保持 0")
+}
+
+func TestParseSSEUsage_MessageStartOutputTokens(t *testing.T) {
+	svc := newMinimalGatewayService()
+	for name, parse := range map[string]func(string, *ClaudeUsage){"standard": svc.parseSSEUsage, "passthrough": svc.parseSSEUsagePassthrough} {
+		t.Run(name, func(t *testing.T) {
+			usage := &ClaudeUsage{}
+			parse(`{"type":"message_start","message":{"usage":{"input_tokens":2,"output_tokens":8}}}`, usage)
+			require.Equal(t, 8, usage.OutputTokens)
+			for _, frame := range []string{
+				`{"type":"message_start","message":{"usage":{"input_tokens":2}}}`,
+				`{"type":"message_start","message":{"usage":{"output_tokens":0}}}`,
+				`{"type":"message_start","message":{"usage":{"output_tokens":-3}}}`,
+			} {
+				parse(frame, usage)
+				require.Equal(t, 8, usage.OutputTokens)
+			}
+			parse(`{"type":"message_delta","usage":{"output_tokens":20}}`, usage)
+			require.Equal(t, 20, usage.OutputTokens)
+		})
+	}
 }
 
 func TestParseSSEUsage_MessageDelta(t *testing.T) {
@@ -276,7 +297,7 @@ func TestHandleStreamingResponse_StreamReadErrorAfterOutput_PassesThrough(t *tes
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 		Body: &streamReadCloser{
-			payload: []byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\n\n"),
+			payload: []byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5,\"output_tokens\":8}}}\n\n"),
 			err:     io.ErrUnexpectedEOF,
 		},
 	}
@@ -286,6 +307,8 @@ func TestHandleStreamingResponse_StreamReadErrorAfterOutput_PassesThrough(t *tes
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "stream read error", "已开始流后应透传普通 stream read error")
 	require.NotNil(t, result, "透传场景下应返回已收集的 streamingResult")
+	require.NotNil(t, result.usage)
+	require.Equal(t, 8, result.usage.OutputTokens)
 
 	// 不应被错误地包成 failover error
 	var failoverErr *UpstreamFailoverError
