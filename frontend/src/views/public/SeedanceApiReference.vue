@@ -43,7 +43,7 @@
         <article v-else-if="!docKey" class="overview">
           <p class="crumb">API 文档 / 模型调用</p><h1>模型调用目录</h1>
           <p v-if="!docs.length">当前没有可查看的模型。</p>
-          <div class="cards"><section v-for="section in modelSections" :key="section.id" class="card">
+          <div class="cards"><section v-for="section in modelSections" :key="section.id" class="reference-card">
             <h3>{{ section.label }}</h3>
             <RouterLink v-for="protocol in section.protocols" :key="protocol.key" :to="modelDocRoute(protocol.key)"><span class="method post">POST</span>{{ protocol.label }}</RouterLink>
             <details v-for="[family, models] in section.families" :key="family" open><summary>{{ family }}</summary>
@@ -66,7 +66,7 @@
         <p class="crumb">API 文档 / 接入概览</p><h1>{{ spec.info.title }}</h1>
         <div class="prose" @click="copyMarkdown" v-html="markdown(spec.info.description)" />
         <h2>接口目录</h2>
-        <div class="cards"><div v-for="tag in catalog" :key="tag.name" class="card"><h3>{{ tag.label }}</h3><RouterLink v-for="op in tag.items" :key="op.operationId" :to="link(op)"><span class="method" :class="op.method">{{ op.method }}</span>{{ op.summary }}</RouterLink></div></div>
+        <div class="cards"><div v-for="tag in catalog" :key="tag.name" class="reference-card"><h3>{{ tag.label }}</h3><RouterLink v-for="op in tag.items" :key="op.operationId" :to="link(op)"><span class="method" :class="op.method">{{ op.method }}</span>{{ op.summary }}</RouterLink></div></div>
       </article>
       <article v-else-if="active" class="detail">
         <header class="intro"><p class="crumb"><RouterLink :to="base">API 文档</RouterLink> / {{ category }} / {{ active.summary }}</p>
@@ -251,9 +251,9 @@ onBeforeUnmount(() => { request.abort(); catalogRequest?.abort() })
 .reference { min-height:100vh; overflow:visible; padding-top:var(--public-nav-height); color-scheme:light; }
 .layout { max-width:94rem; margin:auto; padding:2rem clamp(1rem,3vw,3rem); display:grid; grid-template-columns:clamp(16rem,21vw,19rem) minmax(0,1fr); gap:clamp(1.5rem,3vw,3rem); align-items:start; }
 .reference-sidebar { position:sticky; top:calc(var(--public-nav-height) + 1rem); max-height:calc(100dvh - var(--public-nav-height) - 2rem); overflow:auto; }
-.reference-sidebar nav { padding:.25rem .35rem; } .reference-sidebar input,.endpoint,.card { border:1px solid var(--public-border); border-radius:9px; }
+.reference-sidebar nav { padding:.25rem .35rem; } .reference-sidebar input,.endpoint,.reference-card{ border:1px solid var(--public-border); border-radius:9px; }
 .reference-sidebar input { width:100%; margin-bottom:.8rem; padding:.55rem .8rem; background:var(--public-bg); }
-.overview-link,.entry,.card a { display:flex; align-items:center; gap:.55rem; padding:.48rem .6rem; border-radius:6px; font-size:.84rem; }
+.overview-link,.entry,.reference-card a { display:flex; align-items:center; gap:.55rem; padding:.48rem .6rem; border-radius:6px; font-size:.84rem; }
 .reference-sidebar section { margin:1rem 0; } .layout :deep(.crumb) { color:var(--public-muted); font-size:.78rem; font-weight:600; }
 .reference-sidebar h2, .reference-sidebar summary { display:flex; align-items:center; gap:.45rem; }
 .reference-sidebar h2 { margin:0 .55rem .3rem; color:var(--public-body); font-size:.95rem; font-weight:700; }
@@ -278,13 +278,13 @@ onBeforeUnmount(() => { request.abort(); catalogRequest?.abort() })
 .detail :deep(.fields dt) { display:flex; flex-wrap:wrap; align-items:baseline; gap:.4rem; }
 .detail :deep(.fields dl > div) { padding:.85rem 0; }
 .detail :deep(.fields dd) { margin-top:.35rem; }
-.entry:hover,.card a:hover,.overview-link:hover { background:var(--public-bg-soft); } .reference-sidebar .router-link-exact-active { color:var(--public-accent-strong); background:var(--public-accent-soft); }
+.entry:hover,.reference-card a:hover,.overview-link:hover { background:var(--public-bg-soft); } .reference-sidebar .router-link-exact-active { color:var(--public-accent-strong); background:var(--public-accent-soft); }
 .reference :deep(.method) { font:650 .65rem/1.4 var(--public-font-mono); text-transform:uppercase; border-radius:4px; padding:.12rem .3rem; flex:none; }
 .reference :deep(.method.get) { color:#23674d;background:#e3efe6; } .reference :deep(.method.post) { color:#375e82;background:#e4edf5; }
 .reference :deep(.method.pending) { color:var(--public-body); background:var(--public-bg-muted); }
 .mobile-menu {display:none} .layout :deep(h1) { font-size:clamp(1.8rem,3vw,2.5rem); font-weight:650; line-height:1.25; margin:.65rem 0 1rem; }
 .overview { max-width:52rem; } .overview h2,.prose :deep(h3) { font-size:1.2rem; font-weight:650; margin:1.4rem 0 .6rem; }
-.cards {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem} .card {padding:.8rem} .card h3 { font-weight:600; margin:0 .5rem .3rem; }
+.cards {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem} .reference-card { padding:.8rem; background:var(--public-bg); color:var(--public-body); } .reference-card h3 { font-weight:600; margin:0 .5rem .3rem; }
 .detail { display:grid; grid-template-columns:minmax(0,1fr); grid-template-areas:'intro' 'samples' 'fields'; gap:1.2rem; align-items:start; min-width:0; width:100%; max-width:58rem; }
 .detail :deep(.intro) {grid-area:intro} .detail :deep(.fields) {grid-area:fields;min-width:0} .detail :deep(.examples) {grid-area:samples;min-width:0;padding-top:1.85rem} .detail :deep(.endpoint) {display:flex;align-items:center;gap:.65rem;padding:.75rem;margin-top:1rem;background:var(--public-bg-soft);border:1px solid var(--public-border);border-radius:9px} .detail :deep(.endpoint code) { min-width:0;overflow-wrap:anywhere;font-size:.82rem; } .endpoint button {margin-left:auto;font-size:.76rem;white-space:nowrap;color:var(--public-accent-strong)}
 .layout :deep(.prose) {font-size:.94rem;line-height:1.75;color:var(--public-body);overflow-wrap:anywhere;} .prose :deep(p + p) {margin-top:.75rem} .prose :deep(code) {font-size:.85em;background:var(--public-bg-soft);border-radius:4px;padding:.08em .24em} .prose :deep(a) {text-decoration:underline;color:var(--public-accent-strong)} .prose :deep(table) {width:100%;font-size:.82rem;margin:1rem 0} .prose :deep(th),.prose :deep(td) {text-align:left;padding:.45rem;border-bottom:1px solid var(--public-border)} .prose :deep(.command-block) {margin:1rem 0;border:1px solid var(--public-border);border-radius:8px;overflow:hidden} .prose :deep(.command-block-header) {display:flex;justify-content:space-between;padding:.4rem .7rem;background:var(--public-bg-soft);font-size:.8rem} .prose :deep(pre) {padding:.8rem;overflow-x:auto} .prose :deep(pre code) {background:transparent}
