@@ -763,6 +763,9 @@ func newModelPricingKey(model string) (string, bool) {
 		model = strings.TrimPrefix(model, prefix)
 	}
 	model = strings.ReplaceAll(model, "5.5", "5-5")
+	if model == "gemini-4-argon-cyber" {
+		return "gemini-4-argon-cyber-permissive", true
+	}
 	reserved := false
 	for _, base := range []string{"grok-4.7-fast", "grok-4.7-build-fast",
 		"gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash",
@@ -791,9 +794,9 @@ func newModelPricingKey(model string) (string, bool) {
 	return "", reserved
 }
 
-// These finite cards come from the pinned upstream catalog audit. Promotions
-// are constants, not scheduled repricing: Carbon and Argon through Nov 30 2026, Flash
-// 3.6/3.7/3.8 through Dec 31 2026. No unproven 3.7/3.8 priority card is inferred.
+// These finite cards come from the pinned upstream catalog audit. Flash
+// 3.6/3.7/3.8 promotional prices through Dec 31 2026 are constants, not scheduled
+// repricing. No unproven 3.7/3.8 priority card is inferred.
 func newModelStaticPricing(key string) *LiteLLMModelPricing {
 	p := &LiteLLMModelPricing{Mode: "chat", SupportsPromptCaching: true}
 	switch key {
@@ -807,27 +810,18 @@ func newModelStaticPricing(key string) *LiteLLMModelPricing {
 		if key == "gemini-3.6-flash" {
 			p.InputCostPerTokenPriority, p.OutputCostPerTokenPriority, p.CacheReadInputTokenCostPriority = 1.35e-6, 6.75e-6, .135e-6
 		}
-	case "gemini-4-carbon":
-		// Introductory card through 2026-11-30; follow published catalog updates after expiry.
-		p.InputCostPerToken, p.OutputCostPerToken, p.CacheReadInputTokenCost = 2e-6, 10e-6, .1e-6
-		p.InputCostPerTokenPriority, p.OutputCostPerTokenPriority, p.CacheReadInputTokenCostPriority = 3.6e-6, 18e-6, .18e-6
-		p.LongContextMetadataPresent, p.LiteLLMProvider = true, "gemini"
+	case "gemini-4-argon", "gemini-4-carbon", "gemini-4-argon-cyber-permissive":
+		// One rate covers all prompt lengths; Priority is 1.8x standard.
+		p.InputCostPerToken, p.OutputCostPerToken, p.CacheReadInputTokenCost = 4e-6, 20e-6, .2e-6
+		p.InputCostPerTokenPriority, p.OutputCostPerTokenPriority, p.CacheReadInputTokenCostPriority = 7.2e-6, 36e-6, .36e-6
+		p.LongContextMetadataPresent = true
+		if key == "gemini-4-carbon" {
+			p.LiteLLMProvider = "gemini"
+		}
 	case "gemini-4-hydrogen":
 		p.InputCostPerToken, p.OutputCostPerToken, p.CacheReadInputTokenCost = 1.5e-6, 7.5e-6, .075e-6
 		p.InputCostPerTokenPriority, p.OutputCostPerTokenPriority, p.CacheReadInputTokenCostPriority = 2.7e-6, 13.5e-6, .135e-6
 		p.LongContextMetadataPresent, p.LiteLLMProvider = true, "gemini"
-	case "gemini-4-argon", "gemini-4-argon-cyber-permissive":
-		p.InputCostPerToken, p.OutputCostPerToken, p.CacheReadInputTokenCost = 2e-6, 10e-6, .1e-6
-		p.InputCostPerTokenPriority, p.OutputCostPerTokenPriority, p.CacheReadInputTokenCostPriority = 3.6e-6, 18e-6, .18e-6
-		p.LongContextMetadataPresent = true
-		if key == "gemini-4-argon-cyber-permissive" {
-			p.InputCostPerToken *= 2
-			p.OutputCostPerToken *= 2
-			p.CacheReadInputTokenCost *= 2
-			p.InputCostPerTokenPriority *= 2
-			p.OutputCostPerTokenPriority *= 2
-			p.CacheReadInputTokenCostPriority *= 2
-		}
 	case "claude-sonnet-5-5":
 		p.InputCostPerToken, p.OutputCostPerToken, p.CacheReadInputTokenCost = 2e-6, 10e-6, .1e-6
 		p.CacheCreationInputTokenCost, p.CacheCreationInputTokenCostAbove1hr = 2.5e-6, 4e-6

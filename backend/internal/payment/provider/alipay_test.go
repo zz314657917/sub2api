@@ -330,6 +330,79 @@ func TestCreateTradeUsesPrecreateForDesktopWhenAvailable(t *testing.T) {
 	}
 }
 
+func TestAlipayRefundRetryReusesRequestNumber(t *testing.T) {
+	original := alipayTradeRefund
+	t.Cleanup(func() { alipayTradeRefund = original })
+
+	const orderID = "sub2_7"
+	const wantRequestNo = "sub2_7-refund-1250"
+	lostResponse := errors.New("gateway accepted refund but response was lost")
+	var requests []alipay.TradeRefund
+	accepted := make(map[string]struct{})
+	alipayTradeRefund = func(_ *alipay.Client, _ context.Context, req alipay.TradeRefund) (*alipay.TradeRefundRsp, error) {
+		requests = append(requests, req)
+		if _, seen := accepted[req.OutRequestNo]; !seen {
+			accepted[req.OutRequestNo] = struct{}{}
+			return nil, lostResponse
+		}
+		return &alipay.TradeRefundRsp{TradeNo: "alipay-payment-trade-no", FundChange: alipayFundChangeYes}, nil
+	}
+
+	ctx := context.Background()
+	first := &Alipay{client: &alipay.Client{}}
+	req := payment.RefundRequest{OrderID: orderID, Amount: "12.50", Reason: "refund"}
+	if _, err := first.Refund(ctx, req); !errors.Is(err, lostResponse) {
+		t.Fatalf("first Refund() error = %v, want lost response", err)
+	}
+
+	// Recreating the provider must not change the request number.
+	retry := &Alipay{client: &alipay.Client{}}
+	resp, err := retry.Refund(ctx, req)
+	if err != nil {
+		t.Fatalf("retry Refund() error = %v", err)
+	}
+	if len(requests) != 2 || len(accepted) != 1 {
+		t.Fatalf("got %d calls and %d accepted refunds, want 2 calls and 1 refund", len(requests), len(accepted))
+	}
+	for _, call := range requests {
+		if call.OutTradeNo != req.OrderID || call.RefundAmount != req.Amount || call.RefundReason != req.Reason || call.OutRequestNo != wantRequestNo {
+			t.Fatalf("unexpected refund request: %+v", call)
+		}
+	}
+	if resp.RefundID != requests[1].OutRequestNo || resp.Status != payment.ProviderStatusSuccess {
+		t.Fatalf("retry Refund() response = %+v, want ID %q and success", resp, wantRequestNo)
+	}
+}
+
+func TestAlipayRefundPendingReturnsAmountSpecificRequestNumber(t *testing.T) {
+	original := alipayTradeRefund
+	t.Cleanup(func() { alipayTradeRefund = original })
+
+	var sentRequestNo string
+	alipayTradeRefund = func(_ *alipay.Client, _ context.Context, req alipay.TradeRefund) (*alipay.TradeRefundRsp, error) {
+		sentRequestNo = req.OutRequestNo
+		return &alipay.TradeRefundRsp{TradeNo: "alipay-payment-trade-no", FundChange: "N"}, nil
+	}
+
+	provider := &Alipay{client: &alipay.Client{}}
+	for _, tc := range []struct {
+		amount string
+		wantID string
+	}{
+		{amount: "12.50", wantID: "sub2_7-refund-1250"},
+		{amount: "12.5", wantID: "sub2_7-refund-1250"},
+		{amount: "1.25", wantID: "sub2_7-refund-125"},
+	} {
+		resp, err := provider.Refund(context.Background(), payment.RefundRequest{OrderID: "sub2_7", Amount: tc.amount})
+		if err != nil {
+			t.Fatalf("Refund(%q) error = %v", tc.amount, err)
+		}
+		if sentRequestNo != tc.wantID || resp.RefundID != sentRequestNo || resp.Status != payment.ProviderStatusPending {
+			t.Fatalf("Refund(%q) sent %q and returned %+v, want ID %q and pending", tc.amount, sentRequestNo, resp, tc.wantID)
+		}
+	}
+}
+
 func TestAlipayMerchantIdentityMetadata(t *testing.T) {
 	t.Parallel()
 

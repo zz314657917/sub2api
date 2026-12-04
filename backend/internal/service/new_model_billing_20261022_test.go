@@ -59,8 +59,8 @@ func TestNewModelBilling20261022Cards(t *testing.T) {
 			{"gemini-3.6-flash", .75, 3.75, .075},
 			{"gemini-3.7-flash-high", .75, 3.75, .075},
 			{"gemini-3.8-flash-medium", .75, 3.75, .075},
-			{"gemini-4-argon", 2, 10, .1},
-			{"gemini-4-carbon", 2, 10, .1},
+			{"gemini-4-argon", 4, 20, .2},
+			{"gemini-4-carbon", 4, 20, .2},
 			{"gemini-4-hydrogen", 1.5, 7.5, .075},
 			{"gemini-4-argon-cyber-permissive-low", 4, 20, .2},
 			{"claude-sonnet-5.5-high", 2, 10, .1},
@@ -217,8 +217,8 @@ func TestNewModelBilling20261022GeminiPriorityAndAliases(t *testing.T) {
 		}{
 			{"gemini-3.6-flash", 1.35, 6.75, .135},
 			{"antigravity/gemini-3.6-flash-high", 1.35, 6.75, .135},
-			{"google/gemini-4-argon-low", 3.6, 18, .18},
-			{"gemini-4-carbon-high", 3.6, 18, .18},
+			{"google/gemini-4-argon-low", 7.2, 36, .36},
+			{"gemini-4-carbon-high", 7.2, 36, .36},
 			{"gemini-4-hydrogen", 2.7, 13.5, .135},
 			{"models/gemini-4-argon-cyber-permissive-medium", 7.2, 36, .36},
 			{"gemini-3.7-flash-tiered", 1.5, 7.5, .15}, // generic 2x; no invented 1.8x card
@@ -243,6 +243,102 @@ func TestNewModelBilling20261022GeminiPriorityAndAliases(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestGemini4ArgonCarbonRegularPricing(t *testing.T) {
+	for source, bs := range newModelBilling20261022Sources(t) {
+		for _, model := range []string{
+			"gemini-4-argon", "gemini-4-argon-high", "google/gemini-4-argon-low", "antigravity/gemini-4-argon-medium", "gemini-4-argon-tiered",
+			"gemini-4-carbon", "gemini-4-carbon-low", "models/gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-carbon-tiered",
+			"gemini-4-argon-cyber", "projects/example/locations/global/publishers/google/models/gemini-4-argon-cyber-permissive",
+		} {
+			t.Run(source+"/"+model, func(t *testing.T) {
+				pricing, err := bs.GetModelPricing(model)
+				require.NoError(t, err)
+				require.Zero(t, pricing.LongContextInputThreshold)
+				require.Zero(t, bs.CacheStoragePricePerTokenHour(model))
+				for _, inputTokens := range []int{1000, 300000} {
+					tokens := UsageTokens{InputTokens: inputTokens, OutputTokens: 1000, CacheReadTokens: 1000}
+					standard, err := bs.CalculateTokenCostForRequest(TokenCostRequest{
+						Ctx: context.Background(), Model: model, Tokens: tokens, RateMultiplier: 1,
+						LegacyLongContext: bs.LegacyLongContextRule(PlatformGemini),
+					})
+					require.NoError(t, err)
+					require.InDelta(t, float64(inputTokens)*4e-6, standard.InputCost, 1e-12)
+					require.InDelta(t, .020, standard.OutputCost, 1e-12)
+					require.InDelta(t, .0002, standard.CacheReadCost, 1e-12)
+					require.Zero(t, standard.CacheCreationCost)
+
+					priority, err := bs.CalculateCostWithServiceTier(model, tokens, 1, "priority")
+					require.NoError(t, err)
+					require.InDelta(t, float64(inputTokens)*7.2e-6, priority.InputCost, 1e-12)
+					require.InDelta(t, .036, priority.OutputCost, 1e-12)
+					require.InDelta(t, .00036, priority.CacheReadCost, 1e-12)
+					require.InDelta(t, 1.8*standard.TotalCost, priority.TotalCost, 1e-12)
+				}
+			})
+		}
+	}
+}
+
+type gemini4PricingChannelRepo struct {
+	ChannelRepository
+	groupID int64
+	pricing ChannelModelPricing
+}
+
+func (r *gemini4PricingChannelRepo) ListAll(context.Context) ([]Channel, error) {
+	return []Channel{{ID: 1, Status: StatusActive, GroupIDs: []int64{r.groupID}, ModelPricing: []ChannelModelPricing{r.pricing}}}, nil
+}
+
+func (r *gemini4PricingChannelRepo) GetGroupPlatforms(context.Context, []int64) (map[int64]string, error) {
+	return map[int64]string{r.groupID: PlatformGemini}, nil
+}
+
+func TestGemini4ArgonCarbonAdministratorPricing(t *testing.T) {
+	bs := newModelBilling20261022Sources(t)["bundle"]
+	groupID := int64(100)
+	models := []string{"gemini-4-argon-low", "gemini-4-carbon-high"}
+	channelInput, groupRead, zero := 9e-6, 5e-6, 0.0
+	repo := &gemini4PricingChannelRepo{groupID: groupID, pricing: ChannelModelPricing{
+		Models: models, Platform: PlatformGemini, BillingMode: BillingModeToken,
+		InputPrice: &channelInput, CacheReadPrice: &zero,
+	}}
+	resolver := NewModelPricingResolver(NewChannelService(repo, nil, nil, nil), bs)
+	group := &Group{ID: groupID, Platform: PlatformGemini, ModelPricing: []ChannelModelPricing{{
+		Models: models, BillingMode: BillingModeToken, InputPrice: &zero, CacheReadPrice: &groupRead,
+	}}}
+	ctx := context.Background()
+	for _, model := range models {
+		t.Run(model, func(t *testing.T) {
+			for _, tc := range []struct {
+				group       *Group
+				source      string
+				input, read float64
+			}{
+				{nil, PricingSourceChannel, .009, 0},
+				{group, PricingSourceGroup, 0, .005},
+			} {
+				resolved := resolver.Resolve(ctx, PricingInput{Model: model, GroupID: &groupID, Group: tc.group})
+				require.Equal(t, tc.source, resolved.Source)
+				for _, tier := range []string{"", "priority"} {
+					cost, err := bs.CalculateCostUnified(CostInput{
+						Ctx: ctx, Model: model, Resolved: resolved, ServiceTier: tier, RateMultiplier: 3,
+						Tokens: UsageTokens{InputTokens: 1000, OutputTokens: 1000, CacheReadTokens: 1000},
+					})
+					require.NoError(t, err)
+					output := .020
+					if tier == "priority" {
+						output = .036
+					}
+					require.InDelta(t, tc.input, cost.InputCost, 1e-12)
+					require.InDelta(t, output, cost.OutputCost, 1e-12)
+					require.InDelta(t, tc.read, cost.CacheReadCost, 1e-12)
+					require.InDelta(t, 3*(tc.input+output+tc.read), cost.ActualCost, 1e-12)
+				}
+			}
+		})
 	}
 }
 
