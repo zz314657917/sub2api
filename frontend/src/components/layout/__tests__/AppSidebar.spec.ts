@@ -186,6 +186,14 @@ describe('AppSidebar chat image navigation', () => {
 })
 
 describe('AppSidebar self navigation groups', () => {
+  it('lists the gated model plaza and public API docs in the workspace', () => {
+    expect(componentSource).toContain("path: '/models', label: t('home.navModels'), icon: 'cube', featureFlag: flagModelPlaza")
+    expect(componentSource).toContain("path: '/tutorial/seedance-video/api', label: t('home.navApiDocs')")
+    const workspace = componentSource.split('\n').find(line => line.includes("key: 'workspace'"))
+    expect(workspace).toContain("'/models'")
+    expect(workspace).toContain("'/tutorial/seedance-video/api'")
+  })
+
   it('hides store links from self and admin navigation while keeping routes available', () => {
     expect(componentSource).not.toContain("path: '/store', label: t('nav.serviceStore')")
     expect(componentSource).not.toContain("path: '/store/orders', label: t('nav.storeOrders')")

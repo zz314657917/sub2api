@@ -538,6 +538,14 @@ const sidebarTourTargetGroups: Record<string, string[]> = {
   '#sidebar-wallet': ['/admin/business-operations'],
 }
 
+const flagModelPlaza = makeSidebarFlag(FeatureFlags.modelPlaza)
+function publicResourceItems(): NavItem[] {
+  return [
+    { path: '/models', label: t('home.navModels'), icon: 'cube', featureFlag: flagModelPlaza },
+    { path: '/tutorial/seedance-video/api', label: t('home.navApiDocs'), icon: ContentIcon },
+  ]
+}
+
 // buildSelfNavItems builds user navigation; admin personal navigation reuses it.
 function buildSelfNavItems(withDashboard: boolean): NavItem[] {
   const items: NavItem[] = []
@@ -558,6 +566,7 @@ function buildSelfNavItems(withDashboard: boolean): NavItem[] {
   const primarySelfItems: NavItem[] = [
     { path: '/chat-images', label: t('nav.chatImageCreator'), icon: ChatIcon, hideInSimpleMode: true, openInNewTab: true, action: 'studioBridgeLaunch' },
     { path: '/keys', label: t('nav.apiKeys'), icon: KeyIcon },
+    ...publicResourceItems(),
     { path: '/usage', label: t('nav.usageAndSubscriptions'), icon: UsageIcon, hideInSimpleMode: true },
     { path: '/tickets', label: t('nav.tickets'), icon: TicketIcon, hideInSimpleMode: true },
     { path: '/purchase', label: t('nav.buySubscription'), icon: RechargeSubscriptionIcon, hideInSimpleMode: true, featureFlag: flagPayment },
@@ -594,7 +603,7 @@ const userNavItems = computed((): NavItem[] => finalizeNav(buildSelfNavItems(tru
 // Group the already filtered list; custom entries and every gated item retain their handlers.
 const userNavSections = computed(() => {
   const groups = [
-    { key: 'workspace', label: t('nav.consoleWorkspace'), paths: ['/dashboard', '/keys', '/usage', '/chat-images', '/pelican-tests'] },
+    { key: 'workspace', label: t('nav.consoleWorkspace'), paths: ['/dashboard', '/keys', '/models', '/tutorial/seedance-video/api', '/usage', '/chat-images', '/pelican-tests'] },
     { key: 'billing', label: t('nav.consoleBilling'), paths: ['/purchase', '/group-buy', '/welfare', '/affiliate'] },
     { key: 'account', label: t('nav.consoleAccount'), paths: ['/tickets', '/leaderboard', '/available-channels', '/my-accounts', '/profile'] },
     { key: 'custom', label: t('nav.consoleMore'), paths: [] as string[] },
@@ -725,7 +734,7 @@ const adminNavItems = computed((): NavItem[] => {
   // 简单模式下，在系统设置前插入 API密钥
   if (authStore.isSimpleMode) {
     const filtered = applySimpleMode(visible)
-    filtered.push({ path: '/keys', label: t('nav.apiKeys'), icon: KeyIcon })
+    filtered.push({ path: '/keys', label: t('nav.apiKeys'), icon: KeyIcon }, ...applyFeatureFlags(publicResourceItems()))
     filtered.push({ path: '/admin/settings', label: t('nav.settings'), icon: CogIcon })
     for (const cm of customMenuItemsForAdmin.value) {
       filtered.push({ path: `/custom/${cm.id}`, label: cm.label, iconSvg: cm.icon_svg })
