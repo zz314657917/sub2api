@@ -60,7 +60,7 @@
       <div ref="resultsRegion" class="results-region" :class="`layout-${layoutMode}`">
       <div v-if="loading && !items.length" class="empty-state" aria-live="polite">正在加载测试结果…</div>
       <div v-else-if="error && !items.length" class="empty-state" role="alert"><h2>无法加载测试结果</h2><p>{{ error }}</p><button type="button" @click="refresh()">重试</button></div>
-      <div v-else-if="visibleGalleryGroups.length" class="gallery">
+      <div v-else-if="visibleGalleryGroups.length" class="gallery" :style="{ '--group-count': visibleGalleryGroups.length }">
         <section v-for="group in visibleGalleryGroups" :key="group.id" class="pelican-card group-row" :data-group="group.id" :aria-label="`${group.name}${group.platform ? ` · ${group.platform}` : ''}`">
           <aside class="group-heading group-meta">
             <button v-if="layoutMode === 'vertical'" type="button" class="icon-button history-count" :aria-label="`${group.name}生成历史`" title="生成历史" @click="openHistory(group, $event)"><Icon name="clock" size="sm" /></button>
@@ -806,8 +806,8 @@ function focusSearch(event: KeyboardEvent): void {
 @container (max-width: 800px) {
   .layout-horizontal .gallery { grid-template-columns: minmax(0, 1fr); }
 }
-.layout-vertical .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); align-items: start; gap: 14px; padding-top: 14px; }
-.layout-vertical .group-row { display: block; padding: 12px; border: 1px solid var(--pelican-border); border-radius: 9px; background: var(--pelican-surface); }
+.layout-vertical .gallery { display: block; columns: 280px var(--group-count); column-gap: 14px; padding-top: 14px; }
+.layout-vertical .group-row { display: inline-block; vertical-align: top; break-inside: avoid; margin-bottom: 14px; padding: 12px; border: 1px solid var(--pelican-border); border-radius: 9px; background: var(--pelican-surface); }
 .layout-vertical .group-meta { position: relative; padding: 0 34px 0 0; }
 .layout-vertical .group-title { padding-right: 0; overflow-wrap: anywhere; }
 .layout-vertical .rail { flex-direction: column; overflow: visible; padding: 0; scroll-snap-type: none; }
