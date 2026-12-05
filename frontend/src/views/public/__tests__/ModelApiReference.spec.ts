@@ -333,6 +333,7 @@ describe('model call reference', () => {
     expect(wrapper.get('.quote-parameters dd code').text()).toBe('3zapi_v2')
     expect(wrapper.text()).not.toMatch(/ark|globalaiopc/i)
     expect(wrapper.text()).toContain('"model":"sd_2.5_flash_special"')
+    expect(wrapper.get('.model-examples').text()).toContain('"duration":5')
     expect(wrapper.text()).toContain('"prompt":')
     expect(wrapper.text()).toContain('Idempotency-Key')
     expect(wrapper.text()).toContain('"result_url": "https://example.invalid/video.mp4"')

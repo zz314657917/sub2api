@@ -64,7 +64,7 @@ REQUEST_KEY="$(uuidgen)"
 curl -sS "$BASE_URL/v2/model-center/tasks" \
   -H "Authorization: Bearer $SUB2API_KEY" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $REQUEST_KEY" \
-  -d '{"model":"sd_2.5_flash_special","prompt":"海浪轻轻拍打沙滩","resolution":"720p"}'
+  -d '{"model":"sd_2.5_flash_special","prompt":"海浪轻轻拍打沙滩","resolution":"720p","duration":5}'
 ```
 
 每个新任务使用一个新的 `Idempotency-Key`。同一任务需要重试时，保留原来的键和完全相同的请求正文，不重新执行生成键的命令。查询使用创建响应的 `id`，不是 `task_id`：

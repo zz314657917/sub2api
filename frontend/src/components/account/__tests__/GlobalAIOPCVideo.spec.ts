@@ -3,13 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SaleForm from '../GlobalAIOPCSaleForm.vue'
 import ReviewPanel from '../GlobalAIOPCReviewPanel.vue'
 import VideoView from '@/views/admin/GlobalAIOPCVideoView.vue'
-import type { VideoSKU } from '@/api/admin/globalaiopcVideo'
+import type { SaleRule, VideoSKU } from '@/api/admin/globalaiopcVideo'
 const api = vi.hoisted(() => ({ catalog: vi.fn(), sync: vi.fn(), save: vi.fn(), reviews: vi.fn(), reconcile: vi.fn() }))
 const accounts = vi.hoisted(() => vi.fn())
 vi.mock('@/api/admin/globalaiopcVideo', () => ({ videoAdmin: api }))
 vi.mock('@/api/admin/accounts', () => ({ list: accounts, default: { list: accounts } }))
 const fixture: VideoSKU = { sku: 'Hd-001', model_key: 'Seedance-2.5', display_name: '', billing_unit: 'TIME_TOKEN_BASED', unit_price: '', price_display: '7 折', configured: true, official_discount_eligible: true, revision: 'a1', resolution: '720p', has_reference_video: false }
-const mountRule = (patch: Partial<VideoSKU> = {}) => mount(SaleForm, { props: { sku: { ...fixture, ...patch }, busy: false } })
+const mountRule = (patch: Partial<VideoSKU> = {}, rule?: SaleRule) => mount(SaleForm, { props: { sku: { ...fixture, ...patch }, rule, busy: false } })
 const input = (id: string) => `[data-testid="${id}"]`
 beforeEach(() => vi.resetAllMocks())
 
@@ -37,9 +37,38 @@ describe('V2 per-account sale contract', () => {
       expect(w.get(input(id)).attributes('readonly')).toBeDefined()
     }
     expect(w.get<HTMLInputElement>(input('max-credits')).element.value).toBe('')
+    expect(w.get<HTMLInputElement>(input('max-credits')).element.required).toBe(true)
+    await w.get('form').trigger('submit')
+    expect(w.emitted('save')).toBeUndefined()
     await w.get(input('max-credits')).setValue('10')
     await w.get('form').trigger('submit')
     expect(w.emitted('save')?.[0][0]).toMatchObject({ mode: 'cost_multiplier', credit_rate: '1', cost_multiplier: '1.3', max_credits: '10', confirmed: false })
+  })
+  const autoSKU = { billing_unit: 'TIME_BASED', fixed_cost_multiplier: '1.3', auto_max_credits: '15.75000000' }
+  it('prefills the supplied cap and lets the administrator lower or clear it', async () => {
+    const w = mountRule(autoSKU)
+    const cap = w.get<HTMLInputElement>(input('max-credits'))
+    expect(cap.element.value).toBe(autoSKU.auto_max_credits)
+    expect(cap.element.required).toBe(false)
+    for (const value of [autoSKU.auto_max_credits, '7.25', '']) {
+      await cap.setValue(value)
+      await w.get('form').trigger('submit')
+      expect(w.emitted('save')?.at(-1)?.[0]).toMatchObject({ max_credits: value, confirmed: false })
+    }
+  })
+  it('preserves a saved safety cap instead of overwriting it with the automatic cap', async () => {
+    const rule: SaleRule = { sku: fixture.sku, sku_revision: fixture.revision, mode: 'cost_multiplier', credit_rate: '1', cost_multiplier: '1.3', max_credits: '6.25000000', confirmed: true }
+    const w = mountRule(autoSKU, rule)
+    expect(w.get<HTMLInputElement>(input('max-credits')).element.value).toBe(rule.max_credits)
+    await w.get('form').trigger('submit')
+    expect(w.emitted('save')?.[0][0]).toMatchObject({ max_credits: rule.max_credits, confirmed: false })
+  })
+  it.each(['0', '-1', 'invalid', '999999999999.00000002'])('rejects an invalid or excessive explicit cap: %s', async (value) => {
+    const w = mountRule({ ...autoSKU, auto_max_credits: '999999999999.00000001' })
+    await w.get(input('max-credits')).setValue(value)
+    await w.get('form').trigger('submit')
+    expect(w.emitted('save')).toBeUndefined()
+    expect(w.get('[role="alert"]').text()).not.toBe('')
   })
   it('uses admin-entered cost multiplier for point-priced SKUs and never guesses missing data', async () => {
     const w = mountRule({ model_key: 'MiniMax-H3', billing_unit: 'CALL_BASED', official_discount_eligible: false })

@@ -55,7 +55,9 @@ func TestGlobalAIOPCV2CatalogAdminRule(t *testing.T) {
 	require.Contains(t, got.Body.String(), `"cost_multiplier":"1.5"`)
 	require.Equal(t, 1, stub.writes)
 	// A form loaded before the policy changed cannot confirm at the old price.
+	require.NotContains(t, got.Body.String(), `"auto_max_credits"`)
 	sku.ModelKey = "sd_2.5_flash_special"
+	sku.PriceDisplay = "3.00 积分/秒"
 	for key, v := range service.NewGlobalAIOPCV2CatalogUpdate(a, []service.GlobalAIOPCV2SKU{sku}) {
 		a.Extra[key] = v
 	}
@@ -72,11 +74,17 @@ func TestGlobalAIOPCV2CatalogAdminRule(t *testing.T) {
 	require.Contains(t, call("GET", "").Body.String(), `"fixed_cost_multiplier":"1.42"`)
 	current := strings.Replace(stale, "1.15", override, 1)
 	require.Equal(t, http.StatusOK, call("PUT", current).Code)
+	got = call("GET", "")
+	require.Contains(t, got.Body.String(), `"auto_max_credits":"45"`)
+	require.Contains(t, got.Body.String(), `"max_credits":"20"`)
+	withoutCap := strings.Replace(current, `,"max_credits":"20"`, "", 1)
+	require.Equal(t, http.StatusOK, call("PUT", withoutCap).Code)
+	require.Contains(t, call("GET", "").Body.String(), `"max_credits":"45"`)
 	h.SetGlobalAIOPCV2PricingSettings(nil)
 	require.Equal(t, http.StatusServiceUnavailable, call("GET", "").Code)
 	require.Equal(t, http.StatusServiceUnavailable, call("PUT", current).Code)
-	require.Equal(t, 2, stub.writes)
+	require.Equal(t, 3, stub.writes)
 	a.OwnerUserID = new(int64)
 	require.Equal(t, http.StatusBadRequest, call("PUT", valid).Code)
-	require.Equal(t, 2, stub.writes)
+	require.Equal(t, 3, stub.writes)
 }

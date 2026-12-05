@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"net"
@@ -292,6 +293,81 @@ func TestGlobalAIOPCV2LedgerPostgres(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "1.82", *receipt.ActualCost)
 		require.Nil(t, receipt.Usage)
+	})
+	t.Run("fast_special_order_hold", func(t *testing.T) {
+		a := &service.Account{
+			ID: account, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+			Credentials: map[string]any{"base_url": "https://example.invalid"},
+			Extra:       map[string]any{service.GlobalAIOPCV2EnabledExtraKey: true},
+		}
+		noRef := false
+		sku := service.GlobalAIOPCV2SKU{
+			SKU: "sku.mc.sd2_f_spec_nvid.resolution_720p", ModelKey: "sd_2.0_fast_special",
+			BillingUnit: "TIME_BASED", PriceDisplay: "0.2积分/秒", UnitPrice: "0.2",
+			Resolution: "720p", HasReferenceVideo: &noRef, Configured: true, Revision: "v1",
+		}
+		for k, v := range service.NewGlobalAIOPCV2CatalogUpdate(a, []service.GlobalAIOPCV2SKU{sku}) {
+			a.Extra[k] = v
+		}
+		multiplier := func() (string, error) { return "1.15", nil }
+		rules, err := service.NewGlobalAIOPCV2RuleUpdate(a, service.GlobalAIOPCV2Rule{
+			SKU: sku.SKU, SKURevision: sku.Revision, Confirmed: true, Mode: "cost_multiplier",
+			MaxCredits: "100", CreditRate: "1", CostMultiplier: "1.15",
+		}, multiplier)
+		require.NoError(t, err)
+		for k, v := range rules {
+			a.Extra[k] = v
+		}
+		body := []byte(`{"model":"sd_2.0_fast_special","resolution":"720p","duration":4}`)
+		snapshot, err := service.QuoteGlobalAIOPCV2(a, body, multiplier)
+		require.NoError(t, err)
+		require.Equal(t, sku.SKU, snapshot.SKU)
+
+		// 4 seconds cost 0.80 credits wholesale and 0.92 at retail. A balance
+		// of 1.00 covers the order, not the configured 100-credit ceiling.
+		for _, tc := range []struct{ name, amount, state, charged, balance string }{
+			{"below", "0.60", "settled", "0.69000000", "0.31000000"},
+			{"equal", "0.80", "settled", "0.92000000", "0.08000000"},
+			{"above", "0.81", "review", "", "0.08000000"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				order := service.GlobalAIOPCV2Reservation{AccountID: account, GroupID: group, IdempotencyKey: "fast-4s-" + tc.name, RequestHash: fmt.Sprintf("%x", sha256.Sum256(body)), Snapshot: snapshot}
+				require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO users(email,password_hash,balance) VALUES($1,'unused',1) RETURNING id`, tc.name+"@example.invalid").Scan(&order.UserID))
+				require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO api_keys(user_id,key,name,group_id) VALUES($1,$2,'fast-4s',$3) RETURNING id`, order.UserID, order.IdempotencyKey, group).Scan(&order.APIKeyID))
+				checkBalance := func(want string) {
+					t.Helper()
+					var got string
+					require.NoError(t, db.QueryRowContext(ctx, `SELECT balance::text FROM users WHERE id=$1`, order.UserID).Scan(&got))
+					require.Equal(t, want, got)
+				}
+				held, fresh, err := repo.Reserve(ctx, order)
+				require.NoError(t, err)
+				require.True(t, fresh)
+				require.Equal(t, "0.92000000", held.ReservedCost)
+				checkBalance("0.08000000")
+				replay, fresh, err := repo.Reserve(ctx, order)
+				require.NoError(t, err)
+				require.False(t, fresh)
+				require.Equal(t, held.ID, replay.ID)
+				checkBalance("0.08000000")
+
+				job := "fast-job-" + tc.name
+				require.NoError(t, repo.Bind(ctx, held.ID, account, job))
+				result, err := repo.Observe(ctx, held.ID, account, job, service.GlobalAIOPCV2Terminal{Status: "succeeded", Amount: &tc.amount})
+				require.NoError(t, err)
+				require.Equal(t, tc.state, result.State)
+				checkBalance(tc.balance)
+				if tc.state == "review" {
+					require.Nil(t, result.ChargedCost)
+					var entries int
+					require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM billing_usage_entries WHERE api_key_id=$1`, order.APIKeyID).Scan(&entries))
+					require.Zero(t, entries)
+				} else {
+					require.NotNil(t, result.ChargedCost)
+					require.Equal(t, tc.charged, *result.ChargedCost)
+				}
+			})
+		}
 	})
 }
 func ptrV2String(s string) *string { return &s }

@@ -67,7 +67,7 @@ const example = computed(() => {
   const prompt = '海浪拍打沙滩'
   const body = isDiscount
     ? { model: call.model, content: [{ type: 'text', text: prompt }, ...(call.requiresReferenceVideo ? [{ type: 'video_url', video_url: { url: 'https://example.invalid/reference.mp4' }, role: 'reference_video' }] : [])], resolution: call.resolution, duration: 5 }
-    : { model: call.model, prompt, resolution: call.resolution, ...(call.requiresReferenceVideo ? { reference_videos: ['https://example.invalid/reference.mp4'] } : {}) }
+    : { model: call.model, prompt, resolution: call.resolution, duration: 5, ...(call.requiresReferenceVideo ? { reference_videos: ['https://example.invalid/reference.mp4'] } : {}) }
   const authorization = '-H "Authorization: Bearer $SUB2API_KEY"'
   const setup = isDiscount ? '# 创建超时不代表失败，不要直接重试\n' : '# 仅新任务生成幂等键；重试保留原值和请求体\nREQUEST_KEY="$(uuidgen)"\n'
   const create = setup + [

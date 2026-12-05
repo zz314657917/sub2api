@@ -82,7 +82,7 @@ curl -X DELETE "$SUB2API_BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
 
 - 保存报价中的 `provider` 和创建响应中的 `id`。查询视频结果使用原生 `id`，查账时同时使用这两个值。任务归属记录不会延长视频结果的保留期。
 - 查询和删除须由创建任务的用户使用原网关 API Key，且该 Key 当前仍有权访问创建时绑定的分组。网关只使用原提交账号；账号不可用时不会改用其他账号。
-- 创建时不预扣，但会在转发前锁定 SKU、基础输出单价、有效倍率和最终单价。用户/分组覆盖、会员和峰时倍率沿用原有规则，只计算一次。查询收到 `status: "succeeded"` 时以首份有效成功用量结算：`实收 = usage.completion_tokens × 锁定的最终单价`。不另加参考素材 token，不按秒估算。改价、改倍率、跨时段或重复查询都不会改变已建任务的应收或重复扣款。
+- 官方折扣版（`3zapi`）创建时不预扣，但会在转发前锁定 SKU、基础输出单价、有效倍率和最终单价。用户/分组覆盖、会员和峰时倍率沿用原有规则，只计算一次。查询收到 `status: "succeeded"` 时以首份有效成功用量结算：`实收 = usage.completion_tokens × 锁定的最终单价`。不另加参考素材 token，不按秒估算。改价、改倍率、跨时段或重复查询都不会改变已建任务的应收或重复扣款。
 - 零用量是有效账单，缺失、负数、非整数不是。失败、取消和过期均不收这笔费用；删除遵循上游语义，不自动退款。任务表保留请求哈希、创建时的模型映射、内部报价快照与终态证据（`id`、`status`、`usage.completion_tokens`），不保存完整请求或素材 URL，不向调用者返回内部快照。
 - 历史任务沿用原定价。新任务的报价记录无法核实时，停止扣款并由管理员核查，不会按旧价或当前价重算。
 - 网关不在后台追单。折扣版任务生成成功后，仍需用创建时的密钥查询成功结果才会触发结算；查询账单不会触发结算。
@@ -91,6 +91,8 @@ curl -X DELETE "$SUB2API_BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
 
 使用本站 Bearer API Key。先查价，再从查到的规格中选择一项提交一次。报价中的 `provider` 决定提交接口和账单路径：`3zapi` 是官方折扣版，提交示例见上文；`3zapi_v2` 是官方特价版，使用当前开放的父模型 ID 和幂等键。同一特价版任务如需重试，复用原 `Idempotency-Key` 和完全相同的正文。
 
+**V2 按时长自动预留的规格**：创建请求必须显式传入 `duration`（正整数，单位为秒），不能省略或依赖默认值。本站提交上限为 15 秒；具体可选时长以所选模型为准，并非每个模型都支持 15 秒。创建时按请求时长冻结本单预计金额，不是冻结整个安全上限；最终实扣以任务账单为准。下例假设所选规格支持 5 秒。
+
 ```bash
 curl -sS "$SUB2API_BASE_URL/v1/sub2api/video/prices" -H "Authorization: Bearer $SUB2API_KEY"
 # V2 提交示例；只在 Key 有权使用此规格时执行。
@@ -98,7 +100,7 @@ REQUEST_KEY="$(uuidgen)"
 curl -sS "$SUB2API_BASE_URL/v2/model-center/tasks" \
   -H "Authorization: Bearer $SUB2API_KEY" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $REQUEST_KEY" \
-  -d '{"model":"sd_2.5_flash_special","prompt":"海浪轻轻拍打沙滩","resolution":"720p"}'
+  -d '{"model":"sd_2.5_flash_special","prompt":"海浪轻轻拍打沙滩","resolution":"720p","duration":5}'
 ```
 
 `observed_at` 时刻的售价不是锁价，不承诺余额或即时库存。`quoted` 的 `unit_price` 是十进制字符串，单位为本站余额单位，每百万输出视频 Token 或每计费秒。`unquotable` 时不要自动报价；V2 旧目录不能证实每秒单价时返回 `billing_unit:null`、`unit_price:null`，不是免费。明确的零价是 `"0"`。本站售价是你的采购成本，不是你卖给下游客户的售价。

@@ -65,6 +65,7 @@ type GlobalAIOPCV2SKU struct {
 	Configured               bool   `json:"configured"`
 	Revision                 string `json:"revision"`
 	FixedCostMultiplier      string `json:"fixed_cost_multiplier,omitempty"` // Admin catalog only; applied after SKU revision resolution.
+	AutoMaxCredits           string `json:"auto_max_credits,omitempty"`      // Admin suggestion, not evidence for a quote.
 }
 type GlobalAIOPCV2Rule struct {
 	SKU              string `json:"sku"`
@@ -106,6 +107,35 @@ func v2Decimal(s string, allowZero bool) (decimal.Decimal, error) {
 	}
 	return v, nil
 }
+
+const v2AutoMaxSeconds = 15
+
+// UnitPrice alone doesn't establish the billing dimension. Require the entire
+// display to specify credits/second and compare the two decimals exactly.
+func (s GlobalAIOPCV2SKU) perSecondCredits() (decimal.Decimal, bool) {
+	if !isRetailV2Seedance(s) || !s.Configured || s.OfficialDiscountEligible {
+		return decimal.Zero, false
+	}
+	amount, unit, ok := strings.Cut(s.PriceDisplay, "积分")
+	per, okSlash := strings.CutPrefix(strings.TrimSpace(unit), "/")
+	if !ok || !okSlash || strings.TrimSpace(per) != "秒" {
+		return decimal.Zero, false
+	}
+	rate, err := v2Decimal(strings.TrimSpace(amount), false)
+	unitPrice, priceErr := v2Decimal(s.UnitPrice, false)
+	return rate, err == nil && priceErr == nil && unitPrice.Equal(rate)
+}
+
+func (s GlobalAIOPCV2SKU) suggestedMaxCredits() string {
+	if rate, ok := s.perSecondCredits(); ok {
+		max := rate.Mul(decimal.NewFromInt(v2AutoMaxSeconds)).String()
+		if _, err := v2Decimal(max, false); err == nil {
+			return max
+		}
+	}
+	return ""
+}
+
 func (p GlobalAIOPCV2PriceSnapshot) Charge(credits string) (string, error) {
 	if !p.Confirmed {
 		return "", errors.New("price not confirmed")
@@ -211,6 +241,7 @@ func ReadGlobalAIOPCV2Catalog(a *Account, multiplier GlobalAIOPCV2Multiplier) (G
 		return catalog, err
 	}
 	for i, sku := range catalog.SKUs {
+		catalog.SKUs[i].AutoMaxCredits = sku.suggestedMaxCredits()
 		if !isRetailV2Seedance(sku) {
 			continue
 		}
@@ -312,6 +343,9 @@ func NewGlobalAIOPCV2RuleUpdate(a *Account, r GlobalAIOPCV2Rule, multiplier Glob
 					return nil, errors.New("this SKU uses the fixed Seedance per-second sale policy; reload the catalog")
 				}
 			}
+			if r.MaxCredits == "" {
+				r.MaxCredits = s.suggestedMaxCredits()
+			}
 			if _, e := r.snapshot(a, s); e != nil {
 				return nil, e
 			}
@@ -405,5 +439,22 @@ func QuoteGlobalAIOPCV2(a *Account, body []byte, multiplier GlobalAIOPCV2Multipl
 		}
 		r = effectiveV2SaleRule(r, m)
 	}
-	return r.snapshot(a, *match)
+	p, err := r.snapshot(a, *match)
+	if err != nil {
+		return zero, err
+	}
+	if rate, auto := match.perSecondCredits(); auto {
+		var duration int64
+		if err := json.Unmarshal(fields["duration"], &duration); err != nil || duration < 1 || duration > v2AutoMaxSeconds {
+			return zero, fmt.Errorf("duration must be a JSON integer from 1 to %d seconds", v2AutoMaxSeconds)
+		}
+		cost := rate.Mul(decimal.NewFromInt(duration)).String()
+		// Validate precision and the confirmed rule's cap before narrowing only
+		// this order's snapshot. Never fall back to the manual cap on failure.
+		if _, err := p.Charge(cost); err != nil {
+			return zero, err
+		}
+		p.MaxCredits = cost
+	}
+	return p, nil
 }

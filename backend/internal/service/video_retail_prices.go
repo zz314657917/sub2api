@@ -230,7 +230,8 @@ func (s *OpenAIGatewayService) ReadVideoRetailPrices(ctx context.Context, key *A
 					if sku.HasReferenceVideo != nil && *sku.HasReferenceVideo != ref {
 						continue
 					}
-					body := map[string]any{"model": sku.ModelKey, "prompt": "price check"}
+					// Probe one billing second locally; this request is never submitted upstream.
+					body := map[string]any{"model": sku.ModelKey, "prompt": "price check", "duration": 1}
 					if sku.Resolution != "" {
 						body["resolution"] = sku.Resolution
 					}

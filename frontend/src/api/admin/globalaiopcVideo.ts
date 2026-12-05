@@ -12,6 +12,7 @@ export interface VideoSKU {
   unit_price: string
   price_display: string
   fixed_cost_multiplier?: string
+  auto_max_credits?: string
   official_discount_eligible: boolean
   configured: boolean
   resolution?: string

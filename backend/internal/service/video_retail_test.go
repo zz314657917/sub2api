@@ -283,6 +283,7 @@ func TestVideoRetailV2AdmittedButMissingSecondEvidence(t *testing.T) {
 	a.Status, a.Schedulable = StatusActive, true
 	skus := []GlobalAIOPCV2SKU{
 		{SKU: "time", ModelKey: "sd_2.5_flash_special", ChildModelKey: "not-public-child", BillingUnit: "TIME_BASED", UnitPrice: "3", PriceDisplay: "3/秒", Resolution: "720p", Configured: true, Revision: "v1"},
+		{SKU: "verified", ModelKey: "sd_2.5_flash_special", BillingUnit: "TIME_BASED", UnitPrice: "0.2", PriceDisplay: "0.2积分/秒", Resolution: "480p", Configured: true, Revision: "v1"},
 		{SKU: "token", ModelKey: "sd_2.0_special", BillingUnit: "TIME_TOKEN_BASED", UnitPrice: "4", Resolution: "720p", Configured: true, Revision: "v1"},
 		{SKU: "unrelated", ModelKey: "other-video", BillingUnit: "TIME_BASED", UnitPrice: "5", Resolution: "720p", Configured: true, Revision: "v1"},
 	}
@@ -310,7 +311,7 @@ func TestVideoRetailV2AdmittedButMissingSecondEvidence(t *testing.T) {
 			require.Empty(t, r.Items)
 			continue
 		}
-		require.Len(t, r.Items, 2)
+		require.Len(t, r.Items, 4) // Both reservation modes remain discoverable, with and without reference video.
 		for _, item := range r.Items {
 			require.Equal(t, "3zapi_v2", item.Provider)
 			require.Equal(t, "sd_2.5_flash_special", item.Model)

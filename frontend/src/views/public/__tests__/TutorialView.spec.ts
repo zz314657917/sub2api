@@ -491,7 +491,7 @@ describe('TutorialView reading flow', () => {
       'doubao-seedance-2-0-fast-260128', '/api/v3/contents/generations/tasks', 'content.video_url',
       '/v2/model-center/tasks', 'Idempotency-Key', '/v1/sub2api/video/prices',
       '/v1/sub2api/video/3zapi/tasks/$TASK_ID/receipt', '/v1/sub2api/video/3zapi_v2/tasks/$TASK_ID/receipt',
-      '"provider":"3zapi"', 'sd_2.5_flash_special',
+      '"provider":"3zapi"', '"model":"sd_2.5_flash_special","prompt":"海浪轻轻拍打沙滩","resolution":"720p","duration":5',
       '"billing_unit":null', '"actual_cost":null', '"actual_cost":"2.34"', '不代表免费', '不会补单',
     ]) {
       expect(article).toContain(detail)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -210,6 +211,137 @@ func TestGlobalAIOPCV2SeedanceSpecialNewSnapshots(t *testing.T) {
 				require.Error(t, err)
 			}
 		})
+	}
+}
+
+func TestGlobalAIOPCV2PerSecondQuote(t *testing.T) {
+	a := v2CatalogTestAccount()
+	s := GlobalAIOPCV2SKU{SKU: "auto", ModelKey: "sd_2.0_fast_special", BillingUnit: "TIME_BASED", UnitPrice: "0.3500", PriceDisplay: "　0.35 \t积分 / 秒\n", Configured: true, Revision: "v1"}
+	maps.Copy(a.Extra, NewGlobalAIOPCV2CatalogUpdate(a, []GlobalAIOPCV2SKU{s}))
+	r := GlobalAIOPCV2Rule{SKU: s.SKU, SKURevision: s.Revision, Mode: "cost_multiplier", CreditRate: "1", CostMultiplier: DefaultSeedanceMultiplier, Confirmed: true}
+	quote := func(extraFields string) (GlobalAIOPCV2PriceSnapshot, error) {
+		return QuoteGlobalAIOPCV2(a, []byte(`{"model":"sd_2.0_fast_special"`+extraFields+`}`), defaultTestV2Multiplier)
+	}
+	_, err := quote("")
+	require.ErrorContains(t, err, "not confirmed")
+	update, err := NewGlobalAIOPCV2RuleUpdate(a, r, defaultTestV2Multiplier)
+	require.NoError(t, err)
+	maps.Copy(a.Extra, update)
+	p, err := quote(`,"duration":15`)
+	require.NoError(t, err)
+	require.Equal(t, "5.25", p.MaxCredits)
+	for _, raw := range []string{"", `,"duration":null`, `,"duration":"4"`, `,"duration":true`, `,"duration":[]`, `,"duration":{}`, `,"duration":-1`, `,"duration":0`, `,"duration":16`, `,"duration":4.0`, `,"duration":4e0`, `,"duration":999999999999999999999`} {
+		_, err := quote(raw)
+		require.ErrorContains(t, err, "duration", raw)
+	}
+	_, err = quote(`,"duration":4,"dur\u0061tion":4`)
+	require.ErrorContains(t, err, "duplicate")
+
+	r.MaxCredits = "1.40000000"
+	update, err = NewGlobalAIOPCV2RuleUpdate(a, r, defaultTestV2Multiplier)
+	require.NoError(t, err)
+	maps.Copy(a.Extra, update)
+	p, err = quote(`,"duration":4`)
+	require.NoError(t, err)
+	require.Equal(t, "1.4", p.MaxCredits)
+	amount, err := p.ReserveAmount()
+	require.NoError(t, err)
+	require.Equal(t, "1.61000000", amount)
+	p, err = quote(`,"duration":1`)
+	require.NoError(t, err)
+	require.Equal(t, "0.35", p.MaxCredits)
+	_, err = p.Charge("0.35000001")
+	require.Error(t, err)
+	_, err = quote(`,"duration":5`)
+	require.ErrorContains(t, err, "cap")
+	catalog, err := ReadGlobalAIOPCV2Catalog(a, defaultTestV2Multiplier)
+	require.NoError(t, err)
+	require.Equal(t, r, catalog.Rules[s.SKU])
+	require.Equal(t, "5.25", catalog.SKUs[0].AutoMaxCredits)
+	require.Equal(t, r, a.Extra[v2RuleKey(s.SKU)])
+
+	s.Revision = "v2"
+	maps.Copy(a.Extra, NewGlobalAIOPCV2CatalogUpdate(a, []GlobalAIOPCV2SKU{s}))
+	_, err = quote("")
+	require.ErrorContains(t, err, "not confirmed")
+	amount, err = p.ReserveAmount()
+	require.NoError(t, err)
+	require.Equal(t, "0.40250000", amount, "previously frozen quote is independent of refresh")
+	other := s
+	other.SKU = "other"
+	maps.Copy(a.Extra, NewGlobalAIOPCV2CatalogUpdate(a, []GlobalAIOPCV2SKU{s, other}))
+	_, err = quote(`,"duration":1`)
+	require.ErrorContains(t, err, "uniquely match")
+}
+
+func TestGlobalAIOPCV2PerSecondManualFallback(t *testing.T) {
+	base := GlobalAIOPCV2SKU{SKU: "s", ModelKey: "sd_2.5_special_v1", BillingUnit: "TIME_BASED", UnitPrice: "0.45", PriceDisplay: "0.45积分/秒", Configured: true, Revision: "v1"}
+	for _, tc := range []struct{ name, display, unit, model, billing string }{
+		{"no display", "", "0.45", base.ModelKey, base.BillingUnit},
+		{"no dimension", "0.45积分", "0.45", base.ModelKey, base.BillingUnit},
+		{"extra terms", "0.45积分/秒 起", "0.45", base.ModelKey, base.BillingUnit},
+		{"split decimal", "0.4 5积分/秒", "0.45", base.ModelKey, base.BillingUnit},
+		{"zero rate", "0积分/秒", "0", base.ModelKey, base.BillingUnit},
+		{"exponent", "45e-2积分/秒", "0.45", base.ModelKey, base.BillingUnit},
+		{"precision", "0.450000001积分/秒", "0.45", base.ModelKey, base.BillingUnit},
+		{"conflict", "0.44积分/秒", "0.45", base.ModelKey, base.BillingUnit},
+		{"missing unit price", base.PriceDisplay, "", base.ModelKey, base.BillingUnit},
+		{"invalid unit price", base.PriceDisplay, "-1", base.ModelKey, base.BillingUnit},
+		{"other model", base.PriceDisplay, base.UnitPrice, "sd_future_special", base.BillingUnit},
+		{"token settlement", base.PriceDisplay, base.UnitPrice, base.ModelKey, "TIME_TOKEN_BASED"},
+		{"per call", base.PriceDisplay, base.UnitPrice, base.ModelKey, "CALL_BASED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := v2CatalogTestAccount()
+			s := base
+			s.PriceDisplay, s.UnitPrice, s.ModelKey, s.BillingUnit = tc.display, tc.unit, tc.model, tc.billing
+			maps.Copy(a.Extra, NewGlobalAIOPCV2CatalogUpdate(a, []GlobalAIOPCV2SKU{s}))
+			catalog, err := ReadGlobalAIOPCV2Catalog(a, defaultTestV2Multiplier)
+			require.NoError(t, err)
+			require.Empty(t, catalog.SKUs[0].AutoMaxCredits)
+			r := GlobalAIOPCV2Rule{SKU: s.SKU, SKURevision: s.Revision, Mode: "cost_multiplier", CreditRate: "1", CostMultiplier: DefaultSeedanceMultiplier, Confirmed: true}
+			_, err = NewGlobalAIOPCV2RuleUpdate(a, r, defaultTestV2Multiplier)
+			require.Error(t, err)
+			r.MaxCredits = "12"
+			update, err := NewGlobalAIOPCV2RuleUpdate(a, r, defaultTestV2Multiplier)
+			require.NoError(t, err)
+			maps.Copy(a.Extra, update)
+			p, err := QuoteGlobalAIOPCV2(a, []byte(`{"model":"`+s.ModelKey+`"}`), defaultTestV2Multiplier)
+			require.NoError(t, err)
+			require.Equal(t, "12", p.MaxCredits)
+		})
+	}
+	base.Configured = false
+	require.Empty(t, base.suggestedMaxCredits())
+}
+
+func TestGlobalAIOPCV2PerSecondPrecision(t *testing.T) {
+	a := v2CatalogTestAccount()
+	s := GlobalAIOPCV2SKU{SKU: "s", ModelKey: "sd_2.0_special", BillingUnit: "TIME_BASED", Configured: true, Revision: "v"}
+	r := GlobalAIOPCV2Rule{SKU: s.SKU, SKURevision: s.Revision, Mode: "cost_multiplier", CreditRate: "1", CostMultiplier: "1", Confirmed: true}
+	policy := func() (string, error) { return "1", nil }
+	for _, tc := range []struct{ rate, suggestion, manualCap, oneSecond string }{
+		{"0.00000001", "0.00000015", "", "0.00000001"},
+		{"66666666666.66666666", "999999999999.9999999", "", "66666666666.66666666"},
+		{"66666666666.66666667", "", "999999999999.99999999", "66666666666.66666667"},
+	} {
+		s.UnitPrice, s.PriceDisplay = tc.rate, tc.rate+"积分/秒"
+		maps.Copy(a.Extra, NewGlobalAIOPCV2CatalogUpdate(a, []GlobalAIOPCV2SKU{s}))
+		require.Equal(t, tc.suggestion, s.suggestedMaxCredits())
+		r.MaxCredits = tc.manualCap
+		update, err := NewGlobalAIOPCV2RuleUpdate(a, r, policy)
+		require.NoError(t, err)
+		maps.Copy(a.Extra, update)
+		p, err := QuoteGlobalAIOPCV2(a, []byte(`{"model":"sd_2.0_special","duration":1}`), policy)
+		require.NoError(t, err)
+		require.Equal(t, tc.oneSecond, p.MaxCredits)
+		p, err = QuoteGlobalAIOPCV2(a, []byte(`{"model":"sd_2.0_special","duration":15}`), policy)
+		if tc.suggestion == "" {
+			require.Error(t, err, "out-of-range cost is not rounded or sent to manual fallback")
+		} else {
+			require.NoError(t, err)
+			require.Equal(t, tc.suggestion, p.MaxCredits)
+		}
 	}
 }
 
