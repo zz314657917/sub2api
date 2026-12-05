@@ -227,8 +227,11 @@
                     <template v-else>
                       <td data-label="规格">
                         <div class="model-spec-cell">
-                          <strong>{{ displayModelLabel(row.spec) }}</strong>
-                          <small v-if="row.note">{{ displayModelLabel(row.note) }}</small>
+                          <strong :title="row.note?.match(/^[有无]参考视频/) ? row.note : undefined">
+                            {{ displayModelLabel(row.spec) }}<template v-if="marketRequestModel(group, row) && row.note?.match(/^[有无]参考视频/) && !row.spec?.includes('参考视频')"> · {{ row.note.split('，')[0] }}</template>
+                          </strong>
+                          <small v-if="marketRequestModel(group, row)"><button type="button" class="model-id-copy" :aria-label="`复制 API 模型 ID：${marketRequestModel(group, row)}`" @click="copyToClipboard(marketRequestModel(group, row))"><code>{{ marketRequestModel(group, row) }}</code> · 复制</button></small>
+                          <small v-else-if="row.note">{{ displayModelLabel(row.note) }}</small>
                         </div>
                       </td>
                       <td v-if="showOfficialPriceColumn(group)" :data-label="isSeedanceSpecial(group) ? '官方参考价（元/秒）' : '官方价格'">
@@ -308,7 +311,10 @@ import { cleanModelDisplayName, displayModelLabel } from '@/utils/modelDisplay'
 import PublicRevealBackdrop from './components/PublicRevealBackdrop.vue'
 import PublicTopNav from './components/PublicTopNav.vue'
 import SeedanceOfficialEstimate from './components/SeedanceOfficialEstimate.vue'
-import { normalizeModelApiCatalog, visibleMarketGroups, visibleMarketRows as enabledRows } from './modelApiCatalog'
+import { marketRequestModel, normalizeModelApiCatalog, visibleMarketGroups, visibleMarketRows as enabledRows } from './modelApiCatalog'
+import { useClipboard } from '@/composables/useClipboard'
+
+const { copyToClipboard } = useClipboard()
 
 type CategoryFilter = 'all' | ModelMarketCategory
 type ScrollbarDragState = {

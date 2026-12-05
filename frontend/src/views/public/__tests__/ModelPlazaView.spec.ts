@@ -6,6 +6,8 @@ import type { ModelMarketCatalog } from '@/api/modelMarket'
 import ModelPlazaView from '../ModelPlazaView.vue'
 
 const getCatalogMock = vi.hoisted(() => vi.fn())
+const copyModelId = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copyToClipboard: copyModelId }) }))
 
 vi.mock('@/api/modelMarket', () => ({
   modelMarketAPI: {
@@ -223,7 +225,11 @@ describe('ModelPlazaView model discovery', () => {
     expect(text).not.toMatch(/八折|九折/)
     expect(text).toContain('✪55.7865/M token')
     expect(text).toContain('✪33.327/M token')
-    expect(text).toContain('有参考视频，输入与输出视频用量合计计费')
+    const reference = wrapper.findAll('.model-spec-cell')[1]
+    expect(reference.get('strong').text()).toContain('有参考视频')
+    expect(reference.get('strong').attributes('title')).toBe('有参考视频，输入与输出视频用量合计计费')
+    expect(reference.get('code').text()).toBe('doubao-seedance-2-5-260628')
+    expect(reference.element.children).toHaveLength(2)
     expect(text).not.toContain('/秒')
   })
 
@@ -267,6 +273,14 @@ describe('ModelPlazaView model discovery', () => {
     expect(card.findAll('thead th').map(cell => cell.text())).toEqual(['规格', '官方参考价（元/秒）', '我们的价格', '节省'])
     expect(card.findAll('td[data-label="节省"]').map(cell => cell.text())).toEqual(['省 59%', '最高省 62%', '—'])
     expect(card.findAll('td[data-label="官方参考价（元/秒）"]').map(cell => cell.text())).toEqual(['0.99 元/秒', '1.09–4.23 元/秒', '—'])
+    const cells = card.findAll('.model-spec-cell')
+    for (const cell of cells.slice(0, 2)) {
+      expect(cell.element.children).toHaveLength(2)
+      expect(cell.get('code').text()).toBe('sd_2.5_flash_special')
+    }
+    await cells[0].get('button').trigger('click')
+    expect(copyModelId).toHaveBeenCalledWith('sd_2.5_flash_special')
+    expect(cells[2].find('button').exists()).toBe(false)
     expect(card.text()).not.toContain('0.35 积分/秒')
     expect(card.findAll('td[data-label="我们的价格"]').map(cell => cell.text())).toEqual(['✪0.4025/秒', '✪1.61/秒', '✪0.4025/秒'])
     expect(card.get('.seedance-badges').text()).toContain('不返回官方结果链接')

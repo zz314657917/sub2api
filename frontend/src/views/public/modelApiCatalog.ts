@@ -127,6 +127,10 @@ export function normalizeModelApiCatalog(value: ModelMarketCatalog): ModelMarket
 export const visibleMarketRows = (group: ModelMarketGroup) => group.rows.filter(row => row.enabled)
 export const visibleMarketGroups = (catalog: ModelMarketCatalog) => catalog.groups.filter(group => group.enabled && visibleMarketRows(group).length > 0)
 
+export function marketRequestModel(group: ModelMarketGroup, row: ModelMarketPriceRow): string {
+  return mapped.get(rowIdentity(group, row))?.call?.model ?? ''
+}
+
 export function modelDocKey(group: ModelMarketGroup, row: ModelMarketPriceRow): string {
   const id = rowIdentity(group, row)
   return mapped.get(id)?.key ?? `catalog:${id}`
