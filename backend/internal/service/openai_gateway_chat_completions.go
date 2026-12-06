@@ -66,6 +66,13 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	return s.forwardAsChatCompletions(ctx, c, account, body, promptCacheKey, defaultMappedModel, false)
 }
 
+func chatIngressUsesResponses(account *Account) bool {
+	if account.IsMiniMax() {
+		return account.GetAPIProtocol() == APIProtocolResponses
+	}
+	return openai_compat.ShouldUseResponsesAPI(account.Extra)
+}
+
 func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	ctx context.Context,
 	c *gin.Context,
@@ -82,7 +89,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		switch {
 		case account.IsAnthropicProtocol():
 			SetActualOpenAIUpstreamEndpoint(c, "/v1/messages")
-		case account.Platform == PlatformGrok || (account.Type == AccountTypeAPIKey && !openai_compat.ShouldUseResponsesAPI(account.Extra)):
+		case account.Platform == PlatformGrok || (account.Type == AccountTypeAPIKey && !chatIngressUsesResponses(account)):
 			SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")
 		}
 	}
@@ -118,7 +125,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 
 	// 入口分流：APIKey 账号 + 强制或已探测确认上游不支持 Responses，走 CC 直转。
 	// 自动模式下标记缺失（未探测）按"现状即证据"原则继续走下方原 Responses 转换路径。
-	if account.Type == AccountTypeAPIKey && !openai_compat.ShouldUseResponsesAPI(account.Extra) {
+	if account.Type == AccountTypeAPIKey && !chatIngressUsesResponses(account) {
 		return s.forwardAsRawChatCompletions(ctx, c, account, body, defaultMappedModel)
 	}
 

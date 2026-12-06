@@ -20,12 +20,12 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CN_BASE_URL_PRESETS, type CnBaseUrlPreset } from './credentialsBuilder'
+import { CN_BASE_URL_PRESETS, type CnProviderPlatform, type CnApiProtocol, type CnBaseUrlPreset } from './credentialsBuilder'
 
 const props = defineProps<{
-  platform: 'kimi' | 'zhipu' | 'deepseek'
+  platform: CnProviderPlatform
   mode?: 'payg' | 'coding'
-  protocol?: 'chat_completions' | 'anthropic' | 'responses'
+  protocol?: CnApiProtocol
   currentUrl?: string
 }>()
 
@@ -36,11 +36,11 @@ const emit = defineEmits<{
 const presets = computed(() => {
   const all = CN_BASE_URL_PRESETS[props.platform] ?? []
   if (props.protocol == null) return all
-  return all.filter(preset => preset.protocol === props.protocol)
+  return all.filter(preset => preset.protocol === props.protocol && (props.platform !== 'minimax' || props.mode === preset.mode))
 })
 
 const isActive = (preset: CnBaseUrlPreset) =>
-  (props.mode != null && preset.mode === props.mode) || preset.url === props.currentUrl
+  props.platform === 'minimax' ? preset.url === props.currentUrl : (props.mode != null && preset.mode === props.mode) || preset.url === props.currentUrl
 
 const displayUrl = (url: string) => url.replace(/^https?:\/\//i, '')
 </script>

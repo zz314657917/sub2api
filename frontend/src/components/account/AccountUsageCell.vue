@@ -431,7 +431,7 @@
       <div v-else class="text-xs text-gray-400">-</div>
     </template>
 
-    <template v-else-if="account.platform === 'kimi' || account.platform === 'zhipu' || account.platform === 'deepseek'">
+    <template v-else-if="account.platform === 'kimi' || account.platform === 'zhipu' || account.platform === 'deepseek' || account.platform === 'minimax'">
       <div class="space-y-1">
         <div
           v-if="!cnQuotaCellVisible && !cnBalanceCellVisible"
@@ -764,7 +764,7 @@ const isGeminiVertex = computed(() => {
 const showUsageWindows = computed(() => {
   // Gemini: we can always compute local usage windows from DB logs (simulated quotas).
   if (props.account.platform === 'gemini') return !isGeminiThirdPartyApiKey.value
-  if (props.account.platform === 'kimi' || props.account.platform === 'zhipu' || props.account.platform === 'deepseek') return true
+  if (props.account.platform === 'kimi' || props.account.platform === 'zhipu' || props.account.platform === 'deepseek' || props.account.platform === 'minimax') return true
   return props.account.type === 'oauth' || props.account.type === 'setup-token'
 })
 

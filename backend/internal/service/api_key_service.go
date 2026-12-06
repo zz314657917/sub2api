@@ -307,6 +307,7 @@ type RateLimitCacheInvalidator interface {
 }
 
 type APIKeyService struct {
+	compositeAccounts     AccountRepository
 	apiKeyRepo            APIKeyRepository
 	cafeManagedKeyUpdater CafeManagedAPIKeyUpdater
 	userRepo              UserRepository

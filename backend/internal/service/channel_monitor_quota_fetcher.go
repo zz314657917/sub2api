@@ -213,6 +213,11 @@ func (f *ChannelMonitorQuotaFetcher) fetchUncached(ctx context.Context, accountI
 
 	// 复用本地 GetUsage / QueryUsage / QueryBalance 按 ID 的服务接口。
 	switch account.Platform {
+	case PlatformMiniMax:
+		if cnCodingPlanProvider(account) != PlatformMiniMax {
+			return quotaErrorSnapshot("coding_plan", "linked account is not an official MiniMax coding account", now)
+		}
+		return sanitizeMonitorQuotaSnapshot(f.fetchCNQuota(ctx, account, now), account)
 	case PlatformKimi, PlatformZhipu, PlatformDeepseek:
 		if cnAccountIsCodingPlan(account) {
 			return sanitizeMonitorQuotaSnapshot(f.fetchCNQuota(ctx, account, now), account)

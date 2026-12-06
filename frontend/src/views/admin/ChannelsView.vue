@@ -744,7 +744,7 @@ let abortController: AbortController | null = null
 // ── Platform config ──
 const platformOrder: GroupPlatform[] = [
   'anthropic', 'openai', 'gemini', 'antigravity', 'grok',
-  'kimi', 'zhipu', 'deepseek',
+  'kimi', 'zhipu', 'deepseek', 'minimax',
 ]
 
 const fallbackModelSuggestions: Record<GroupPlatform, string[]> = {
@@ -791,6 +791,7 @@ const fallbackModelSuggestions: Record<GroupPlatform, string[]> = {
   kimi: [],
   zhipu: [],
   deepseek: [],
+  minimax: ['MiniMax-M3'],
 }
 
 // ── Helpers ──

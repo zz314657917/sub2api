@@ -1223,7 +1223,15 @@
             <p class="input-hint">{{ t(`admin.accounts.cnProviders.apiProtocol.${cnProtocolDescriptionKey}Desc`) }}</p>
           </div>
         </div>
-        <div>
+        <div v-if="form.platform === 'minimax' && apiProtocol === 'adaptive'" class="space-y-3">
+          <div v-for="(label, protocol) in cnProtocolLabels" :key="protocol">
+            <label class="input-label">{{ t(`admin.accounts.cnProviders.apiProtocol.${label}`) }} · {{ t('admin.accounts.baseUrl') }}
+              <input v-model="adaptiveUrls[protocol]" type="text" class="input" :data-testid="`adaptive-url-${protocol}`" :placeholder="defaultCNBaseUrl('minimax', accountMode, protocol)" />
+            </label>
+            <CnBaseUrlPresets platform="minimax" :mode="accountMode" :protocol="protocol" :current-url="adaptiveUrls[protocol]" @select="adaptiveUrls[protocol] = $event.url" />
+          </div>
+        </div>
+        <div v-else>
           <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
           <input
             v-model="apiKeyBaseUrl"
@@ -3587,7 +3595,7 @@ import AccountTimeAvailabilityWindow from '@/components/account/AccountTimeAvail
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import ShareDisplayCard from '@/components/account/ShareDisplayCard.vue'
 import CnBaseUrlPresets from '@/components/account/CnBaseUrlPresets.vue'
-import { isAPIMartBillingURL, writeAPIMartVideoMultiplier, applyInterceptWarmup, defaultCNBaseUrl, defaultOpenAIEndpoints, hasExplicitV2BaseURL, normalizeOpenAIEndpointCapabilities, writeOpenAIEndpointCapabilities, type CnAccountMode, type CnApiProtocol } from '@/components/account/credentialsBuilder'
+import { isAPIMartBillingURL, writeAPIMartVideoMultiplier, applyInterceptWarmup, adaptiveCredentials, cnProtocolLabels, minimaxAdaptiveUrls, isCNPlatform as isCNProviderPlatform, type CnProviderPlatform, defaultCNBaseUrl, defaultOpenAIEndpoints, hasExplicitV2BaseURL, normalizeOpenAIEndpointCapabilities, writeOpenAIEndpointCapabilities, type CnAccountMode, type CnApiProtocol } from '@/components/account/credentialsBuilder'
 import { formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import { VERTEX_LOCATION_OPTIONS } from '@/constants/account'
@@ -3725,26 +3733,29 @@ const apiProtocol = ref<CnApiProtocol>('chat_completions')
 const cnPlatforms = [
   { value: 'kimi' as const, label: 'Kimi', activeClass: 'bg-white text-pink-600 shadow-sm dark:bg-dark-600 dark:text-pink-400' },
   { value: 'zhipu' as const, label: 'Zhipu GLM', activeClass: 'bg-white text-indigo-600 shadow-sm dark:bg-dark-600 dark:text-indigo-400' },
-  { value: 'deepseek' as const, label: 'DeepSeek', activeClass: 'bg-white text-teal-600 shadow-sm dark:bg-dark-600 dark:text-teal-400' }
+  { value: 'deepseek' as const, label: 'DeepSeek', activeClass: 'bg-white text-teal-600 shadow-sm dark:bg-dark-600 dark:text-teal-400' },
+  { value: 'minimax' as const, label: 'MiniMax', activeClass: 'bg-white text-rose-600 shadow-sm dark:bg-dark-600 dark:text-rose-400' }
 ]
-const isCNPlatform = computed(() => form.platform === 'kimi' || form.platform === 'zhipu' || form.platform === 'deepseek')
+const isCNPlatform = computed(() => isCNProviderPlatform(form.platform))
 const groupSelectorPlatform = computed<GroupPlatform | undefined>(() =>
-  form.platform === 'anthropic' || form.platform === 'openai' || form.platform === 'gemini' || form.platform === 'antigravity' || form.platform === 'grok'
+  form.platform === 'anthropic' || form.platform === 'openai' || form.platform === 'gemini' || form.platform === 'antigravity' || form.platform === 'grok' || form.platform === 'minimax'
     ? form.platform
     : undefined
 )
-const cnPresetPlatform = computed<'kimi' | 'zhipu' | 'deepseek'>(() => isCNPlatform.value ? form.platform as 'kimi' | 'zhipu' | 'deepseek' : 'kimi')
+const cnPresetPlatform = computed<CnProviderPlatform>(() => isCNPlatform.value ? form.platform as CnProviderPlatform : 'kimi')
 const cnAccountModeOptions = computed(() => [
   { value: 'payg' as const, labelKey: 'payg' },
   ...(form.platform === 'deepseek' ? [] : [{ value: 'coding' as const, labelKey: 'coding' }])
 ])
+const adaptiveUrls = ref(minimaxAdaptiveUrls())
 const cnProtocolOptions = computed(() => [
+  ...(form.platform === 'minimax' ? [{ value: 'adaptive' as const, labelKey: 'adaptive' }] : []),
   { value: 'chat_completions' as const, labelKey: 'chatCompletions' },
   { value: 'anthropic' as const, labelKey: 'anthropic' },
-  ...(form.platform === 'deepseek' ? [{ value: 'responses' as const, labelKey: 'responses' }] : [])
+  ...(form.platform === 'deepseek' || form.platform === 'minimax' ? [{ value: 'responses' as const, labelKey: 'responses' }] : [])
 ])
 const cnProtocolDescriptionKey = computed(() => cnProtocolOptions.value.find(option => option.value === apiProtocol.value)?.labelKey || 'chatCompletions')
-const cnActiveClass = computed(() => form.platform === 'kimi' ? 'border-pink-500 bg-pink-50 dark:bg-pink-900/20' : form.platform === 'zhipu' ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20' : 'border-teal-500 bg-teal-50 dark:bg-teal-900/20')
+const cnActiveClass = computed(() => form.platform === 'kimi' ? 'border-pink-500 bg-pink-50 dark:bg-pink-900/20' : form.platform === 'zhipu' ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20' : form.platform === 'minimax' ? 'border-rose-500 bg-rose-50 dark:bg-rose-900/20' : 'border-teal-500 bg-teal-50 dark:bg-teal-900/20')
 const apiKeyBaseUrlPlaceholder = computed(() => {
   if (isCNPlatform.value) return defaultCNBaseUrl(form.platform, accountMode.value, apiProtocol.value)
   if (form.platform === 'openai') return 'https://api.openai.com'
@@ -3754,12 +3765,13 @@ const apiKeyBaseUrlPlaceholder = computed(() => {
 })
 const apiKeyPlaceholder = computed(() => form.platform === 'zhipu' ? '<api-key>.<secret>' : form.platform === 'gemini' ? 'AIza...' : form.platform === 'grok' ? 'xai-...' : 'sk-...')
 
-function selectCNPlatform(platform: 'kimi' | 'zhipu' | 'deepseek') {
+function selectCNPlatform(platform: CnProviderPlatform) {
   form.platform = platform
   form.type = 'apikey'
   accountCategory.value = 'apikey'
   accountMode.value = platform === 'deepseek' ? 'payg' : accountMode.value
-  apiProtocol.value = 'chat_completions'
+  apiProtocol.value = platform === 'minimax' ? 'adaptive' : 'chat_completions'
+  adaptiveUrls.value = minimaxAdaptiveUrls()
   apiKeyBaseUrl.value = defaultCNBaseUrl(platform, accountMode.value, apiProtocol.value)
 }
 
@@ -3778,6 +3790,10 @@ watch(accountMode, (mode, previousMode) => {
 }, { flush: 'sync' })
 watch(apiProtocol, (protocol, previousProtocol) => {
   if (!isCNPlatform.value) return
+  if (form.platform === 'minimax' && previousProtocol === 'adaptive' && protocol !== 'adaptive') {
+    apiKeyBaseUrl.value = adaptiveUrls.value[protocol]
+    return
+  }
   const previousDefault = defaultCNBaseUrl(form.platform, accountMode.value, previousProtocol)
   if (!apiKeyBaseUrl.value || apiKeyBaseUrl.value === previousDefault) {
     apiKeyBaseUrl.value = defaultCNBaseUrl(form.platform, accountMode.value, protocol)
@@ -3815,6 +3831,7 @@ const syncPreviewCredentials = computed<{
   if (isCNPlatform.value) {
     credentials.account_mode = accountMode.value
     credentials.api_protocol = apiProtocol.value
+    if (form.platform === 'minimax' && apiProtocol.value === 'adaptive') Object.assign(credentials, adaptiveCredentials(adaptiveUrls.value))
   }
   return credentials
 })
@@ -4253,7 +4270,7 @@ watch(
   () => form.platform,
   (newPlatform) => {
     // Reset base URL based on platform
-    apiKeyBaseUrl.value = (newPlatform === 'kimi' || newPlatform === 'zhipu' || newPlatform === 'deepseek')
+    apiKeyBaseUrl.value = (isCNProviderPlatform(newPlatform))
       ? defaultCNBaseUrl(newPlatform, accountMode.value, apiProtocol.value)
       : newPlatform === 'openai'
         ? 'https://api.openai.com'
@@ -4287,11 +4304,12 @@ watch(
       form.concurrency = 1
       form.load_factor = null
     }
-    if (newPlatform === 'kimi' || newPlatform === 'zhipu' || newPlatform === 'deepseek') {
+    if (isCNProviderPlatform(newPlatform)) {
       accountCategory.value = 'apikey'
       form.type = 'apikey'
       accountMode.value = newPlatform === 'deepseek' ? 'payg' : accountMode.value
-      apiProtocol.value = 'chat_completions'
+      apiProtocol.value = newPlatform === 'minimax' ? 'adaptive' : 'chat_completions'
+      adaptiveUrls.value = minimaxAdaptiveUrls()
     }
     if (newPlatform !== 'gemini' && newPlatform !== 'anthropic' && accountCategory.value === 'service_account') {
       accountCategory.value = 'oauth-based'
@@ -5253,6 +5271,7 @@ const handleSubmit = async () => {
   if (isCNPlatform.value) {
     credentials.account_mode = accountMode.value
     credentials.api_protocol = apiProtocol.value
+    if (form.platform === 'minimax' && apiProtocol.value === 'adaptive') Object.assign(credentials, adaptiveCredentials(adaptiveUrls.value))
   }
 
   // Add model mapping if configured（OpenAI 开启自动透传时不应用）

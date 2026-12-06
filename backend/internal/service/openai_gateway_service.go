@@ -1602,7 +1602,7 @@ func (e openAISelectionUnavailableError) Unwrap() error { return ErrNoAvailableA
 
 func normalizeOpenAICompatiblePlatform(platform string) string {
 	switch platform {
-	case PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek:
+	case PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax:
 		return platform
 	}
 	return PlatformOpenAI
@@ -4421,7 +4421,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
 	case AccountTypeOAuth:
 		targetURL = chatgptCodexURL
 	case AccountTypeAPIKey:
-		baseURL := credentialAccount.GetOpenAIBaseURL()
+		baseURL := credentialAccount.responsesBaseURL()
 		if baseURL != "" {
 			validatedURL, err := s.validateUpstreamBaseURL(baseURL)
 			if err != nil {
@@ -5832,7 +5832,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 		targetURL = chatgptCodexURL
 	case AccountTypeAPIKey:
 		// API Key accounts use Platform API or custom base URL
-		baseURL := credentialAccount.GetOpenAIBaseURL()
+		baseURL := credentialAccount.responsesBaseURL()
 		if baseURL == "" {
 			targetURL = openaiPlatformAPIURL
 		} else {
@@ -7857,8 +7857,8 @@ func buildOpenAIResponsesURLForPlatform(platform string, base string) string {
 // DeepSeek protocol configuration takes precedence over OpenAI-only probe/mode
 // metadata. Preserve the original routing policy for all other accounts.
 func accountUsesResponsesForForward(account *Account) bool {
-	if account != nil && account.IsDeepseek() {
-		return account.GetAPIProtocol() == APIProtocolResponses
+	if account.IsDeepseek() || account.IsMiniMax() {
+		return account.usesConfiguredNativeResponses()
 	}
 	return account != nil && openai_compat.ShouldUseResponsesAPI(account.Extra)
 }
@@ -7870,7 +7870,7 @@ func isDeepSeekResponsesImageTarget(account *Account) bool {
 // This predicate adapts a body already being sent to /responses; it does not select a route.
 // Of the CN providers available locally, DeepSeek and Kimi have native Responses endpoints.
 func usesNativeCNResponsesBody(account *Account) bool {
-	if account == nil || (account.Platform != PlatformDeepseek && account.Platform != PlatformKimi) {
+	if account == nil || (account.Platform != PlatformDeepseek && account.Platform != PlatformKimi && !account.IsMiniMax()) {
 		return false
 	}
 	switch strings.TrimSpace(account.GetCredential("api_protocol")) {

@@ -203,7 +203,10 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 
 	// 解析渠道级模型映射
 	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, reqModel)
-	if geminiImageGenerationRejected(c,apiKey,body,reqModel,channelMapping.MappedModel) { h.errorResponse(c,http.StatusBadRequest,"invalid_request_error",service.ImageGenerationPermissionMessage()); return }
+	if geminiImageGenerationRejected(c, apiKey, body, reqModel, channelMapping.MappedModel) {
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", service.ImageGenerationPermissionMessage())
+		return
+	}
 
 	// 设置 max_tokens=1 + haiku 探测请求标识到 context 中
 	// 必须在 SetClaudeCodeClientContext 之前设置，因为 ClaudeCodeValidator 需要读取此标识进行绕过判断
@@ -939,7 +942,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 
 			if err != nil {
-			h.gatewayService.ReleaseStickySessionAfterCommittedNoContent(context.WithoutCancel(c.Request.Context()), apiKey.GroupID, sessionHash, account.ID, err)
+				h.gatewayService.ReleaseStickySessionAfterCommittedNoContent(context.WithoutCancel(c.Request.Context()), apiKey.GroupID, sessionHash, account.ID, err)
 				// Beta policy block: return 400 immediately, no failover
 				var betaBlockedErr *service.BetaBlockedError
 				if errors.As(err, &betaBlockedErr) {
@@ -1095,6 +1098,30 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 
 	// Get available models from account configurations for the selected group platform.
 	availableModels := h.gatewayService.GetAvailableModels(c.Request.Context(), groupID, platform)
+	if (platform == service.PlatformMiniMax || platform == service.PlatformComposite) && strings.TrimSpace(c.Query("client_version")) != "" {
+		if availableModels == nil && platform == service.PlatformMiniMax {
+			availableModels = service.MiniMaxDefaultModels()
+		}
+		if apiKey != nil && apiKey.Group != nil && apiKey.Group.CustomModelsListEnabled() {
+			availableModels = filterModelsByCustomList(availableModels, nil, apiKey.Group.ModelsListConfig.Models)
+		}
+		models := make([]gin.H, 0, len(availableModels))
+		for _, id := range availableModels {
+			if !strings.Contains(id, "*") {
+				models = append(models, gin.H{
+					"slug": id, "display_name": id, "description": "Custom model routed through Sub2API.",
+					"visibility": "list", "supported_in_api": true, "priority": 50, "shell_type": "unified_exec",
+					"default_reasoning_level": "none", "supported_reasoning_levels": []gin.H{{"effort": "none", "description": "Provider default"}},
+					"base_instructions": "You are a coding assistant.", "model_messages": gin.H{"instructions_template": "You are a coding assistant."},
+					"supports_reasoning_summaries": false, "supports_reasoning_summary_parameter": false, "default_reasoning_summary": "auto", "support_verbosity": false,
+					"web_search_tool_type": "text", "truncation_policy": gin.H{"mode": "bytes", "limit": 10000},
+					"supports_parallel_tool_calls": false, "input_modalities": []string{"text"}, "experimental_supported_tools": []string{},
+				})
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"models": models})
+		return
+	}
 	if apiKey != nil && apiKey.Group != nil && apiKey.Group.CustomModelsListEnabled() {
 		availableModels = filterModelsByCustomList(availableModels, defaultModelIDsForPlatform(platform), apiKey.Group.ModelsListConfig.Models)
 		writeCustomModelsList(c, platform, availableModels)
@@ -1123,7 +1150,7 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 		return
 	}
 
-	if platform == service.PlatformDeepseek {
+	if platform == service.PlatformDeepseek || platform == service.PlatformMiniMax {
 		writeModelsList(c, defaultModelIDsForPlatform(platform))
 		return
 	}
@@ -1551,6 +1578,8 @@ func defaultModelIDsForPlatform(platform string) []string {
 		return ids
 	case service.PlatformGrok:
 		return xai.DefaultModelIDs()
+	case service.PlatformMiniMax:
+		return service.MiniMaxDefaultModels()
 	case service.PlatformDeepseek:
 		return []string{
 			"deepseek-chat", "deepseek-reasoner",

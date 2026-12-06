@@ -6,6 +6,24 @@ import (
 	"testing"
 )
 
+func TestMiniMaxMigrationRedefinesOnlyLocalConstraints(t *testing.T) {
+	data, err := FS.ReadFile("283_add_minimax_platform.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := string(data)
+	for _, required := range []string{"'kimi','zhipu','deepseek','minimax'", "'probe','quota','quota_probe'", "provider <> 'antigravity' OR check_mode = 'quota'"} {
+		if !strings.Contains(sql, required) {
+			t.Errorf("migration missing %s", required)
+		}
+	}
+	for _, forbidden := range []string{"provider <> 'minimax'", "user_platform_quotas", "channel_monitors_provider_check", "channel_monitor_request_templates"} {
+		if strings.Contains(sql, forbidden) {
+			t.Errorf("unexpected migration clause: %s", forbidden)
+		}
+	}
+}
+
 func TestMonitorTrafficChannelMigrationLeavesLegacyRowsUnbound(t *testing.T) {
 	data, err := os.ReadFile("262_channel_monitor_traffic_channel.sql")
 	if err != nil {

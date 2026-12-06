@@ -75,7 +75,7 @@ func (s *CNProviderBalanceCheckService) runOnce() {
 	defer listCancel()
 	var quotas []int64
 	var payg []*Account
-	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek} {
+	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax} {
 		accounts, err := s.accountRepo.ListByPlatform(listCtx, platform)
 		if err != nil {
 			continue

@@ -337,6 +337,7 @@ export default {
         kimi: 'Kimi',
         zhipu: 'Zhipu GLM',
         deepseek: 'DeepSeek',
+        minimax: 'MiniMax',
       },
       cnProviders: {
         accountMode: {
@@ -347,6 +348,8 @@ export default {
           codingDesc: '订阅制编程套餐，按 5 小时 / 每周滚动用量窗口限流。',
         },
         apiProtocol: {
+          adaptive: '自适应',
+          adaptiveDesc: '按请求协议使用对应的原生端点。',
           title: 'API 协议',
           chatCompletions: 'Chat Completions',
           chatCompletionsDesc: '标准 OpenAI 兼容端点，其他格式请求将被转换。',

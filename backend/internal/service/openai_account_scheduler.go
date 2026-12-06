@@ -1598,7 +1598,7 @@ func supportsOpenAIEndpointCapabilityForRequest(account *Account, capability Ope
 		return account != nil && account.SupportsOpenAIEndpointCapability(capability)
 	}
 	if account != nil && account.IsCNProvider() {
-		if account.Type != AccountTypeAPIKey || !account.IsDeepseek() || account.GetAPIProtocol() != APIProtocolResponses {
+		if account.Type != AccountTypeAPIKey || !account.usesConfiguredNativeResponses() {
 			return false
 		}
 		if !account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityChatCompletions) {

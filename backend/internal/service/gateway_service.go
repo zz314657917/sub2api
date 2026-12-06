@@ -11047,6 +11047,29 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 		return nil
 	}
 
+	// Compute the pre-existing composite catalog first. MiniMax aliases are
+	// additive; they must not suppress the legacy fallback for a mixed group.
+	var miniMaxIDs []string
+	hasLegacyMember := false
+	if platform == PlatformComposite {
+		for i := range accounts {
+			a := &accounts[i]
+			if !a.IsMiniMax() {
+				hasLegacyMember = true
+				continue
+			}
+			mapping := a.GetModelMapping()
+			if len(mapping) == 0 {
+				miniMaxIDs = append(miniMaxIDs, MiniMaxDefaultModels()...)
+				continue
+			}
+			for name := range mapping {
+				if !strings.Contains(name, "*") && strings.TrimSpace(name) != "" {
+					miniMaxIDs = append(miniMaxIDs, name)
+				}
+			}
+		}
+	}
 	// Filter by platform if specified
 	if platform != "" {
 		filtered := make([]Account, 0)
@@ -11115,6 +11138,16 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 		}
 	}
 
+	if len(miniMaxIDs) > 0 {
+		if len(modelSet) == 0 && hasLegacyMember && !allRestricted {
+			for _, model := range defaultCatalogModelIDs(PlatformComposite) {
+				modelSet[model] = struct{}{}
+			}
+		}
+		for _, model := range miniMaxIDs {
+			modelSet[model] = struct{}{}
+		}
+	}
 	// A non-nil empty slice means restricted accounts expose no known IDs;
 	// callers must not replace that result with unrestricted defaults.
 	if len(modelSet) == 0 && !allRestricted {

@@ -1464,6 +1464,9 @@ func (a *Account) IsOpenAIApiKey() bool {
 }
 
 func (a *Account) GetOpenAIBaseURL() string {
+	if a.IsMiniMax() {
+		return a.minimaxBaseURL(APIProtocolChatCompletions)
+	}
 	if a == nil || (!a.IsOpenAI() && !a.IsCNProvider()) {
 		return ""
 	}
@@ -1510,8 +1513,12 @@ func (a *Account) GetAPIProtocol() string {
 	case APIProtocolAnthropic, APIProtocolChatCompletions:
 		return strings.TrimSpace(a.GetCredential("api_protocol"))
 	case APIProtocolResponses:
-		if a.IsDeepseek() {
+		if a.IsDeepseek() || a.IsMiniMax() {
 			return APIProtocolResponses
+		}
+	case APIProtocolAdaptive:
+		if a.IsMiniMax() {
+			return APIProtocolAdaptive
 		}
 	}
 	return APIProtocolChatCompletions
@@ -1522,6 +1529,9 @@ func (a *Account) IsAnthropicProtocol() bool {
 }
 
 func (a *Account) GetAnthropicProtocolBaseURL() string {
+	if a.IsMiniMax() && (a.IsAnthropicProtocol() || a.GetAPIProtocol() == APIProtocolAdaptive) {
+		return a.minimaxBaseURL(APIProtocolAnthropic)
+	}
 	if a == nil || !a.IsAnthropicProtocol() {
 		return ""
 	}
@@ -1546,6 +1556,12 @@ func (a *Account) GetAnthropicProtocolBaseURL() string {
 }
 
 func (a *Account) GetOpenAIFormatBaseURL() string {
+	if a.IsMiniMax() && a.IsAnthropicProtocol() {
+		// Model sync uses the OpenAI sibling of the configured Anthropic endpoint,
+		// never a different host (in particular when the key belongs to a relay).
+		base := strings.TrimRight(a.GetAnthropicProtocolBaseURL(), "/")
+		return strings.TrimSuffix(strings.TrimSuffix(base, "/v1"), "/anthropic")
+	}
 	if a == nil || !a.IsAnthropicProtocol() {
 		return a.GetOpenAIBaseURL()
 	}

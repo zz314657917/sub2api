@@ -453,7 +453,7 @@ func TestMonitorAccountQuotaCapability_Matrix(t *testing.T) {
 			account: &Account{ID: 4, Platform: PlatformZhipu, Credentials: map[string]any{"account_mode": AccountModeCoding}},
 		},
 		{
-			name:    "minimax account platform unsupported locally",
+			name:    "minimax coding requires API key account type",
 			wantErr: ErrChannelMonitorAccountNotSupportable,
 			account: &Account{ID: 14, Platform: MonitorProviderMiniMax, Credentials: map[string]any{"account_mode": AccountModeCoding}},
 		},

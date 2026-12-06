@@ -1189,7 +1189,7 @@ func (s *OpenAIGatewayService) buildOpenAIResponsesWSURL(account *Account) (stri
 	case AccountTypeOAuth:
 		targetURL = chatgptCodexURL
 	case AccountTypeAPIKey:
-		baseURL := account.GetOpenAIBaseURL()
+		baseURL := account.responsesBaseURL()
 		if baseURL == "" {
 			targetURL = openaiPlatformAPIURL
 		} else {

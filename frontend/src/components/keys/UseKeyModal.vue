@@ -216,6 +216,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
+import { listChatModels } from '@/api/chatStudio'
 import { buildCodexConfig } from '@/utils/codexConfig'
 import type { GroupPlatform } from '@/types'
 
@@ -263,6 +264,18 @@ const activeTab = ref<string>('unix')
 const activeClientTab = ref<string>('codex')
 const codexAuthMode = ref<'api-key' | 'legacy'>('api-key')
 const effectivePlatform = computed<GroupPlatform>(() => props.platform ?? 'openai')
+const miniMaxModels = ref<string[]>([])
+watch(() => [props.show, effectivePlatform.value, props.apiKey] as const, async ([show, platform, key], _, onCleanup) => {
+  miniMaxModels.value = []
+  if (!show || platform !== 'minimax' || !key) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const models = await listChatModels(key, { signal: controller.signal })
+    if (!controller.signal.aborted) miniMaxModels.value = models.map(model => model.id).filter(id => /^[a-zA-Z0-9._:/-]+$/.test(id))
+  } catch { /* Keep the MiniMax-M3 example if the gateway model list is unavailable. */ }
+}, { immediate: true })
+const miniMaxModel = computed(() => miniMaxModels.value.includes('MiniMax-M3') ? 'MiniMax-M3' : miniMaxModels.value[0] || 'MiniMax-M3')
 const unifiedAccess = computed(() => props.unifiedAccess === true)
 const unifiedCapabilityState = computed<UnifiedAccessCapabilities>(() => ({
   chat: props.unifiedCapabilities?.chat ?? unifiedAccess.value,
@@ -398,6 +411,12 @@ const clientTabs = computed((): TabConfig[] => {
       tabs.push({ id: 'opencode', label: t('keys.useKeyModal.cliTabs.opencode'), icon: TerminalIcon })
       return tabs
     }
+    case 'minimax':
+      return [
+        { id: 'claude', label: t('keys.useKeyModal.cliTabs.claudeCode'), icon: TerminalIcon },
+        { id: 'codex', label: t('keys.useKeyModal.cliTabs.codexCli'), icon: TerminalIcon },
+        { id: 'opencode', label: t('keys.useKeyModal.cliTabs.opencode'), icon: TerminalIcon }
+      ]
     case 'gemini':
       return [
         { id: 'gemini', label: t('keys.useKeyModal.cliTabs.geminiCli'), icon: SparkleIcon },
@@ -447,6 +466,7 @@ const platformDescription = computed(() => {
         return t('keys.useKeyModal.description')
       }
       return t('keys.useKeyModal.openai.description')
+    case 'minimax': return t('keys.useKeyModal.minimax.description')
     case 'gemini':
       return t('keys.useKeyModal.gemini.description')
     case 'antigravity':
@@ -521,6 +541,7 @@ const currentFiles = computed((): FileConfig[] => {
 
   if (activeClientTab.value === 'opencode') {
     switch (effectivePlatform.value) {
+      case 'minimax': return [generateOpenCodeConfig('minimax', apiBase, apiKey)]
       case 'anthropic':
         return [generateOpenCodeConfig('anthropic', apiBase, apiKey)]
       case 'openai':
@@ -546,6 +567,14 @@ const currentFiles = computed((): FileConfig[] => {
         return generateOpenAIWsFiles(baseUrl, apiKey)
       }
       return generateOpenAIFiles(baseUrl, apiKey)
+    case 'minimax':
+      if (activeClientTab.value === 'codex') {
+        return [{
+          path: activeTab.value === 'windows' ? '%userprofile%\\.codex/config.toml' : '~/.codex/config.toml',
+          content: buildCodexConfig(apiBase, { model: miniMaxModel.value, providerId: 'MiniMax', providerName: 'MiniMax', apiKeyMode: true, apiKey })
+        }]
+      }
+      return generateAnthropicFiles(baseRoot, apiKey, miniMaxModel.value)
     case 'gemini':
       return [generateGeminiCliContent(baseUrl, apiKey)]
     case 'antigravity':
@@ -593,7 +622,7 @@ const unifiedAccessFiles = computed((): FileConfig[] => {
   return files
 })
 
-function generateAnthropicFiles(baseUrl: string, apiKey: string): FileConfig[] {
+function generateAnthropicFiles(baseUrl: string, apiKey: string, model?: string): FileConfig[] {
   let path: string
   let content: string
 
@@ -621,13 +650,18 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
       content = ''
   }
 
+  if (model) {
+    const safeModel = /^[a-zA-Z0-9._:/-]+$/.test(model) ? model : 'MiniMax-M3'
+    content += activeTab.value === 'cmd' ? `\nset ANTHROPIC_MODEL=${safeModel}`
+      : activeTab.value === 'powershell' ? `\n$env:ANTHROPIC_MODEL="${safeModel}"` : `\nexport ANTHROPIC_MODEL="${safeModel}"`
+  }
   const vscodeSettingsPath = activeTab.value === 'unix'
     ? '~/.claude/settings.json'
     : '%userprofile%\\.claude\\settings.json'
 
   const vscodeContent = `{
   "env": {
-    "ANTHROPIC_BASE_URL": "${baseUrl}",
+    "ANTHROPIC_BASE_URL": "${baseUrl}",${model ? `\n    "ANTHROPIC_MODEL": ${JSON.stringify(model)},` : ''}
     "ANTHROPIC_AUTH_TOKEN": "${apiKey}",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
   }
@@ -1295,6 +1329,9 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
     provider[platform].npm = '@ai-sdk/google'
     provider[platform].name = 'Antigravity (Gemini)'
     provider[platform].models = antigravityGeminiModels
+  } else if (platform === 'minimax') {
+    provider[platform].npm = '@ai-sdk/openai-compatible'
+    provider[platform].models = Object.fromEntries((miniMaxModels.value.length ? miniMaxModels.value : [miniMaxModel.value]).map(name => [name, { name }]))
   } else if (platform === 'openai') {
     provider[platform].models = openaiModels
   }

@@ -209,8 +209,11 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 
 	// Route to platform-specific test method
 	if account.IsCNProvider() {
+		if account.IsMiniMax() && strings.TrimSpace(modelID) == "" {
+			modelID = MiniMaxDefaultModels()[0]
+		}
 		switch account.GetAPIProtocol() {
-		case APIProtocolChatCompletions:
+		case APIProtocolChatCompletions, APIProtocolAdaptive:
 			return s.testCNProviderChatCompletionsConnection(c, account, modelID, prompt)
 		case APIProtocolAnthropic:
 			return s.testCNProviderAnthropicConnection(c, account, modelID)

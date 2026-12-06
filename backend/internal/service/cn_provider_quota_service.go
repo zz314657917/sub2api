@@ -69,7 +69,7 @@ func (s *CNProviderQuotaService) QueryUsage(ctx context.Context, accountID int64
 	}
 	provider := cnCodingPlanProvider(account)
 	if provider == "" {
-		return nil, fmt.Errorf("account is not a kimi/zhipu coding plan account")
+		return nil, fmt.Errorf("account is not an eligible kimi/zhipu/minimax coding plan account")
 	}
 	apiKey := cnProviderAPIKey(account)
 	if apiKey == "" {
@@ -77,6 +77,8 @@ func (s *CNProviderQuotaService) QueryUsage(ctx context.Context, accountID int64
 	}
 	targetURL, authorization := "", ""
 	switch provider {
+	case PlatformMiniMax:
+		targetURL, authorization = miniMaxQuotaURL(account), "Bearer "+apiKey
 	case PlatformKimi:
 		targetURL, authorization = kimiQuotaURL(account.GetOpenAIBaseURL()), "Bearer "+apiKey
 	case PlatformZhipu:
@@ -125,7 +127,14 @@ func (s *CNProviderQuotaService) QueryUsage(ctx context.Context, accountID int64
 		result.Error = "API error: " + strings.TrimSpace(gjson.GetBytes(body, "msg").String())
 		return result, nil
 	}
-	if provider == PlatformKimi {
+	if provider == PlatformMiniMax {
+		if code := gjson.GetBytes(body, "base_resp.status_code"); code.Exists() && code.Int() != 0 {
+			result.Error = fmt.Sprintf("API error (%d): %s", code.Int(), gjson.GetBytes(body, "base_resp.status_msg").String())
+			return result, nil
+		}
+		result.PlanLevel = strings.TrimSpace(gjson.GetBytes(body, "current_subscribe_title").String())
+		result.Tiers = parseMiniMaxUsageTiers(body)
+	} else if provider == PlatformKimi {
 		result.Tiers = parseKimiUsageTiers(body)
 	} else {
 		data := gjson.GetBytes(body, "data")
@@ -178,6 +187,9 @@ func cnProviderAPIKey(account *Account) string {
 func cnCodingPlanProvider(account *Account) string {
 	if !cnAccountIsCodingPlan(account) {
 		return ""
+	}
+	if account.IsMiniMax() && miniMaxQuotaURL(account) != "" {
+		return PlatformMiniMax
 	}
 	if account.Platform == PlatformKimi || account.Platform == PlatformZhipu {
 		return account.Platform
@@ -324,6 +336,12 @@ func hasCNTier(tiers []CNQuotaTier, window string) bool {
 func cnQuotaExtraUpdates(provider string, tiers []CNQuotaTier, now time.Time) map[string]any {
 	updates := map[string]any{
 		cnExtraKey(provider, cnExtraSuffixUsageUpdated): now.UTC().Format(time.RFC3339),
+	}
+	// JSONB merges keys. Null absent MiniMax window/reset values on successful refresh only.
+	if provider == PlatformMiniMax {
+		for _, suffix := range []string{cnExtraSuffix5hUsed, cnExtraSuffix5hReset, cnExtraSuffixWeeklyUsed, cnExtraSuffixWeeklyReset} {
+			updates[cnExtraKey(provider, suffix)] = nil
+		}
 	}
 	for _, tier := range tiers {
 		switch tier.Window {

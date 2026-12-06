@@ -469,8 +469,11 @@ describe('MonitorFormDialog linked account selector', () => {
     expect(wrapper.find('[data-testid="monitor-provider-opencode_go"]').exists()).toBe(false)
     await wrapper.get('[data-testid="monitor-check-mode-quota"]').trigger('click')
     await wrapper.get('[data-testid="monitor-provider-minimax"]').trigger('click')
-    expect(wrapper.get('[data-testid="monitor-check-mode-quota"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-testid="monitor-check-mode-quota_probe"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="monitor-check-mode-quota"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('[data-testid="monitor-linked-account"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="monitor-check-mode-quota_probe"]').trigger('click')
+    expect(wrapper.get('[data-testid="monitor-check-mode-quota_probe"]').attributes('aria-pressed')).toBe('true')
+    await wrapper.get('[data-testid="monitor-check-mode-probe"]').trigger('click')
     expect(wrapper.get('[data-testid="monitor-check-mode-probe"]').attributes('aria-pressed')).toBe('true')
     expect(wrapper.find('[data-testid="monitor-linked-account"]').exists()).toBe(false)
     expect((wrapper.get('[data-testid="monitor-endpoint"]').element as HTMLInputElement).value).toBe('https://api.minimaxi.com')
@@ -509,6 +512,9 @@ describe('MonitorFormDialog linked account selector', () => {
     ['deepseek', 'upstream', 'payg', true],
     ['deepseek', 'apikey', 'coding', false],
     ['deepseek', 'apikey', ' coding ', false],
+    ['minimax', 'apikey', 'coding', true],
+    ['minimax', 'oauth', 'coding', false],
+    ['minimax', 'apikey', 'payg', false],
   ] as const)('filters local quota capability for %s %s %s', async (provider, type, mode, eligible) => {
     accountsList.mockResolvedValue({ items: [
       { id: 7, name: 'candidate-account', platform: provider, type, credentials: { account_mode: mode } },

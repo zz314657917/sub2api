@@ -315,6 +315,31 @@ describe('CreateAccountModal OpenAI billing default', () => {
     }))
   })
 
+  it.each(['payg', 'coding'])('creates a MiniMax %s account with independent adaptive endpoints', async (mode) => {
+    const wrapper = mountModal()
+    const selectMiniMax = () => wrapper.findAll('[data-testid="cn-platform-selector"] button').find(b => b.text().includes('MiniMax'))!.trigger('click')
+    await selectMiniMax()
+    const chat = '[data-testid="adaptive-url-chat_completions"]'
+    await wrapper.get(chat).setValue('https://previous.example/v1')
+    await wrapper.get('[data-testid="cn-platform-selector"] button').trigger('click')
+    expect(wrapper.find(chat).exists()).toBe(false)
+    await selectMiniMax()
+    expect((wrapper.get(chat).element as HTMLInputElement).value).toBe('https://api.minimaxi.com/v1')
+    if (mode === 'coding') await wrapper.findAll('[data-testid="cn-account-mode"]')[1].trigger('click')
+    await wrapper.get(chat).setValue('https://custom.example/chat')
+    await wrapper.get('[data-testid="adaptive-url-responses"]').setValue('https://api.minimax.io/v1')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('MiniMax')
+    await wrapper.get('input[type="password"]').setValue('test-key')
+    await wrapper.get('#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccount).toHaveBeenCalledWith(expect.objectContaining({
+      platform: 'minimax', type: 'apikey', credentials: expect.objectContaining({
+        account_mode: mode, api_protocol: 'adaptive', base_url: 'https://custom.example/chat',
+        api_base_urls: { chat_completions: 'https://custom.example/chat', anthropic: 'https://api.minimaxi.com/anthropic', responses: 'https://api.minimax.io/v1' },
+      }),
+    }))
+  })
+
   it('creates a Kimi Coding Plan account with protocol-aware credentials', async () => {
     const wrapper = mountModal()
     await wrapper.get('[data-testid="cn-platform-selector"] button').trigger('click')

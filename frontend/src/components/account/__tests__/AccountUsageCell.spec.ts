@@ -979,6 +979,17 @@ describe('AccountUsageCell', () => {
     expect(wrapper.emitted('refresh-quota')?.[0]?.[0]).toEqual(account)
   })
 
+  it('shows only reported MiniMax coding quota windows and no payg probe', async () => {
+    const account = makeAccount({ platform: 'minimax', type: 'apikey', credentials: { account_mode: 'coding' }, extra: { minimax_5h_used_percent: 25 } })
+    const wrapper = mount(AccountUsageCell, { props: { account } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('25%')
+    expect(wrapper.text()).not.toContain('windowWeekly')
+    await wrapper.setProps({ account: { ...account, credentials: { account_mode: 'payg' } } })
+    expect(wrapper.find('[data-test="cn-provider-quota-probe"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="cn-provider-balance-probe"]').exists()).toBe(false)
+  })
+
   it('renders CN provider status cells according to the account mode', async () => {
     const wrapper = mount(AccountUsageCell, {
       props: {

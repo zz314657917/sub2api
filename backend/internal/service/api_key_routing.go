@@ -201,6 +201,9 @@ func (k *APIKey) hasUsableEnabledRouteGroup() bool {
 func preferredPlatformsForRequest(path, forcePlatform, requestedModel string, modelAware bool) []string {
 	platforms := preferredPlatformsForPath(path, forcePlatform)
 	if modelAware && strings.TrimSpace(forcePlatform) == "" && !IsSeedanceTasksPath(path) && !IsGlobalAIOPCV2TasksPath(path) {
+		if IsMiniMaxModel(requestedModel) && miniMaxTextEndpoint(path) {
+			return []string{PlatformMiniMax, PlatformComposite}
+		}
 		if modelPlatforms := preferredPlatformsForModel(requestedModel); len(modelPlatforms) > 0 {
 			return modelPlatforms
 		}

@@ -481,6 +481,9 @@ func ResolveAPIKeyForModelRequest(c *gin.Context, apiKeyService *service.APIKeyS
 		AbortWithError(c, http.StatusForbidden, "NO_MATCHING_GROUP_ROUTE", "No available group route matches the requested model or request type")
 		return nil, false
 	}
+	// Select the concrete scheduler bucket without changing the stored composite group,
+	// its ID, billing policy, model rules or other request snapshots.
+	resolved = apiKeyService.ResolveMiniMaxCompositeRequest(c.Request.Context(), resolved, c.Request.URL.Path, forcePlatform, requestedModel, imageIntent)
 	if !ApplyResolvedAPIKeyGroup(c, resolved) {
 		return nil, false
 	}
@@ -759,7 +762,7 @@ func setGroupContext(c *gin.Context, group *service.Group) {
 	if !service.IsGroupContextValid(group) {
 		return
 	}
-	if existing, ok := c.Request.Context().Value(ctxkey.Group).(*service.Group); ok && existing != nil && existing.ID == group.ID && service.IsGroupContextValid(existing) {
+	if existing, ok := c.Request.Context().Value(ctxkey.Group).(*service.Group); ok && existing != nil && existing.ID == group.ID && existing.Platform == group.Platform && service.IsGroupContextValid(existing) {
 		return
 	}
 	ctx := context.WithValue(c.Request.Context(), ctxkey.Group, group)

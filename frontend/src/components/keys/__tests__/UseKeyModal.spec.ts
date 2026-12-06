@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
+import { listChatModels } from '@/api/chatStudio'
+vi.mock('@/api/chatStudio', () => ({ listChatModels: vi.fn().mockResolvedValue([]) }))
 import { nextTick } from 'vue'
 
 vi.mock('vue-i18n', () => ({
@@ -17,6 +19,27 @@ vi.mock('@/composables/useClipboard', () => ({
 import UseKeyModal from '../UseKeyModal.vue'
 
 describe('UseKeyModal', () => {
+  it('shows MiniMax clients and routes Codex to the gateway with an allowed model', async () => {
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey: 'sk-test', baseUrl: 'https://gateway.example/v1', platform: 'minimax' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+    })
+    expect(wrapper.get('pre code').text()).toContain('ANTHROPIC_MODEL="MiniMax-M3"')
+    await wrapper.findAll('button').find(b => b.text().includes('cliTabs.codexCli'))!.trigger('click')
+    const config = () => wrapper.get('pre code').text()
+    expect(config()).toContain('model = "MiniMax-M3"')
+    expect(config()).toContain('base_url = "https://gateway.example/v1"')
+    expect(config()).toContain('experimental_bearer_token = "sk-test"')
+    expect(config()).not.toContain('gpt-')
+    vi.mocked(listChatModels).mockResolvedValueOnce([{ id: 'MiniMax-M2.5' }])
+    await wrapper.setProps({ apiKey: 'sk-another-key' })
+    await flushPromises()
+    expect(listChatModels).toHaveBeenLastCalledWith('sk-another-key', expect.anything())
+    expect(config()).toContain('model = "MiniMax-M2.5"')
+    await wrapper.findAll('button').find(b => b.text().includes('cliTabs.opencode'))!.trigger('click')
+    expect(wrapper.get('pre code').text()).toContain('MiniMax-M2.5')
+  })
+
   it('offers the Windows desktop client without embedding the selected API key in its link', () => {
     const wrapper = mount(UseKeyModal, {
       props: { show: true, apiKey: 'sk-download-test', baseUrl: 'https://example.test', platform: 'anthropic' },

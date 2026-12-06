@@ -46,7 +46,7 @@ func TestStreamChatCompletionsAsResponses_RejectsInvalidToolArgumentsAtOutputLim
 		"deepseek-v4-flash",
 		nil,
 		nil,
-		time.Now(),
+		time.Now(), false,
 	)
 	require.ErrorContains(t, err, "invalid JSON")
 	require.NotNil(t, result)

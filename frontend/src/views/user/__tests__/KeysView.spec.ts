@@ -548,6 +548,7 @@ describe('user KeysView create provider selection', () => {
     { id: 1, name: 'Misleading GPT name', platform: 'anthropic' },
     { id: 2, name: 'Misleading Claude name', platform: 'openai' },
     { id: 3, name: 'Shared group', platform: 'deepseek' },
+    { id: 6, name: 'MiniMax', platform: 'minimax' },
     { id: 4, name: 'Shared group', platform: 'gemini' },
     { id: 5, name: 'Unknown named group', platform: 'unknown-platform' },
   ]
@@ -592,7 +593,7 @@ describe('user KeysView create provider selection', () => {
     await wrapper.get('input[value="openai"]').setValue()
     expect(optionIds(wrapper)).toEqual([2])
     await wrapper.get('input[value="domestic"]').setValue()
-    expect(optionIds(wrapper)).toEqual([3])
+    expect(optionIds(wrapper)).toEqual([3, 6])
     await wrapper.get('input[value="other"]').setValue()
     expect(optionIds(wrapper)).toEqual([4, 5])
   })
@@ -680,7 +681,7 @@ describe('user KeysView create provider selection', () => {
     ;(wrapper.vm as unknown as { editKey: (value: typeof key) => void }).editKey(key)
     await nextTick()
     expect(wrapper.find('[data-tour="key-form-provider"]').exists()).toBe(false)
-    expect(optionIds(wrapper)).toEqual([1, 2, 3, 4, 5])
+    expect(optionIds(wrapper)).toEqual(availableGroups.map(group => group.id))
     await wrapper.get('#key-form').trigger('submit')
     await flushPromises()
     const [keyId, payload] = vi.mocked(keysAPI.update).mock.calls[0]

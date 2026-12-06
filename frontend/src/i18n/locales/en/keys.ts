@@ -216,6 +216,7 @@ export default {
     lastUsedAt: 'Last Used',
     useKey: 'Use Key',
     useKeyModal: {
+      minimax: { description: 'Use your gateway API key and a MiniMax model with Claude Code, Codex or OpenCode.' },
       title: 'Use API Key',
       description:
         'Add the following environment variables to your terminal profile or run directly in terminal to configure API access.',

@@ -305,7 +305,7 @@ func wrapUsageRecordTaskContext(parent context.Context, task service.UsageRecord
 func openAICompatibleRequestPlatform(apiKey *service.APIKey) string {
 	if apiKey != nil && apiKey.Group != nil {
 		switch apiKey.Group.Platform {
-		case service.PlatformGrok, service.PlatformKimi, service.PlatformZhipu, service.PlatformDeepseek:
+		case service.PlatformGrok, service.PlatformKimi, service.PlatformZhipu, service.PlatformDeepseek, service.PlatformMiniMax:
 			return apiKey.Group.Platform
 		}
 	}
@@ -963,7 +963,7 @@ func openAIResponsesRequiredCapabilityForRequest(imageIntent bool, needsResponse
 	if platform == service.PlatformOpenAI && (imageIntent || needsResponses) {
 		return service.OpenAIEndpointCapabilityResponses
 	}
-	if platform == service.PlatformDeepseek && needsResponses {
+	if (platform == service.PlatformDeepseek || platform == service.PlatformMiniMax) && needsResponses {
 		return service.OpenAIEndpointCapabilityResponses
 	}
 	return service.OpenAIEndpointCapabilityChatCompletions

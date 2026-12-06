@@ -105,7 +105,7 @@ type CreateGroupRequest struct {
 	HideFromDashboardGroupStatus bool                          `json:"hide_from_dashboard_group_status"`
 	Name                         string                        `json:"name" binding:"required"`
 	Description                  string                        `json:"description"`
-	Platform                     string                        `json:"platform" binding:"omitempty,oneof=anthropic openai gemini antigravity grok kimi zhipu deepseek composite"`
+	Platform                     string                        `json:"platform" binding:"omitempty,oneof=anthropic openai gemini antigravity grok kimi zhipu deepseek minimax composite"`
 	RateMultiplier               float64                       `json:"rate_multiplier"`
 	IsExclusive                  bool                          `json:"is_exclusive"`
 	AccessMode                   string                        `json:"access_mode" binding:"omitempty,oneof=normal room_managed"`
@@ -158,7 +158,7 @@ type UpdateGroupRequest struct {
 	HideFromDashboardGroupStatus *bool                          `json:"hide_from_dashboard_group_status"`
 	Name                         string                         `json:"name"`
 	Description                  *string                        `json:"description"`
-	Platform                     string                         `json:"platform" binding:"omitempty,oneof=anthropic openai gemini antigravity grok kimi zhipu deepseek composite"`
+	Platform                     string                         `json:"platform" binding:"omitempty,oneof=anthropic openai gemini antigravity grok kimi zhipu deepseek minimax composite"`
 	RateMultiplier               *float64                       `json:"rate_multiplier"`
 	IsExclusive                  *bool                          `json:"is_exclusive"`
 	AccessMode                   *string                        `json:"access_mode" binding:"omitempty,oneof=normal room_managed"`
@@ -210,7 +210,7 @@ type UpdateGroupRequest struct {
 type CompositeRouteRequest struct {
 	PublicModel    string `json:"public_model" binding:"required"`
 	MatchType      string `json:"match_type" binding:"omitempty,oneof=exact prefix"`
-	TargetPlatform string `json:"target_platform" binding:"required,oneof=anthropic openai gemini antigravity grok kimi zhipu deepseek"`
+	TargetPlatform string `json:"target_platform" binding:"required,oneof=anthropic openai gemini antigravity grok kimi zhipu deepseek minimax"`
 	UpstreamModel  string `json:"upstream_model"`
 	Endpoint       string `json:"endpoint" binding:"omitempty,oneof=any messages count_tokens responses chat_completions embeddings images gemini"`
 	Priority       int    `json:"priority"`

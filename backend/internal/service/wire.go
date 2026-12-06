@@ -621,8 +621,10 @@ func ProvideAPIKeyService(
 	billingCacheService *BillingCacheService,
 	settingService *SettingService,
 	concurrencyService *ConcurrencyService,
+	accountRepo AccountRepository,
 ) *APIKeyService {
 	svc := NewAPIKeyService(apiKeyRepo, userRepo, groupRepo, userSubRepo, userGroupRateRepo, cache, cfg)
+	svc.compositeAccounts = accountRepo
 	svc.SetRateLimitCacheInvalidator(billingCacheService)
 	svc.SetStudioBridgeDefaultRouteSettingsReader(settingService)
 	svc.SetConcurrencyService(concurrencyService)

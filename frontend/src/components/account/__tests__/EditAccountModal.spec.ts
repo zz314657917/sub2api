@@ -1262,6 +1262,31 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock).not.toHaveBeenCalled()
   })
 
+  it('round-trips MiniMax adaptive URLs and clears them when selecting a fixed protocol', async () => {
+    const account = buildAccount()
+    account.platform = 'minimax'
+    const urls = { chat_completions: 'https://custom.example/chat', anthropic: 'https://custom.example/messages', responses: 'https://custom.example/responses' }
+    account.credentials = { account_mode: 'coding', api_protocol: 'adaptive', base_url: urls.chat_completions, api_base_urls: urls }
+    account.credentials_status = { has_api_key: true }
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    await flushPromises()
+    for (const [protocol, url] of Object.entries(urls)) {
+      expect((wrapper.get(`[data-testid="adaptive-url-${protocol}"]`).element as HTMLInputElement).value).toBe(url)
+    }
+    const newChat = 'https://custom.example/new-chat'
+    await wrapper.get('[data-testid="adaptive-url-chat_completions"]').setValue(newChat)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1]?.credentials).toMatchObject({ account_mode: 'coding', api_protocol: 'adaptive', base_url: newChat, api_base_urls: { ...urls, chat_completions: newChat } })
+    await wrapper.findAll('[data-testid="cn-edit-api-protocol"]').find(b => b.text().includes('responses'))!.trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.lastCall?.[1]?.credentials).toMatchObject({ api_protocol: 'responses' })
+    expect(updateAccountMock.mock.lastCall?.[1]?.credentials).not.toHaveProperty('api_base_urls')
+  })
+
   it('rehydrates and persists CN mode/protocol while preserving a custom Base URL', async () => {
     const account = buildAccount()
     account.name = 'Kimi account'

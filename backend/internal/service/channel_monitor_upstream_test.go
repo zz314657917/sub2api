@@ -41,7 +41,7 @@ func TestMonitorNineProviderCapabilityAndLegacyDefaults(t *testing.T) {
 		wantProbe := provider != MonitorProviderAntigravity
 		require.Equal(t, wantProbe, providerSupportsProbe(provider), provider)
 		require.Equal(t, provider == MonitorProviderAntigravity, validateCheckMode(provider, "") != nil, provider)
-		require.Equal(t, provider == MonitorProviderMiniMax, validateCheckMode(provider, MonitorCheckModeQuota) != nil, provider)
+		require.NoError(t, validateCheckMode(provider, MonitorCheckModeQuota), provider)
 		require.Equal(t, provider != MonitorProviderOpenAI, validateAPIMode(provider, MonitorAPIModeResponses) != nil, provider)
 	}
 	require.Error(t, validateProvider("opencode_go"))

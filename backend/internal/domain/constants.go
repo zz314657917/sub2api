@@ -26,6 +26,7 @@ const (
 	PlatformKimi        = "kimi"
 	PlatformZhipu       = "zhipu"
 	PlatformDeepseek    = "deepseek"
+	PlatformMiniMax     = "minimax"
 	PlatformComposite   = "composite"
 )
 

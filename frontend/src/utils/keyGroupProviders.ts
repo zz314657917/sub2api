@@ -11,6 +11,7 @@ const PROVIDER_BY_PLATFORM: Partial<Record<GroupPlatform, KeyGroupProvider>> = {
   kimi: 'domestic',
   zhipu: 'domestic',
   deepseek: 'domestic',
+  minimax: 'domestic',
   gemini: 'other',
   grok: 'other',
   antigravity: 'other'

@@ -65,7 +65,15 @@
             <p class="input-hint">{{ t(`admin.accounts.cnProviders.apiProtocol.${cnProtocolDescriptionKey}Desc`) }}</p>
           </div>
         </div>
-        <div>
+        <div v-if="account?.platform === 'minimax' && editApiProtocol === 'adaptive'" class="space-y-3">
+          <div v-for="(label, protocol) in cnProtocolLabels" :key="protocol">
+            <label class="input-label">{{ t(`admin.accounts.cnProviders.apiProtocol.${label}`) }} · {{ t('admin.accounts.baseUrl') }}
+              <input v-model="adaptiveUrls[protocol]" type="text" class="input" :data-testid="`adaptive-url-${protocol}`" :placeholder="defaultCNBaseUrl('minimax', editAccountMode, protocol)" />
+            </label>
+            <CnBaseUrlPresets platform="minimax" :mode="editAccountMode" :protocol="protocol" :current-url="adaptiveUrls[protocol]" @select="adaptiveUrls[protocol] = $event.url" />
+          </div>
+        </div>
+        <div v-else>
           <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
           <input
             v-model="editBaseUrl"
@@ -2713,7 +2721,7 @@ import AccountTimeAvailabilityWindow from '@/components/account/AccountTimeAvail
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import ShareDisplayCard from '@/components/account/ShareDisplayCard.vue'
 import CnBaseUrlPresets from '@/components/account/CnBaseUrlPresets.vue'
-import { isAPIMartBillingURL, writeAPIMartVideoMultiplier, applyInterceptWarmup, defaultCNBaseUrl, defaultOpenAIEndpoints, hasExplicitV2BaseURL, normalizeOpenAIEndpointCapabilities, readOpenAIEndpointCapabilities, writeOpenAIEndpointCapabilities, type CnAccountMode, type CnApiProtocol } from '@/components/account/credentialsBuilder'
+import { isAPIMartBillingURL, writeAPIMartVideoMultiplier, applyInterceptWarmup, adaptiveCredentials, cnProtocolLabels, minimaxAdaptiveUrls, isCNPlatform as isCNProviderPlatform, type CnProviderPlatform, defaultCNBaseUrl, defaultOpenAIEndpoints, hasExplicitV2BaseURL, normalizeOpenAIEndpointCapabilities, readOpenAIEndpointCapabilities, writeOpenAIEndpointCapabilities, type CnAccountMode, type CnApiProtocol } from '@/components/account/credentialsBuilder'
 import { formatDateTime, formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import { normalizeTimeInputValue } from '@/utils/peak-rate'
@@ -2784,25 +2792,27 @@ const editBaseUrl = ref('https://api.anthropic.com')
 const editApiKey = ref('')
 const editAccountMode = ref<CnAccountMode>('payg')
 const editApiProtocol = ref<CnApiProtocol>('chat_completions')
-const isCNApiKeyAccount = computed(() => props.account?.type === 'apikey' && (props.account.platform === 'kimi' || props.account.platform === 'zhipu' || props.account.platform === 'deepseek'))
+const isCNApiKeyAccount = computed(() => props.account?.type === 'apikey' && (isCNProviderPlatform(props.account.platform)))
 const groupSelectorPlatform = computed<GroupPlatform | undefined>(() => {
   const platform = props.account?.platform
-  return platform === 'anthropic' || platform === 'openai' || platform === 'gemini' || platform === 'antigravity' || platform === 'grok'
+  return platform === 'anthropic' || platform === 'openai' || platform === 'gemini' || platform === 'antigravity' || platform === 'grok' || platform === 'minimax'
     ? platform
     : undefined
 })
-const cnPresetPlatform = computed<'kimi' | 'zhipu' | 'deepseek'>(() => isCNApiKeyAccount.value ? props.account!.platform as 'kimi' | 'zhipu' | 'deepseek' : 'kimi')
+const cnPresetPlatform = computed<CnProviderPlatform>(() => isCNApiKeyAccount.value ? props.account!.platform as CnProviderPlatform : 'kimi')
 const cnAccountModeOptions = computed(() => [
   { value: 'payg' as const, labelKey: 'payg' },
   ...(props.account?.platform === 'deepseek' ? [] : [{ value: 'coding' as const, labelKey: 'coding' }])
 ])
+const adaptiveUrls = ref(minimaxAdaptiveUrls())
 const cnProtocolOptions = computed(() => [
+  ...(props.account?.platform === 'minimax' ? [{ value: 'adaptive' as const, labelKey: 'adaptive' }] : []),
   { value: 'chat_completions' as const, labelKey: 'chatCompletions' },
   { value: 'anthropic' as const, labelKey: 'anthropic' },
-  ...(props.account?.platform === 'deepseek' ? [{ value: 'responses' as const, labelKey: 'responses' }] : [])
+  ...(props.account?.platform === 'deepseek' || props.account?.platform === 'minimax' ? [{ value: 'responses' as const, labelKey: 'responses' }] : [])
 ])
 const cnProtocolDescriptionKey = computed(() => cnProtocolOptions.value.find(option => option.value === editApiProtocol.value)?.labelKey || 'chatCompletions')
-const cnActiveClass = computed(() => props.account?.platform === 'kimi' ? 'border-pink-500 bg-pink-50 dark:bg-pink-900/20' : props.account?.platform === 'zhipu' ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20' : 'border-teal-500 bg-teal-50 dark:bg-teal-900/20')
+const cnActiveClass = computed(() => props.account?.platform === 'kimi' ? 'border-pink-500 bg-pink-50 dark:bg-pink-900/20' : props.account?.platform === 'zhipu' ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20' : props.account?.platform === 'minimax' ? 'border-rose-500 bg-rose-50 dark:bg-rose-900/20' : 'border-teal-500 bg-teal-50 dark:bg-teal-900/20')
 const editBaseUrlPlaceholder = computed(() =>
   props.account?.platform === 'antigravity' ? 'https://cloudcode-pa.googleapis.com' : defaultBaseUrl.value
 )
@@ -2816,6 +2826,10 @@ function onCnPresetSelect(preset: { mode: CnAccountMode; protocol: CnApiProtocol
 
 watch([editAccountMode, editApiProtocol], ([mode, protocol], [previousMode, previousProtocol]) => {
   if (!isCNApiKeyAccount.value || !props.account) return
+  if (props.account.platform === 'minimax' && previousProtocol === 'adaptive' && protocol !== 'adaptive') {
+    editBaseUrl.value = adaptiveUrls.value[protocol]
+    return
+  }
   const previousDefault = defaultCNBaseUrl(props.account.platform, previousMode, previousProtocol)
   if (!editBaseUrl.value || editBaseUrl.value === previousDefault) {
     editBaseUrl.value = defaultCNBaseUrl(props.account.platform, mode, protocol)
@@ -3475,11 +3489,13 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   form.expires_at = newAccount.expires_at ?? null
   const credentials = newAccount.credentials as Record<string, unknown> | undefined
 
-  if (newAccount.platform === 'kimi' || newAccount.platform === 'zhipu' || newAccount.platform === 'deepseek') {
+  if (isCNProviderPlatform(newAccount.platform)) {
     const storedMode = (credentials?.account_mode as string) === 'coding' ? 'coding' : 'payg'
     editAccountMode.value = newAccount.platform === 'deepseek' ? 'payg' : storedMode
     const storedProtocol = credentials?.api_protocol
-    editApiProtocol.value = newAccount.platform === 'deepseek' && (storedProtocol === 'responses' || storedProtocol === 'anthropic')
+    adaptiveUrls.value = minimaxAdaptiveUrls(credentials ?? {})
+    editApiProtocol.value = newAccount.platform === 'minimax' && storedProtocol === 'adaptive' ? 'adaptive'
+      : (newAccount.platform === 'deepseek' || newAccount.platform === 'minimax') && (storedProtocol === 'responses' || storedProtocol === 'anthropic')
       ? storedProtocol
       : storedProtocol === 'anthropic' ? 'anthropic' : 'chat_completions'
   } else {
@@ -3799,7 +3815,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
         ? 'https://api.openai.com'
         : newAccount.platform === 'gemini'
           ? 'https://generativelanguage.googleapis.com'
-          : newAccount.platform === 'kimi' || newAccount.platform === 'zhipu' || newAccount.platform === 'deepseek'
+          : isCNProviderPlatform(newAccount.platform)
             ? defaultCNBaseUrl(newAccount.platform, editAccountMode.value, editApiProtocol.value)
           : 'https://api.anthropic.com'
     editBaseUrl.value = newAccount.platform === 'grok' ? defaultBaseUrl.value : platformDefaultUrl
@@ -4350,6 +4366,10 @@ const handleSubmit = async () => {
       if (isCNApiKeyAccount.value) {
         newCredentials.account_mode = editAccountMode.value
         newCredentials.api_protocol = editApiProtocol.value
+        if (props.account.platform === 'minimax') {
+          if (editApiProtocol.value === 'adaptive') Object.assign(newCredentials, adaptiveCredentials(adaptiveUrls.value))
+          else delete newCredentials.api_base_urls
+        }
       }
 
       // Handle API key

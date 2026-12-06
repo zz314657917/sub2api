@@ -101,6 +101,9 @@ func ModelCapabilitiesForPlatform(platform, modelID string) []string {
 }
 
 func defaultCatalogModelIDs(platform string) []string {
+	if platform == PlatformMiniMax {
+		return MiniMaxDefaultModels()
+	}
 	switch strings.TrimSpace(platform) {
 	case PlatformOpenAI:
 		out := make([]string, 0, len(openai.DefaultModels))

@@ -59,6 +59,9 @@ func (s *AccountTestService) testCNProviderAnthropicConnection(c *gin.Context, a
 		return s.sendErrorAndEnd(c, hint)
 	}
 	apiURL := strings.TrimRight(baseURL, "/") + "/v1/messages"
+	if account.IsMiniMax() {
+		apiURL = buildOpenAIEndpointURL(baseURL, "/v1/messages")
+	}
 
 	c.Writer.Header().Set("Content-Type", "text/event-stream")
 	c.Writer.Header().Set("Cache-Control", "no-cache")
@@ -117,7 +120,7 @@ func (s *AccountTestService) testCNProviderResponsesConnection(c *gin.Context, a
 	if authToken == "" {
 		return s.sendErrorAndEnd(c, "No API key available")
 	}
-	baseURL, err := s.validateUpstreamBaseURL(account.GetOpenAIBaseURL())
+	baseURL, err := s.validateUpstreamBaseURL(account.responsesBaseURL())
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid base URL: %s", err.Error()))
 	}

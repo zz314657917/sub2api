@@ -170,7 +170,8 @@ func isCompositeRouteTargetPlatform(platform string) bool {
 		PlatformGrok,
 		PlatformKimi,
 		PlatformZhipu,
-		PlatformDeepseek:
+		PlatformDeepseek,
+		PlatformMiniMax:
 		return true
 	default:
 		return false

@@ -1571,6 +1571,8 @@ const qualityTargetLabel = (target: string) => {
       return 'Gemini'
     case 'grok':
       return 'Grok'
+    case 'minimax':
+      return 'MiniMax'
     default:
       return target
   }

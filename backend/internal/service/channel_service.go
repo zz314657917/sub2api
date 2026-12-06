@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/tidwall/gjson"
@@ -348,12 +349,15 @@ func populateChannelCache(channels []Channel, groupPlatforms map[int64]string) *
 // isPlatformPricingMatch 判断定价条目的平台是否匹配分组平台。
 // 各平台（antigravity / anthropic / gemini / openai）严格独立，不跨平台匹配。
 func isPlatformPricingMatch(groupPlatform, pricingPlatform string) bool {
-	return groupPlatform == pricingPlatform
+	return groupPlatform == pricingPlatform || (groupPlatform == PlatformComposite && pricingPlatform == PlatformMiniMax)
 }
 
 // matchingPlatforms 返回分组平台对应的可匹配平台列表。
 // 各平台严格独立，只返回自身。
 func matchingPlatforms(groupPlatform string) []string {
+	if groupPlatform == PlatformComposite {
+		return []string{PlatformComposite, PlatformMiniMax}
+	}
 	return []string{groupPlatform}
 }
 func (s *ChannelService) invalidateCache() {
@@ -402,36 +406,30 @@ func lookupPricingAcrossPlatforms(cache *channelCache, groupID int64, groupPlatf
 		return nil
 	}
 	modelLower = normalizeChannelPricingModelName(modelLower)
-	for _, p := range matchingPlatforms(groupPlatform) {
-		key := channelModelKey{groupID: groupID, platform: p, model: modelLower}
-		if pricing, ok := cache.pricingByGroupModel[key]; ok {
-			return pricing
-		}
+	platform := channelLookupPlatform(groupPlatform, modelLower)
+	key := channelModelKey{groupID: groupID, platform: platform, model: modelLower}
+	if pricing := cache.pricingByGroupModel[key]; pricing != nil {
+		return pricing
 	}
-	// 精确查找全部失败，依次尝试通配符匹配
-	for _, p := range matchingPlatforms(groupPlatform) {
-		if pricing := cache.matchWildcard(groupID, p, modelLower); pricing != nil {
-			return pricing
-		}
-	}
-	return nil
+	return cache.matchWildcard(groupID, platform, modelLower)
 }
 
 // lookupMappingAcrossPlatforms 在分组平台内查找模型映射。
 // 逻辑与 lookupPricingAcrossPlatforms 相同：先精确查找，再通配符。
 func lookupMappingAcrossPlatforms(cache *channelCache, groupID int64, groupPlatform, modelLower string) string {
-	for _, p := range matchingPlatforms(groupPlatform) {
-		key := channelModelKey{groupID: groupID, platform: p, model: modelLower}
-		if mapped, ok := cache.mappingByGroupModel[key]; ok {
-			return mapped
-		}
+	platform := channelLookupPlatform(groupPlatform, modelLower)
+	key := channelModelKey{groupID: groupID, platform: platform, model: modelLower}
+	if mapped, ok := cache.mappingByGroupModel[key]; ok {
+		return mapped
 	}
-	for _, p := range matchingPlatforms(groupPlatform) {
-		if mapped := cache.matchWildcardMapping(groupID, p, modelLower); mapped != "" {
-			return mapped
-		}
+	return cache.matchWildcardMapping(groupID, platform, modelLower)
+}
+
+func channelLookupPlatform(groupPlatform, model string) string {
+	if groupPlatform == PlatformComposite && IsMiniMaxModel(model) {
+		return PlatformMiniMax
 	}
-	return ""
+	return groupPlatform
 }
 
 // GetChannelForGroup 获取分组关联的渠道（热路径 O(1)）
@@ -476,10 +474,14 @@ func (s *ChannelService) lookupGroupChannel(ctx context.Context, groupID int64) 
 	if !ok || !ch.IsActive() {
 		return nil, nil
 	}
+	platform := cache.groupPlatform[groupID]
+	if route, ok := ctx.Value(ctxkey.Group).(*Group); ok && route != nil && route.ID == groupID && platform == PlatformComposite && route.Platform == PlatformMiniMax {
+		platform = PlatformMiniMax
+	}
 	return &channelLookup{
 		cache:    cache,
 		channel:  ch,
-		platform: cache.groupPlatform[groupID],
+		platform: platform,
 	}, nil
 }
 

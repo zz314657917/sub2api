@@ -117,6 +117,7 @@ export default {
         kimi: 'Kimi',
         zhipu: 'Zhipu GLM',
         deepseek: 'DeepSeek',
+        minimax: 'MiniMax',
       },
       cnProviders: {
         accountMode: {
@@ -127,6 +128,8 @@ export default {
           codingDesc: 'Subscription coding package, rate-limited by 5-hour / weekly rolling usage windows.',
         },
         apiProtocol: {
+          adaptive: 'Adaptive',
+          adaptiveDesc: 'Use the native endpoint for each incoming protocol.',
           title: 'API Protocol',
           chatCompletions: 'Chat Completions',
           chatCompletionsDesc: 'Standard OpenAI-compatible endpoint; requests in other formats are converted.',

@@ -55,6 +55,10 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 	account *Account,
 	body []byte,
 ) (*OpenAIForwardResult, error) {
+	return s.forwardViaChatCompletions(ctx, c, account, body, false, "")
+}
+
+func (s *OpenAIGatewayService) forwardViaChatCompletions(ctx context.Context, c *gin.Context, account *Account, body []byte, messagesClient bool, defaultMappedModel string) (*OpenAIForwardResult, error) {
 	startTime := time.Now()
 	SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")
 
@@ -105,7 +109,7 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 		return nil, fmt.Errorf("convert responses to chat completions: %w", err)
 	}
 
-	billingModel := resolveOpenAITextForwardModel(account, originalModel, "")
+	billingModel := resolveOpenAITextForwardModel(account, originalModel, defaultMappedModel)
 	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
 	// Authorize the same value that is assigned to chatReq.Model below.
 	if err := validateOpenAIPassthroughModel(account, upstreamModel); err != nil {
@@ -247,9 +251,9 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 	}
 
 	if clientStream {
-		return s.streamChatCompletionsAsResponses(c, resp, originalModel, customTools, toolSearch, namespaceTools, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+		return s.streamChatCompletionsAsResponses(c, resp, originalModel, customTools, toolSearch, namespaceTools, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime, messagesClient)
 	}
-	return s.bufferChatCompletionsAsResponses(c, resp, originalModel, customTools, toolSearch, namespaceTools, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+	return s.bufferChatCompletionsAsResponses(c, resp, originalModel, customTools, toolSearch, namespaceTools, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime, messagesClient)
 }
 
 const deepSeekChatReasoningPlaceholderText = " "
@@ -303,6 +307,7 @@ func (s *OpenAIGatewayService) bufferChatCompletionsAsResponses(
 	reasoningEffort *string,
 	serviceTier *string,
 	startTime time.Time,
+	messagesClient bool,
 ) (*OpenAIForwardResult, error) {
 	requestID := resp.Header.Get("x-request-id")
 	respBody, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
@@ -342,7 +347,11 @@ func (s *OpenAIGatewayService) bufferChatCompletionsAsResponses(
 	if s.responseHeaderFilter != nil {
 		responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 	}
-	c.JSON(http.StatusOK, responsesResp)
+	if messagesClient {
+		c.JSON(http.StatusOK, apicompat.ResponsesToAnthropic(responsesResp, originalModel))
+	} else {
+		c.JSON(http.StatusOK, responsesResp)
+	}
 
 	return &OpenAIForwardResult{
 		APIMartRequestID:              resp.Header.Get("X-Oneapi-Request-Id"),
@@ -372,6 +381,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 	reasoningEffort *string,
 	serviceTier *string,
 	startTime time.Time,
+	messagesClient bool,
 ) (*OpenAIForwardResult, error) {
 	requestID := resp.Header.Get("x-request-id")
 	observer := upstreamResponseModelObserverFromContext(c)
@@ -403,12 +413,30 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 	clientDisconnected := false
 	sawDone := false
 
+	var anthropic *apicompat.ResponsesEventToAnthropicState
+	if messagesClient {
+		anthropic = apicompat.NewResponsesEventToAnthropicState()
+		anthropic.Model = originalModel
+	}
 	writeEvents := func(events []apicompat.ResponsesStreamEvent) {
 		if clientDisconnected || len(events) == 0 {
 			return
 		}
 		writeStreamHeaders()
 		for _, event := range events {
+			if anthropic != nil {
+				for _, message := range apicompat.ResponsesEventToAnthropicEvents(&event, anthropic) {
+					sse, err := apicompat.ResponsesAnthropicEventToSSE(message)
+					if err != nil {
+						continue
+					}
+					if _, err = fmt.Fprint(c.Writer, sse); err != nil {
+						clientDisconnected = true
+						return
+					}
+				}
+				continue
+			}
 			sse, err := apicompat.ResponsesEventToSSE(event)
 			if err != nil {
 				logger.L().Warn("openai responses chat fallback: failed to marshal stream event",
@@ -513,7 +541,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 		}, fmt.Errorf("invalid tool call arguments from upstream: %w", err)
 	}
 	writeEvents(apicompat.FinalizeChatCompletionsResponsesStream(state))
-	if !clientDisconnected {
+	if !clientDisconnected && !messagesClient {
 		writeStreamHeaders()
 		if _, err := fmt.Fprint(c.Writer, "data: [DONE]\n\n"); err != nil {
 			clientDisconnected = true

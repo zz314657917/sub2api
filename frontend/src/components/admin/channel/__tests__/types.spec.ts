@@ -83,6 +83,7 @@ describe('CN provider channel colors', () => {
     ['kimi', 'pink'],
     ['zhipu', 'indigo'],
     ['deepseek', 'teal'],
+    ['minimax', 'rose'],
   ])('uses the %s channel palette', (platform, color) => {
     expect(getPlatformTagClass(platform)).toContain(color)
     expect(getPlatformTextClass(platform)).toContain(color)

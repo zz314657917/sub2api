@@ -80,9 +80,6 @@ func validateCheckMode(provider, checkMode string) error {
 	default:
 		return ErrChannelMonitorInvalidCheckMode
 	}
-	if monitorCheckModeUsesQuota(checkMode) && provider == MonitorProviderMiniMax {
-		return ErrChannelMonitorInvalidCheckMode
-	}
 	if checkMode != MonitorCheckModeQuota && !providerSupportsProbe(provider) {
 		return ErrChannelMonitorInvalidCheckMode
 	}
@@ -214,7 +211,7 @@ func normalizeMonitorPrimaryModel(provider, checkMode, model string) string {
 // 其余→AccountUsageService）。在创建/更新期拦截注定运行期永久 error 的组合：
 //   - coding：本地仅 kimi/zhipu 有数据源，显式 base_url 必须为官方域名
 //   - payg（含缺省 account_mode）：仅 kimi/deepseek 有公开余额端点
-//   - minimax：本地没有对应账号平台，只允许探活
+//   - minimax：仅官方 Coding API Key 可作为配额数据源
 //   - anthropic：OAuth / Setup Token（API-Key 型无 usage 通道，永久 error）
 //   - openai：OAuth（API-Key 型无 usage 通道）
 //   - gemini/grok/antigravity：本地统计/值通道降级，不会永久 error，放行
@@ -224,7 +221,10 @@ func monitorAccountQuotaCapability(account *Account) error {
 	}
 	switch account.Platform {
 	case MonitorProviderMiniMax:
-		return ErrChannelMonitorAccountNotSupportable
+		if cnCodingPlanProvider(account) != PlatformMiniMax {
+			return ErrChannelMonitorAccountNotSupportable
+		}
+		return nil
 	case PlatformKimi, PlatformZhipu, PlatformDeepseek:
 		if cnAccountIsCodingPlan(account) {
 			if p := cnCodingPlanProvider(account); p != PlatformKimi && p != PlatformZhipu {

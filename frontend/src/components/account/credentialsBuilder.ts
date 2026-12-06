@@ -80,7 +80,30 @@ export function applyInterceptWarmup(
 }
 
 export type CnAccountMode = 'payg' | 'coding'
-export type CnApiProtocol = 'chat_completions' | 'anthropic' | 'responses'
+export type CnProviderPlatform = 'kimi' | 'zhipu' | 'deepseek' | 'minimax'
+export type CnNativeProtocol = 'chat_completions' | 'anthropic' | 'responses'
+export type CnApiProtocol = CnNativeProtocol | 'adaptive'
+export const cnProtocolLabels = { chat_completions: 'chatCompletions', anthropic: 'anthropic', responses: 'responses' } as const
+
+export function isCNPlatform(platform: string): platform is CnProviderPlatform {
+  return Object.prototype.hasOwnProperty.call(CN_BASE_URL_PRESETS, platform)
+}
+
+export function minimaxAdaptiveUrls(credentials: Record<string, unknown> = {}) {
+  const stored = credentials.api_base_urls as Partial<Record<CnNativeProtocol, unknown>> | null
+  const endpoint = (protocol: CnNativeProtocol) => {
+    const raw = stored?.[protocol]
+    if (typeof raw === 'string' && raw.trim()) return raw.trim()
+    if (protocol === 'chat_completions' && typeof credentials.base_url === 'string' && credentials.base_url.trim()) return credentials.base_url.trim()
+    return defaultCNBaseUrl('minimax', 'payg', protocol)
+  }
+  return { chat_completions: endpoint('chat_completions'), anthropic: endpoint('anthropic'), responses: endpoint('responses') }
+}
+
+export function adaptiveCredentials(urls: Record<CnNativeProtocol, string>) {
+  const normalized = minimaxAdaptiveUrls({ api_base_urls: urls })
+  return { base_url: normalized.chat_completions, api_base_urls: normalized }
+}
 
 export interface CnBaseUrlPreset {
   mode: CnAccountMode
@@ -89,7 +112,7 @@ export interface CnBaseUrlPreset {
   url: string
 }
 
-export const CN_BASE_URL_PRESETS: Record<'kimi' | 'zhipu' | 'deepseek', CnBaseUrlPreset[]> = {
+export const CN_BASE_URL_PRESETS: Record<CnProviderPlatform, CnBaseUrlPreset[]> = {
   kimi: [
     { mode: 'payg', protocol: 'chat_completions', label: 'Moonshot', url: 'https://api.moonshot.cn/v1' },
     { mode: 'payg', protocol: 'anthropic', label: 'Moonshot Anthropic', url: 'https://api.moonshot.cn/anthropic' },
@@ -101,6 +124,20 @@ export const CN_BASE_URL_PRESETS: Record<'kimi' | 'zhipu' | 'deepseek', CnBaseUr
     { mode: 'payg', protocol: 'anthropic', label: 'GLM Anthropic', url: 'https://open.bigmodel.cn/api/anthropic' },
     { mode: 'coding', protocol: 'chat_completions', label: 'GLM Coding', url: 'https://open.bigmodel.cn/api/coding/paas/v4' },
     { mode: 'coding', protocol: 'anthropic', label: 'GLM Coding Anthropic', url: 'https://open.bigmodel.cn/api/anthropic' }
+  ],
+  minimax: [
+    { mode: 'payg', protocol: 'chat_completions', label: 'MiniMax CN', url: 'https://api.minimaxi.com/v1' },
+    { mode: 'payg', protocol: 'anthropic', label: 'MiniMax CN Anthropic', url: 'https://api.minimaxi.com/anthropic' },
+    { mode: 'payg', protocol: 'responses', label: 'MiniMax CN Responses', url: 'https://api.minimaxi.com/v1' },
+    { mode: 'payg', protocol: 'chat_completions', label: 'MiniMax Intl', url: 'https://api.minimax.io/v1' },
+    { mode: 'payg', protocol: 'anthropic', label: 'MiniMax Intl Anthropic', url: 'https://api.minimax.io/anthropic' },
+    { mode: 'payg', protocol: 'responses', label: 'MiniMax Intl Responses', url: 'https://api.minimax.io/v1' },
+    { mode: 'coding', protocol: 'chat_completions', label: 'MiniMax Coding CN', url: 'https://api.minimaxi.com/v1' },
+    { mode: 'coding', protocol: 'anthropic', label: 'MiniMax Coding CN Anthropic', url: 'https://api.minimaxi.com/anthropic' },
+    { mode: 'coding', protocol: 'responses', label: 'MiniMax Coding CN Responses', url: 'https://api.minimaxi.com/v1' },
+    { mode: 'coding', protocol: 'chat_completions', label: 'MiniMax Coding Intl', url: 'https://api.minimax.io/v1' },
+    { mode: 'coding', protocol: 'anthropic', label: 'MiniMax Coding Intl Anthropic', url: 'https://api.minimax.io/anthropic' },
+    { mode: 'coding', protocol: 'responses', label: 'MiniMax Coding Intl Responses', url: 'https://api.minimax.io/v1' }
   ],
   deepseek: [
     { mode: 'payg', protocol: 'chat_completions', label: 'DeepSeek', url: 'https://api.deepseek.com' },
@@ -115,11 +152,29 @@ export function defaultCNBaseUrl(
   protocol: CnApiProtocol = 'chat_completions'
 ): string {
   return CN_BASE_URL_PRESETS[platform as keyof typeof CN_BASE_URL_PRESETS]
-    ?.find(candidate => candidate.mode === mode && candidate.protocol === protocol)?.url ?? ''
+    ?.find(candidate => candidate.mode === mode && candidate.protocol === (protocol === 'adaptive' ? 'chat_completions' : protocol))?.url ?? ''
+}
+
+export function isOfficialMiniMaxCodingAccount(type: string, credentials?: Record<string, unknown> | null): boolean {
+  if (type !== 'apikey' || credentials?.account_mode !== 'coding') return false
+  const urls: unknown[] = [credentials.base_url]
+  if (credentials.api_protocol === 'adaptive') {
+    const native = credentials.api_base_urls as Partial<Record<CnNativeProtocol, unknown>> | undefined
+    urls.push(native?.chat_completions, native?.anthropic, native?.responses)
+  }
+  return urls.every(raw => {
+    if (raw == null || raw === '') return true
+    if (typeof raw !== 'string') return false
+    try {
+      const url = new URL(raw)
+      return url.protocol === 'https:' && !url.port && !url.username && !url.password &&
+        ['api.minimaxi.com', 'api.minimax.io', 'api.minimax.com'].includes(url.hostname)
+    } catch { return false }
+  })
 }
 
 export function cnQuotaCellVisible(platform: string, accountMode: string): boolean {
-  return (platform === 'kimi' || platform === 'zhipu') && accountMode === 'coding'
+  return (platform === 'kimi' || platform === 'zhipu' || platform === 'minimax') && accountMode === 'coding'
 }
 
 export function cnBalanceCellVisible(platform: string, accountMode: string): boolean {

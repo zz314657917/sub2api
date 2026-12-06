@@ -8,6 +8,7 @@ describe('getKeyGroupProvider', () => {
     expect(getKeyGroupProvider('openai')).toBe('openai')
     expect(getKeyGroupProvider('kimi')).toBe('domestic')
     expect(getKeyGroupProvider('zhipu')).toBe('domestic')
+    expect(getKeyGroupProvider('minimax')).toBe('domestic')
     expect(getKeyGroupProvider('deepseek')).toBe('domestic')
     expect(getKeyGroupProvider('gemini')).toBe('other')
     expect(getKeyGroupProvider('grok')).toBe('other')

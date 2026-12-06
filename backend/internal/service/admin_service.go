@@ -2066,6 +2066,8 @@ func defaultModelsListCandidateIDs(platform string) []string {
 		return []string{"kimi-k2.6", "kimi-k2.5", "kimi-k2", "kimi-k3"}
 	case PlatformZhipu:
 		return []string{"glm-5.3", "glm-5.2", "glm-4.7", "glm-4.5-air"}
+	case PlatformMiniMax:
+		return MiniMaxDefaultModels()
 	case PlatformDeepseek:
 		return []string{"deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro", "deepseek-v4-flash"}
 	default:
@@ -3606,6 +3608,9 @@ func normalizeOpenAILongContextBillingUpdateExtra(account *Account, extra map[st
 }
 
 func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
+	if input.Platform == PlatformMiniMax && input.Type != AccountTypeAPIKey {
+		return nil, infraerrors.BadRequest("INVALID_ACCOUNT_TYPE", "MiniMax requires an API key account")
+	}
 	// 绑定分组
 	groupIDs := input.GroupIDs
 	// 如果没有指定分组,自动绑定对应平台的默认分组
@@ -3663,7 +3668,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		Status:      StatusActive,
 		Schedulable: true,
 	}
-	if err := normalizeAPIMartVideoMultiplier(account); err != nil { return nil, err }
+	if err := normalizeAPIMartVideoMultiplier(account); err != nil {
+		return nil, err
+	}
 	// 预计算固定时间重置的下次重置时间
 	if account.Extra != nil {
 		if err := ValidateQuotaResetConfig(account.Extra); err != nil {
@@ -3825,6 +3832,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if err != nil {
 		return nil, err
 	}
+	if account.IsMiniMax() && input.Type != "" && input.Type != AccountTypeAPIKey {
+		return nil, infraerrors.BadRequest("INVALID_ACCOUNT_TYPE", "MiniMax requires an API key account")
+	}
 	if account.IsShadow() {
 		if len(input.Credentials) > 0 {
 			return nil, infraerrors.BadRequest("SPARK_SHADOW_NO_CREDENTIALS", "spark shadow credentials are managed by the parent")
@@ -3952,7 +3962,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 		account.Proxy = nil // 清除关联对象，防止 GORM Save 时根据 Proxy.ID 覆盖 ProxyID
 	}
-	if err := normalizeAPIMartVideoMultiplier(account); err != nil { return nil, err }
+	if err := normalizeAPIMartVideoMultiplier(account); err != nil {
+		return nil, err
+	}
 	if !reflect.DeepEqual(previousProbeIdentity, upstreamBillingProbeIdentity(account)) && account.Extra != nil {
 		delete(account.Extra, UpstreamBillingProbeExtraKey)
 		if !isUpstreamBillingProbeAccount(account) {
@@ -4116,7 +4128,9 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 // BulkUpdateAccounts updates multiple accounts in one request.
 // It merges credentials/extra keys instead of overwriting the whole object.
 func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error) {
-	if _, ok := input.Credentials[apimartVideoMultiplierKey]; ok { return nil, infraerrors.BadRequest("APIMART_VIDEO_MULTIPLIER_SINGLE_ACCOUNT", "configure the APIMart video multiplier on an individual account") }
+	if _, ok := input.Credentials[apimartVideoMultiplierKey]; ok {
+		return nil, infraerrors.BadRequest("APIMART_VIDEO_MULTIPLIER_SINGLE_ACCOUNT", "configure the APIMart video multiplier on an individual account")
+	}
 	delete(input.Extra, UpstreamBillingProbeEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingProbeExtraKey)

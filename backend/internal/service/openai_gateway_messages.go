@@ -39,13 +39,14 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	beginUpstreamResponseModelObservation(c)
 	ClearActualOpenAIUpstreamEndpoint(c)
 	setCodexToolNameReverse(c, nil)
-	if account != nil && account.IsAnthropicProtocol() {
+	nativeMessages := account != nil && (account.IsAnthropicProtocol() || account.GetAPIProtocol() == APIProtocolAdaptive)
+	if nativeMessages {
 		SetActualOpenAIUpstreamEndpoint(c, "/v1/messages")
 	}
 	if _, err := s.prepareCodexAccountIdentitySource(ctx, c, account); err != nil {
 		return nil, err
 	}
-	if account.IsAnthropicProtocol() {
+	if nativeMessages {
 		return s.forwardAnthropicViaNativeAnthropicEndpoint(ctx, c, account, body, defaultMappedModel)
 	}
 
@@ -124,6 +125,14 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	responsesReq, err := apicompat.AnthropicToResponses(&anthropicReq)
 	if err != nil {
 		return nil, fmt.Errorf("convert anthropic to responses: %w", err)
+	}
+	if account.IsMiniMax() && account.GetAPIProtocol() == APIProtocolChatCompletions {
+		responsesReq.Stream = clientStream
+		converted, err := json.Marshal(responsesReq)
+		if err != nil {
+			return nil, err
+		}
+		return s.forwardViaChatCompletions(ctx, c, account, converted, true, defaultMappedModel)
 	}
 	reasoningEffort := extractOpenAIReasoningEffortFromFallbackCandidates(body, upstreamModel, billingModel, originalModel)
 	if reasoningEffort == nil && responsesReq.Reasoning != nil && responsesReq.Reasoning.Effort != "" {
