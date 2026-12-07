@@ -60,7 +60,7 @@
       <div ref="resultsRegion" class="results-region" :class="`layout-${layoutMode}`">
       <div v-if="loading && !items.length" class="empty-state" aria-live="polite">正在加载测试结果…</div>
       <div v-else-if="error && !items.length" class="empty-state" role="alert"><h2>无法加载测试结果</h2><p>{{ error }}</p><button type="button" @click="refresh()">重试</button></div>
-      <div v-else-if="visibleGalleryGroups.length" class="gallery" :style="{ '--group-count': visibleGalleryGroups.length }">
+      <div v-else-if="visibleGalleryGroups.length" class="gallery" ref="gallery">
         <section v-for="group in visibleGalleryGroups" :key="group.id" class="pelican-card group-row" :data-group="group.id" :aria-label="`${group.name}${group.platform ? ` · ${group.platform}` : ''}`">
           <aside class="group-heading group-meta">
             <button v-if="layoutMode === 'vertical'" type="button" class="icon-button history-count" :aria-label="`${group.name}生成历史`" title="生成历史" @click="openHistory(group, $event)"><Icon name="clock" size="sm" /></button>
@@ -362,6 +362,35 @@ const visibleGalleryGroups = computed(() => {
     })
     .filter((group): group is NonNullable<typeof group> => group !== null)
 })
+const gallery = ref<HTMLElement | null>(null)
+watch([gallery, layoutMode, visibleGalleryGroups], ([element, mode], _, onCleanup) => {
+  if (!element || mode !== 'vertical' || typeof ResizeObserver === 'undefined') return
+  const cards = Array.from(element.children) as HTMLElement[]
+  function arrange() {
+    if (!element || !cards.length) return
+    const gap = parseFloat(getComputedStyle(element).columnGap)
+    const count = Math.min(cards.length, Math.max(1, Math.floor((element.clientWidth + gap) / (280 + gap))))
+    if (element.style.getPropertyValue('--columns') !== String(count)) {
+      element.style.setProperty('--columns', String(count))
+      // Discard old column indices before measuring at the new card width.
+      cards.forEach(card => card.style.removeProperty('--column'))
+    }
+    const heights = cards.map(card => card.getBoundingClientRect().height)
+    const bottoms = Array<number>(count).fill(0)
+    cards.forEach((card, index) => {
+      const column = bottoms.indexOf(Math.min(...bottoms))
+      card.style.setProperty('--column', String(column + 1))
+      card.style.setProperty('--offset', `${bottoms[column]}px`)
+      bottoms[column] += heights[index] + gap
+    })
+  }
+  element.style.setProperty('--column-row', '1')
+  const observer = new ResizeObserver(arrange)
+  observer.observe(element)
+  cards.forEach(card => observer.observe(card))
+  arrange()
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
 const visibleGroupCount = computed(() => visibleGalleryGroups.value.length)
 const visibleResultCount = computed(() => visibleGalleryGroups.value.reduce((count, group) => count + group.entries.length, 0))
 
@@ -806,8 +835,9 @@ function focusSearch(event: KeyboardEvent): void {
 @container (max-width: 800px) {
   .layout-horizontal .gallery { grid-template-columns: minmax(0, 1fr); }
 }
-.layout-vertical .gallery { display: block; columns: 280px var(--group-count); column-gap: 14px; padding-top: 14px; }
-.layout-vertical .group-row { display: inline-block; vertical-align: top; break-inside: avoid; margin-bottom: 14px; padding: 12px; border: 1px solid var(--pelican-border); border-radius: 9px; background: var(--pelican-surface); }
+.layout-vertical .gallery { display: grid; grid-template-columns: repeat(var(--columns, 1), minmax(0, 1fr)); align-items: start; gap: 14px; padding-top: 14px; }
+/* Share one grid row; each card's top margin stacks it below the last card in its column. */
+.layout-vertical .group-row { display: block; grid-row: var(--column-row, auto); grid-column: var(--column, 1); margin-top: var(--offset, 0px); padding: 12px; border: 1px solid var(--pelican-border); border-radius: 9px; background: var(--pelican-surface); }
 .layout-vertical .group-meta { position: relative; padding: 0 34px 0 0; }
 .layout-vertical .group-title { padding-right: 0; overflow-wrap: anywhere; }
 .layout-vertical .rail { flex-direction: column; overflow: visible; padding: 0; scroll-snap-type: none; }
