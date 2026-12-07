@@ -668,6 +668,8 @@ func TestQueryAndFinalizeRefundUsesPendingAuditDeductionAmount(t *testing.T) {
 	require.Equal(t, 1, successAudits)
 	status, err := membershipSvc.GetStatus(ctx, user.ID)
 	require.NoError(t, err)
-	require.Equal(t, MembershipTierVIP, status.CurrentTier)
-	require.Len(t, membershipRepo.revoked, 1)
+	// The refund still settles through the original rail, but VIP v2 no longer
+	// rewrites historical legacy grants or their linked subscriptions.
+	require.Equal(t, MembershipTierSVIP, status.CurrentTier)
+	require.Empty(t, membershipRepo.revoked)
 }

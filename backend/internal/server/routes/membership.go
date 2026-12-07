@@ -31,4 +31,8 @@ func RegisterMembershipRoutes(
 		adminSettings.GET("/membership", membershipHandler.GetAdminSettings)
 		adminSettings.PUT("/membership", membershipHandler.UpdateAdminSettings)
 	}
+	adminUsers := v1.Group("/admin/users/:id/membership", gin.HandlerFunc(adminAuth))
+	adminUsers.GET("", membershipHandler.GetAdminUserStatus)
+	adminUsers.POST("/grants", membershipHandler.CreateGrant)
+	adminUsers.DELETE("/grants/:grant_id", membershipHandler.RevokeGrant)
 }

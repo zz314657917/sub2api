@@ -149,9 +149,15 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			c.Set(string(ContextKeyDeferredGroupBilling), true)
 		}
 		SetAPIKeyContext(c, apiKey)
+		ctx, concurrency, err := apiKeyService.CaptureVIPRequest(c.Request.Context(), apiKey.User)
+		if err != nil {
+			abortWithGoogleError(c, 503, "Unable to determine request pricing")
+			return
+		}
+		c.Request = c.Request.WithContext(ctx)
 		c.Set(string(ContextKeyUser), AuthSubject{
 			UserID:      apiKey.User.ID,
-			Concurrency: apiKey.User.Concurrency,
+			Concurrency: concurrency,
 		})
 		c.Set(string(ContextKeyUserRole), apiKey.User.Role)
 		_ = apiKeyService.TouchLastUsed(c.Request.Context(), apiKey.ID)

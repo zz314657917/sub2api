@@ -453,9 +453,6 @@ func (s *ImageCreatorService) CreateTask(ctx context.Context, userID int64, inpu
 		return nil, err
 	}
 	maxActiveTasks := defaultImageCreatorActiveTaskLimit
-	if s.membershipService != nil {
-		maxActiveTasks = s.membershipService.ImageActiveTaskLimit(ctx, userID)
-	}
 
 	task := &ImageCreatorTask{
 		UserID:       userID,

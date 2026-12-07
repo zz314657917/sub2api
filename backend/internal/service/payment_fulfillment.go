@@ -514,11 +514,10 @@ func completedAtForNotification(o *dbent.PaymentOrder) time.Time {
 }
 
 func (s *PaymentService) recalculateMembershipBestEffort(ctx context.Context, o *dbent.PaymentOrder, reason string) {
-	if s == nil || s.membershipSvc == nil || o == nil {
+	if s == nil || s.membershipSvc == nil || o == nil || o.OrderType != payment.OrderTypeBalance || o.CompletedAt == nil {
 		return
 	}
-	periodAt := membershipRecalculationPeriodTime(o)
-	if err := s.membershipSvc.RecalculateForUserAt(ctx, o.UserID, o.ID, reason, periodAt); err != nil {
+	if err := s.membershipSvc.RecalculateVIPRecharge(ctx, o.UserID, o.ID, *o.CompletedAt); err != nil {
 		s.writeAuditLog(ctx, o.ID, "MEMBERSHIP_RECALC_FAILED", "system", map[string]any{
 			"reason": reason,
 			"error":  err.Error(),

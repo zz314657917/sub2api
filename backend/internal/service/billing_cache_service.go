@@ -148,6 +148,15 @@ func (s *BillingCacheService) SetMembershipBenefitResolver(resolver MembershipBe
 	s.membershipResolver = resolver
 }
 
+func (s *BillingCacheService) CaptureVIPRequest(ctx context.Context, user *User) (context.Context, int, error) {
+	if s != nil {
+		if m, ok := s.membershipResolver.(*MembershipService); ok {
+			return m.CaptureVIPRequest(ctx, user)
+		}
+	}
+	return ctx, user.Concurrency, nil
+}
+
 func (s *BillingCacheService) SetVoucherBalanceProvider(provider VoucherBalanceProvider) {
 	if s == nil {
 		return
@@ -740,8 +749,11 @@ func (s *BillingCacheService) checkTokenMultiplierCap(ctx context.Context, user 
 	if user == nil || group == nil {
 		return ErrBillingServiceUnavailable
 	}
-	rate := group.RateMultiplier
-	if s.userGroupRateRepo != nil {
+	rate, frozen := vipFrozenBaseRate(ctx, user.ID, group.ID, group.RateMultiplier)
+	if !frozen {
+		rate = group.RateMultiplier
+	}
+	if !frozen && s.userGroupRateRepo != nil {
 		override, err := s.userGroupRateRepo.GetByUserAndGroup(ctx, user.ID, group.ID)
 		if err != nil {
 			return ErrBillingServiceUnavailable
@@ -750,16 +762,11 @@ func (s *BillingCacheService) checkTokenMultiplierCap(ctx context.Context, user 
 			rate = *override
 		}
 	}
-	if s.membershipResolver != nil {
-		benefits, err := s.membershipResolver.GetEffectiveBenefits(ctx, user.ID)
-		if err != nil {
-			return ErrBillingServiceUnavailable
-		}
-		if benefits.RateMultiplier > 0 && (rate <= 0 || benefits.RateMultiplier < rate) {
-			rate = benefits.RateMultiplier
-		}
+	if membership, ok := s.membershipResolver.(*MembershipService); ok {
+		rate *= membership.vipFactor(ctx, user.ID, group.ID, vipIsVideoGroup(group))
 	}
-	rate *= group.PeakMultiplierAt(time.Now())
+	at := vipPricingAt(ctx)
+	rate *= group.PeakMultiplierAt(at)
 	if rate > key.TokenMultiplierCap {
 		return infraerrors.Forbidden("API_KEY_TOKEN_MULTIPLIER_EXCEEDED", fmt.Sprintf("Token 倍率 %.8gx 超过密钥上限 %.8gx，请求已拒绝", rate, key.TokenMultiplierCap))
 	}

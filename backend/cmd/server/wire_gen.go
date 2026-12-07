@@ -336,7 +336,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	cafeRoomOrderService := service.NewCafeRoomOrderService(client, paymentService, groupBuyService, settingService)
 	cafeHandler := handler.NewCafeHandler(cafePublicService, cafeRoomOrderService)
 	paymentWebhookHandler := handler.NewPaymentWebhookHandler(paymentService, registry)
-	membershipHandler := handler.NewMembershipHandler(membershipService)
+	membershipHandler := handler.NewMembershipHandler(membershipService, userService, apiKeyService)
 	availableChannelHandler := handler.NewAvailableChannelHandler(channelService, apiKeyService, settingService)
 	imageTaskStore := repository.NewImageTaskStore(redisClient)
 	imageTaskService := service.ProvideImageTaskService(imageTaskStore, imageStorageSettingService)

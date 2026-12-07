@@ -8391,9 +8391,6 @@ func (s *OpenAIGatewayService) openAIUsageMultipliers(ctx context.Context, apiKe
 	if apiKey.GroupID != nil && apiKey.Group != nil {
 		base = s.getUserGroupRateMultiplier(ctx, user.ID, *apiKey.GroupID, apiKey.Group.RateMultiplier)
 	}
-	if s.membershipService != nil {
-		base = s.membershipService.ApplyRateMultiplier(ctx, user.ID, base)
-	}
 	token, image = computePeakAwareMultipliers(apiKey, base, requestPricingTime(ctx))
 	return token, base, image
 }
@@ -8534,6 +8531,19 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 			).Warn("openai_usage.pricing_missing_record_zero_cost", zap.Error(err))
 			cost = &CostBreakdown{BillingMode: string(BillingModeToken)}
 		}
+	}
+	video := input.seedanceQuote != nil || input.seedanceTokenBilling || vipIsVideoGroup(apiKey.Group)
+	vip := s.membershipService.vipUsage(ctx, user, apiKey, video || result.ImageProcurementOnly || input.CyberBlocked)
+	if vip != nil {
+		vip.Points = cost.ActualCost
+		vip.BeforeVIPRate = usageRateMultiplier(cost.BillingMode, result.ImageCount, multiplier, perRequestMultiplier, imageMultiplier)
+		factor := s.membershipService.vipFactor(ctx, user.ID, valueOrZero(apiKey.GroupID), video)
+		if cost.vipPreflightBefore != nil {
+			vip.Points = *cost.vipPreflightBefore
+		} else {
+			cost.ActualCost *= factor
+		}
+		multiplier, perRequestMultiplier, imageMultiplier = multiplier*factor, perRequestMultiplier*factor, imageMultiplier*factor
 	}
 	prepaidBalanceCost := input.PrepaidBalanceCost
 	if IsStudioBridgeGatewayContext(ctx) && cost != nil && cost.ActualCost > 0 {
@@ -8702,6 +8712,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		RequireBalanceCheck:          input.RequireBalanceCheck,
 		Platform:                     quotaPlatform,
 		APIMartSettlement:            s.apimartUsageIntent(ctx, input, billingModels, cost, usageLog.RateMultiplier),
+		VIPUsage:                     vip,
 	}
 	owned, err := persistUsageLogForBilling(ctx, s.usageLogRepo, usageLog, requestID, billingParams)
 	if err != nil {
@@ -8757,6 +8768,9 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 }
 
 func (s *OpenAIGatewayService) getUserGroupRateMultiplier(ctx context.Context, userID, groupID int64, groupDefaultMultiplier float64) float64 {
+	if rate, ok := vipFrozenBaseRate(ctx, userID, groupID, groupDefaultMultiplier); ok {
+		return rate
+	}
 	if s == nil {
 		return groupDefaultMultiplier
 	}
@@ -8771,7 +8785,7 @@ func (s *OpenAIGatewayService) getUserGroupRateMultiplier(ctx context.Context, u
 func (s *OpenAIGatewayService) ResolveUserGroupRateMultiplier(ctx context.Context, userID, groupID int64, groupDefaultMultiplier float64) float64 {
 	multiplier := s.getUserGroupRateMultiplier(ctx, userID, groupID, groupDefaultMultiplier)
 	if s.membershipService != nil {
-		multiplier = s.membershipService.ApplyRateMultiplier(ctx, userID, multiplier)
+		multiplier *= s.membershipService.vipFactor(ctx, userID, groupID, false)
 	}
 	return multiplier
 }
@@ -8816,18 +8830,7 @@ func (s *OpenAIGatewayService) EstimateOpenAIImagesCost(ctx context.Context, api
 		return nil, "", errors.New("openai images billing model is empty")
 	}
 
-	multiplier := 1.0
-	if s.cfg != nil {
-		multiplier = s.cfg.Default.RateMultiplier
-	}
-	resolver := s.userGroupRateResolver
-	if resolver == nil {
-		resolver = newUserGroupRateResolver(nil, nil, resolveUserGroupRateCacheTTL(s.cfg), nil, "service.openai_gateway")
-	}
-	multiplier = resolver.Resolve(ctx, user.ID, *apiKey.GroupID, apiKey.Group.RateMultiplier)
-	if s.membershipService != nil {
-		multiplier = s.membershipService.ApplyRateMultiplier(ctx, user.ID, multiplier)
-	}
+	multiplier := s.getUserGroupRateMultiplier(ctx, user.ID, *apiKey.GroupID, apiKey.Group.RateMultiplier)
 	imageMultiplier := resolveImageRateMultiplier(apiKey, multiplier)
 	candidates := usageBillingModelCandidates(billingModel, channelMappedModel, requestModel)
 	imageMultiplier = apimartImageUsageMultiplierForModels(account, candidates, imageMultiplier)
@@ -8849,6 +8852,10 @@ func (s *OpenAIGatewayService) EstimateOpenAIImagesCost(ctx context.Context, api
 	cost := s.calculateOpenAIImageCost(ctx, firstUsageBillingModel(candidates), apiKey, result, imageMultiplier)
 	if cost == nil {
 		return nil, billingModel, errors.New("openai images cost estimate is unavailable")
+	}
+	if s.membershipService.vipUsage(ctx, user, apiKey, false) != nil {
+		cost.vipPreflightBefore = vipPtr(cost.ActualCost)
+		cost.ActualCost *= s.membershipService.vipFactor(ctx, user.ID, *apiKey.GroupID, vipIsVideoGroup(apiKey.Group))
 	}
 	return cost, billingModel, nil
 }

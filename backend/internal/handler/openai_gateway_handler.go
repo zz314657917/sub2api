@@ -290,7 +290,7 @@ func usageRecordContext(parent context.Context, base context.Context) context.Co
 	if studioBridgeGateway, _ := parent.Value(ctxkey.StudioBridgeGateway).(bool); studioBridgeGateway {
 		base = context.WithValue(base, ctxkey.StudioBridgeGateway, true)
 	}
-	return ip.CopyUsageRiskSource(parent, base)
+	return service.CopyVIPRequestSnapshot(parent, ip.CopyUsageRiskSource(parent, base))
 }
 
 func wrapUsageRecordTaskContext(parent context.Context, task service.UsageRecordTask) service.UsageRecordTask {

@@ -7,23 +7,25 @@ import (
 )
 
 type User struct {
-	ID                     int64
-	Email                  string
-	Username               string
-	Notes                  string
-	AvatarURL              string
-	AvatarSource           string
-	AvatarMIME             string
-	AvatarByteSize         int
-	AvatarSHA256           string
-	PasswordHash           string
-	Role                   string
-	Balance                float64
-	Concurrency            int
-	Status                 string
-	ExcludeFromLeaderboard bool
-	AllowedGroups          []int64
-	TokenVersion           int64 // Incremented on password change to invalidate existing tokens
+	ID                         int64
+	Email                      string
+	Username                   string
+	Notes                      string
+	AvatarURL                  string
+	AvatarSource               string
+	AvatarMIME                 string
+	AvatarByteSize             int
+	AvatarSHA256               string
+	PasswordHash               string
+	Role                       string
+	Balance                    float64
+	Concurrency                int
+	VIPGroupOverrideFinalPrice *bool // populated for admin detail and update responses only
+	VIPFollowOnCreate          bool  // transient: caller proved no explicit user limit was supplied
+	Status                     string
+	ExcludeFromLeaderboard     bool
+	AllowedGroups              []int64
+	TokenVersion               int64 // Incremented on password change to invalidate existing tokens
 	// TokenVersionResolved indicates TokenVersion already contains the fingerprint-derived
 	// value expected in JWT claims and refresh-token state.
 	TokenVersionResolved bool

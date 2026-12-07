@@ -12,6 +12,9 @@ type billingPricingTimeKey struct{}
 // Capture once at the public recorder boundary, including requests without a
 // handler timestamp. Context carries that instant through legacy helper paths.
 func (s *BillingService) captureBillingPricingTime(ctx context.Context, started time.Time) context.Context {
+	if snapshot, ok := ctx.Value(vipRequestKey{}).(vipPricingSnapshot); ok && snapshot.settings.Enabled {
+		started = snapshot.at
+	}
 	if started.IsZero() {
 		if s != nil && s.pricingNow != nil {
 			started = s.pricingNow()

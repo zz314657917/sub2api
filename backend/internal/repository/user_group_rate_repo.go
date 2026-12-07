@@ -174,15 +174,52 @@ func (r *userGroupRateRepository) GetRPMOverrideByUserAndGroup(ctx context.Conte
 //   - 值为 nil：清空对应行的 rate_multiplier（保留 rpm_override）。
 //   - 值非 nil：upsert rate_multiplier（保留已有 rpm_override）。
 func (r *userGroupRateRepository) SyncUserGroupRates(ctx context.Context, userID int64, rates map[int64]*float64) error {
+	if rates == nil {
+		rates = map[int64]*float64{}
+	} // legacy SyncUserGroupRates(nil) clears all rates
+	return r.SyncUserPricing(ctx, userID, rates, nil)
+}
+
+func (r *userGroupRateRepository) GetUserFinalPrice(ctx context.Context, userID int64) (bool, error) {
+	var enabled bool
+	err := r.sql.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM vip_v2_final_price_users WHERE user_id=$1)`, userID).Scan(&enabled)
+	return enabled, err
+}
+
+// Keep the policy and explicit overrides atomic when edited together.
+func (r *userGroupRateRepository) SyncUserPricing(ctx context.Context, userID int64, rates map[int64]*float64, final *bool) error {
+	tx, err := r.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if rates != nil {
+		if err := syncUserRatesTx(ctx, tx, userID, rates); err != nil {
+			return err
+		}
+	}
+	if final != nil {
+		query := `DELETE FROM vip_v2_final_price_users WHERE user_id=$1`
+		if *final {
+			query = `INSERT INTO vip_v2_final_price_users(user_id) VALUES ($1) ON CONFLICT DO NOTHING`
+		}
+		if _, err := tx.ExecContext(ctx, query, userID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func syncUserRatesTx(ctx context.Context, tx *sql.Tx, userID int64, rates map[int64]*float64) error {
 	if len(rates) == 0 {
-		if _, err := r.sql.ExecContext(ctx, `
+		if _, err := tx.ExecContext(ctx, `
 			UPDATE user_group_rate_multipliers
 			SET rate_multiplier = NULL, updated_at = NOW()
 			WHERE user_id = $1
 		`, userID); err != nil {
 			return err
 		}
-		_, err := r.sql.ExecContext(ctx,
+		_, err := tx.ExecContext(ctx,
 			`DELETE FROM user_group_rate_multipliers WHERE user_id = $1 AND rate_multiplier IS NULL AND rpm_override IS NULL`,
 			userID)
 		return err
@@ -201,14 +238,14 @@ func (r *userGroupRateRepository) SyncUserGroupRates(ctx context.Context, userID
 	}
 
 	if len(clearGroupIDs) > 0 {
-		if _, err := r.sql.ExecContext(ctx, `
+		if _, err := tx.ExecContext(ctx, `
 			UPDATE user_group_rate_multipliers
 			SET rate_multiplier = NULL, updated_at = NOW()
 			WHERE user_id = $1 AND group_id = ANY($2)
 		`, userID, pq.Array(clearGroupIDs)); err != nil {
 			return err
 		}
-		if _, err := r.sql.ExecContext(ctx,
+		if _, err := tx.ExecContext(ctx,
 			`DELETE FROM user_group_rate_multipliers WHERE user_id = $1 AND group_id = ANY($2) AND rate_multiplier IS NULL AND rpm_override IS NULL`,
 			userID, pq.Array(clearGroupIDs)); err != nil {
 			return err
@@ -217,7 +254,7 @@ func (r *userGroupRateRepository) SyncUserGroupRates(ctx context.Context, userID
 
 	if len(upsertGroupIDs) > 0 {
 		now := time.Now()
-		_, err := r.sql.ExecContext(ctx, `
+		_, err := tx.ExecContext(ctx, `
 			INSERT INTO user_group_rate_multipliers (user_id, group_id, rate_multiplier, created_at, updated_at)
 			SELECT
 				$1::bigint,

@@ -76,6 +76,7 @@ const dataStubs = {
   AppLayout: defineComponent({ template: '<main><slot /></main>' }),
   Icon: true,
   UserDashboardChannelStatus: true,
+  UserDashboardVip: true,
   UserDashboardActivity: true,
   LoadingSpinner: true,
   UserDashboardStats: false,

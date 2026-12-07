@@ -8673,6 +8673,9 @@ func (s *GatewayService) replaceModelInResponseBody(body []byte, fromModel, toMo
 }
 
 func (s *GatewayService) getUserGroupRateMultiplier(ctx context.Context, userID, groupID int64, groupDefaultMultiplier float64) float64 {
+	if rate, ok := vipFrozenBaseRate(ctx, userID, groupID, groupDefaultMultiplier); ok {
+		return rate
+	}
 	if s == nil {
 		return groupDefaultMultiplier
 	}
@@ -8693,7 +8696,7 @@ func (s *GatewayService) getUserGroupRateMultiplier(ctx context.Context, userID,
 func (s *GatewayService) ResolveUserGroupRateMultiplier(ctx context.Context, userID, groupID int64, groupDefaultMultiplier float64) float64 {
 	multiplier := s.getUserGroupRateMultiplier(ctx, userID, groupID, groupDefaultMultiplier)
 	if s != nil && s.membershipService != nil {
-		multiplier = s.membershipService.ApplyRateMultiplier(ctx, userID, multiplier)
+		multiplier *= s.membershipService.vipFactor(ctx, userID, groupID, false)
 	}
 	return multiplier
 }
@@ -8736,6 +8739,7 @@ type usageLogBestEffortWriter interface {
 
 // postUsageBillingParams 统一扣费所需的参数
 type postUsageBillingParams struct {
+	VIPUsage              *VIPUsageSnapshot
 	APIMartSettlement     *APIMartSettlementIntent
 	Cost                  *CostBreakdown
 	User                  *User
@@ -8951,6 +8955,7 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 		AccountType:        p.Account.Type,
 		RequestPayloadHash: strings.TrimSpace(p.RequestPayloadHash),
 		FinalizeUsageLog:   !p.DeferSettlementFinalize,
+		VIPUsage:           p.VIPUsage,
 	}
 	if p.APIMartSettlement != nil {
 		cmd.APIMartSettlement = p.APIMartSettlement
@@ -9074,6 +9079,7 @@ func buildUsageBillingSettlementPayload(requestID string, usageLog *UsageLog, p 
 	}
 	overageParams := *p
 	overageParams.APIMartSettlement = nil // only the original request owns provider evidence
+	overageParams.VIPUsage = nil          // only the original request owns membership points
 	overageParams.Cost = overageCost
 	overageParams.NewUserTrial = nil
 	overageParams.SkipUsageCounters = true
@@ -9753,7 +9759,8 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		cacheTTLOverridden = (result.Usage.CacheCreation5mTokens + result.Usage.CacheCreation1hTokens) > 0
 	}
 
-	multiplier, perRequestMultiplier, imageMultiplier := s.recordUsageMultipliers(ctx, apiKey, user)
+	vip := s.membershipService.vipUsage(ctx, user, apiKey, false)
+	multiplier, perRequestMultiplier, imageMultiplier := s.recordUsageBaseMultipliers(ctx, apiKey, user)
 	billingModel := s.recordUsageBillingModel(ctx, apiKey, result, input.ChannelUsageFields)
 
 	// 确定 RequestedModel（渠道映射前的原始模型）
@@ -9764,6 +9771,17 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 
 	// 计算费用
 	cost := s.calculateRecordUsageCost(ctx, result, apiKey, billingModel, multiplier, perRequestMultiplier, imageMultiplier, opts)
+	if vip != nil && cost != nil {
+		if cost.BillingMode == string(BillingModeVideo) {
+			vip = nil
+		} else {
+			vip.Points = cost.ActualCost
+			vip.BeforeVIPRate = usageRateMultiplier(cost.BillingMode, result.ImageCount, multiplier, perRequestMultiplier, imageMultiplier)
+			factor := s.membershipService.vipFactor(ctx, user.ID, valueOrZero(apiKeyPricingGroupID(apiKey)), false)
+			cost.ActualCost *= factor
+			multiplier, perRequestMultiplier, imageMultiplier = multiplier*factor, perRequestMultiplier*factor, imageMultiplier*factor
+		}
+	}
 	prepaidBalanceCost := input.PrepaidBalanceCost
 	if IsStudioBridgeGatewayContext(ctx) && cost != nil && cost.ActualCost > 0 {
 		prepaidBalanceCost = cost.ActualCost
@@ -9834,6 +9852,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		PrepaidBalanceCost:           prepaidBalanceCost,
 	}
 	billingParams.APIMartSettlement = s.apimartNativeUsageIntent(ctx, input, billingModel, cost, usageLog.RateMultiplier)
+	billingParams.VIPUsage = vip
 	owned, err := persistUsageLogForBilling(ctx, s.usageLogRepo, usageLog, requestID, billingParams)
 	if err != nil {
 		return fmt.Errorf("persist pending usage billing: %w", err)
@@ -9882,6 +9901,12 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 }
 
 func (s *GatewayService) recordUsageMultipliers(ctx context.Context, apiKey *APIKey, user *User) (float64, float64, float64) {
+	token, request, image := s.recordUsageBaseMultipliers(ctx, apiKey, user)
+	factor := s.membershipService.vipFactor(ctx, user.ID, valueOrZero(apiKey.GroupID), vipIsVideoGroup(apiKey.Group))
+	return token * factor, request * factor, image * factor
+}
+
+func (s *GatewayService) recordUsageBaseMultipliers(ctx context.Context, apiKey *APIKey, user *User) (float64, float64, float64) {
 	// 获取费率倍数（优先级：用户专属 > 分组默认 > 系统默认）
 	multiplier := 1.0
 	if s.cfg != nil {
@@ -9891,14 +9916,9 @@ func (s *GatewayService) recordUsageMultipliers(ctx context.Context, apiKey *API
 		groupDefault := apiKey.Group.RateMultiplier
 		multiplier = s.getUserGroupRateMultiplier(ctx, user.ID, *apiKey.GroupID, groupDefault)
 	}
-	if s.membershipService != nil {
-		multiplier = s.membershipService.ApplyRateMultiplier(ctx, user.ID, multiplier)
-	}
 	perRequestMultiplier := multiplier
-	// token 倍率叠加分时因子（token 计费含图片 token，图片按次倍率不受影响）。分时因子按请求开始时刻计算，
-	// 不并入上面的 getUserGroupRateMultiplier，以免污染 user:group 倍率缓存。
+	// Sample the existing peak/image prices first, then apply VIP once to each customer price.
 	multiplier, imageMultiplier := computePeakAwareMultipliers(apiKey, multiplier, requestPricingTime(ctx))
-
 	return multiplier, perRequestMultiplier, imageMultiplier
 }
 

@@ -360,6 +360,58 @@ func (s *APIKeyService) SetRateLimitCacheInvalidator(inv RateLimitCacheInvalidat
 	s.rateLimitCacheInvalid = inv
 }
 
+func (s *APIKeyService) CaptureVIPRequest(ctx context.Context, user *User) (context.Context, int, error) {
+	if b, ok := s.rateLimitCacheInvalid.(*BillingCacheService); ok {
+		ctx, limit, err := b.CaptureVIPRequest(ctx, user)
+		if err != nil {
+			return ctx, limit, err
+		}
+		if p, ok := ctx.Value(vipRequestKey{}).(vipPricingSnapshot); ok && !p.ratesLoaded {
+			rates, err := s.GetUserGroupRates(ctx, user.ID)
+			if err != nil {
+				return ctx, limit, err
+			}
+			p.userRates, p.ratesLoaded = rates, true
+			ctx = context.WithValue(ctx, vipRequestKey{}, p)
+		}
+		return ctx, limit, nil
+	}
+	return ctx, user.Concurrency, nil
+}
+
+// CurrentKeyBillingRates separates the real customer override from the membership factor.
+func (s *APIKeyService) CurrentKeyBillingRates(ctx context.Context, key *APIKey) (base, factor float64, override *float64, err error) {
+	base, factor = key.Group.RateMultiplier, 1
+	var pricing *vipPricingSnapshot
+	if b, ok := s.rateLimitCacheInvalid.(*BillingCacheService); ok && b != nil {
+		if m, ok := b.membershipResolver.(*MembershipService); ok && m != nil {
+			p, loadErr := m.vipPricing(ctx, key.UserID)
+			if loadErr != nil {
+				err = loadErr
+				return
+			}
+			pricing = &p
+		}
+	}
+	if pricing != nil && pricing.ratesLoaded {
+		if rate, ok := pricing.userRates[key.Group.ID]; ok {
+			override, base = &rate, rate
+		}
+	} else if s.userGroupRateRepo != nil {
+		override, err = s.userGroupRateRepo.GetByUserAndGroup(ctx, key.UserID, key.Group.ID)
+		if err != nil {
+			return
+		}
+		if override != nil {
+			base = *override
+		}
+	}
+	if pricing != nil {
+		factor, _ = vipGroupFactor(pricing.settings, pricing.tier, key.Group.ID, vipIsVideoGroup(key.Group), pricing.state.GroupOverrideFinalPrice && override != nil)
+	}
+	return
+}
+
 func (s *APIKeyService) SetStudioBridgeDefaultRouteSettingsReader(reader StudioBridgeDefaultRouteSettingsReader) {
 	s.studioBridgeDefaults = reader
 }
