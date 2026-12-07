@@ -12,7 +12,7 @@ import type {
   PaymentFAQItem,
   SupportPopupItem,
 } from "@/types";
-import type { MembershipSettings } from "@/types/payment";
+import type { VipSettings } from "@/types/membership";
 
 export interface DefaultSubscriptionSetting {
   group_id: number;
@@ -973,17 +973,17 @@ export async function backfillDefaultKeyFallback(): Promise<DefaultKeyFallbackBa
   return data;
 }
 
-export async function getMembershipSettings(): Promise<MembershipSettings> {
-  const { data } = await apiClient.get<MembershipSettings>(
+export async function getVipSettings(): Promise<VipSettings> {
+  const { data } = await apiClient.get<VipSettings>(
     "/admin/settings/membership",
   );
   return data;
 }
 
-export async function updateMembershipSettings(
-  settings: MembershipSettings,
-): Promise<MembershipSettings> {
-  const { data } = await apiClient.put<MembershipSettings>(
+export async function updateVipSettings(
+  settings: VipSettings,
+): Promise<VipSettings> {
+  const { data } = await apiClient.put<VipSettings>(
     "/admin/settings/membership",
     settings,
   );
@@ -1450,8 +1450,8 @@ export const settingsAPI = {
   getSettings,
   updateSettings,
   backfillDefaultKeyFallback,
-  getMembershipSettings,
-  updateMembershipSettings,
+  getVipSettings,
+  updateVipSettings,
   testSmtpConnection,
   sendTestEmail,
   getEmailTemplates,

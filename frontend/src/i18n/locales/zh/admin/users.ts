@@ -170,6 +170,8 @@ export default {
       publicGroups: '公开分组（默认可用）',
       defaultRate: '默认倍率',
       customRate: '专属倍率',
+      finalPrice: '将专属倍率作为最终价',
+      finalPriceHint: '仅对本账号明确填写了专属倍率的分组生效，不再叠加 VIP 折扣。留空的分组仍按原规则计费，并发、RPM 等其他权益不变。',
       useDefaultRate: '使用默认',
       customRatePlaceholder: '留空使用默认',
       groupConfigUpdated: '分组配置更新成功',

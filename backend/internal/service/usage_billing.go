@@ -23,6 +23,7 @@ type UsageBillingCommand struct {
 	APIMartSettlement *APIMartSettlementIntent `json:",omitempty"`
 	APIMartPayer      string                   `json:",omitempty"`
 	UsageLogID        int64
+	VIPUsage          *VIPUsageSnapshot `json:",omitempty"`
 	// FinalizeUsageLog controls whether Apply may close the usage log/outbox.
 	// Composite trial settlement keeps this false until its overage and trial
 	// consumption steps have both completed.

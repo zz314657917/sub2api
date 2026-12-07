@@ -304,6 +304,13 @@ func (s *MembershipService) RecalculateForUserAt(ctx context.Context, userID int
 }
 
 func (s *MembershipService) GetEffectiveBenefits(ctx context.Context, userID int64) (MembershipTierConfig, error) {
+	if _, ok := s.repo.(vipRepository); ok {
+		p, err := s.vipPricing(ctx, userID)
+		if err != nil || !p.settings.Enabled {
+			return MembershipTierConfig{}, err
+		}
+		return MembershipTierConfig{RPMLimit: p.tier.RPM}, nil
+	}
 	settings, err := s.GetSettings(ctx)
 	if err != nil {
 		return MembershipTierConfig{}, err

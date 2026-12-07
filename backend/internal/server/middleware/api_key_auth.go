@@ -252,9 +252,19 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			c.Set(string(ContextKeySubscription), subscription)
 		}
 		SetAPIKeyContext(c, apiKey)
+		concurrency := apiKey.User.Concurrency
+		if !skipBilling {
+			ctx, limit, err := apiKeyService.CaptureVIPRequest(c.Request.Context(), apiKey.User)
+			if err != nil {
+				AbortWithError(c, http.StatusServiceUnavailable, "BILLING_UNAVAILABLE", "Unable to determine request pricing")
+				return
+			}
+			c.Request = c.Request.WithContext(ctx)
+			concurrency = limit
+		}
 		c.Set(string(ContextKeyUser), AuthSubject{
 			UserID:      apiKey.User.ID,
-			Concurrency: apiKey.User.Concurrency,
+			Concurrency: concurrency,
 		})
 		c.Set(string(ContextKeyUserRole), apiKey.User.Role)
 		if !billingInfoRequest {

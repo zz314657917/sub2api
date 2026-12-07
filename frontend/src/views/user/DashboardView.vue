@@ -12,6 +12,7 @@
         </button>
       </div>
       <UserDashboardStats v-else-if="stats" :stats="stats" :balance="user?.balance" />
+      <UserDashboardVip v-if="!openChannelStatus" :key="user?.id" class="my-5" />
       <div v-if="!loading && !statsError && stats" class="dashboard-report-body">
         <UserDashboardCharts
           v-model:startDate="startDate"
@@ -95,6 +96,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import UserDashboardSetupGuide from '@/components/user/dashboard/UserDashboardSetupGuide.vue'
 import UserDashboardChannelStatus from '@/components/user/dashboard/UserDashboardChannelStatus.vue'
 import UserDashboardStats from '@/components/user/dashboard/UserDashboardStats.vue'
+import UserDashboardVip from '@/components/user/dashboard/UserDashboardVip.vue'
 import UserDashboardPerformanceStats from '@/components/user/dashboard/UserDashboardPerformanceStats.vue'
 import UserDashboardCharts from '@/components/user/dashboard/UserDashboardCharts.vue'
 import UserDashboardActivity from '@/components/user/dashboard/UserDashboardActivity.vue'

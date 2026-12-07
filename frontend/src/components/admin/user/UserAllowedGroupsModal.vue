@@ -20,7 +20,15 @@
         </svg>
       </div>
 
+      <p v-else-if="!ready" role="alert" class="text-sm text-red-600">{{ t('admin.users.failedToLoadGroups') }}</p>
       <div v-else class="space-y-6">
+        <label class="flex items-start gap-3 rounded-xl border border-gray-200 p-4 dark:border-dark-600">
+          <input v-model="finalPrice" type="checkbox" class="mt-1" aria-describedby="final-price-hint" />
+          <span>
+            <span class="block text-sm font-semibold">{{ t('admin.users.finalPrice') }}</span>
+            <span id="final-price-hint" class="mt-1 block text-sm text-gray-500 dark:text-gray-400">{{ t('admin.users.finalPriceHint') }}</span>
+          </span>
+        </label>
         <!-- 专属分组区域 -->
         <div v-if="exclusiveGroups.length > 0">
           <div class="mb-3 flex items-center gap-2">
@@ -166,7 +174,7 @@
     <template #footer>
       <div class="flex justify-end gap-3">
         <button @click="$emit('close')" class="btn btn-secondary px-5">{{ t('common.cancel') }}</button>
-        <button @click="handleSave" :disabled="submitting" class="btn btn-primary px-6">
+        <button @click="handleSave" :disabled="submitting || !ready" class="btn btn-primary px-6">
           <svg v-if="submitting" class="-ml-1 mr-2 h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
             <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -205,6 +213,10 @@ const appStore = useAppStore()
 const groups = ref<Group[]>([])
 const groupConfigs = ref<GroupRateConfig[]>([])
 const originalGroupRates = ref<Record<number, number>>({}) // 记录原始专属倍率，用于检测删除
+const finalPrice = ref(false)
+const originalFinalPrice = ref(false)
+const originalAllowedGroups = ref<number[]>([])
+const ready = ref(false)
 const loading = ref(false)
 const submitting = ref(false)
 
@@ -215,25 +227,24 @@ const publicGroups = computed(() => groups.value.filter((g) => !g.is_exclusive))
 const exclusiveGroupConfigs = computed(() => groupConfigs.value.filter((c) => c.isExclusive))
 const publicGroupConfigs = computed(() => groupConfigs.value.filter((c) => !c.isExclusive))
 
-watch(
-  () => props.show,
-  (v) => {
-    if (v && props.user) {
-      load()
-    }
-  }
-)
-
-const load = async () => {
+watch(() => props.show ? props.user?.id : undefined, async (id, _, onCleanup) => {
+  ready.value = false
+  if (id === undefined) return
+  let stale = false
+  onCleanup(() => { stale = true })
   loading.value = true
   try {
-    const res = await adminAPI.groups.list(1, 1000)
+    const [res, user] = await Promise.all([adminAPI.groups.list(1, 1000), adminAPI.users.getById(id)])
+    if (stale) return
+    originalFinalPrice.value = user.vip_group_override_final_price ?? false
+    finalPrice.value = originalFinalPrice.value
     // 只显示标准类型且活跃的分组
     groups.value = res.items.filter((g) => g.subscription_type === 'standard' && g.status === 'active')
 
     // 初始化配置
-    const userAllowedGroups = props.user?.allowed_groups || []
-    const userGroupRates = props.user?.group_rates || {}
+    const userAllowedGroups = user.allowed_groups || []
+    originalAllowedGroups.value = [...userAllowedGroups]
+    const userGroupRates = user.group_rates || {}
 
     // 保存原始专属倍率，用于检测删除操作
     originalGroupRates.value = { ...userGroupRates }
@@ -249,12 +260,13 @@ const load = async () => {
       // 公开分组：始终选中
       isSelected: g.is_exclusive ? userAllowedGroups.includes(g.id) : true,
     }))
+    ready.value = true
   } catch (error) {
-    console.error('Failed to load groups:', error)
+    if (!stale) console.error('Failed to load groups:', error)
   } finally {
-    loading.value = false
+    if (!stale) loading.value = false
   }
-}
+}, { immediate: true })
 
 const toggleExclusiveGroup = (groupId: number) => {
   const config = groupConfigs.value.find((c) => c.groupId === groupId)
@@ -276,12 +288,19 @@ const updateCustomRate = (groupId: number, value: string) => {
 }
 
 const handleSave = async () => {
-  if (!props.user) return
+  if (!props.user || !ready.value || submitting.value) return
   submitting.value = true
 
   try {
-    // 构建 allowed_groups（仅包含专属分组中被勾选的）
-    const allowedGroups = groupConfigs.value.filter((c) => c.isExclusive && c.isSelected).map((c) => c.groupId)
+    // 保留未在此表单展示的分组，仅提交管理员实际修改的权限。
+    const allowedGroups = new Set(originalAllowedGroups.value)
+    let allowedChanged = false
+    for (const c of exclusiveGroupConfigs.value) {
+      if (allowedGroups.has(c.groupId) === c.isSelected) continue
+      allowedChanged = true
+      if (c.isSelected) allowedGroups.add(c.groupId)
+      else allowedGroups.delete(c.groupId)
+    }
 
     // 构建 group_rates
     // - 有新专属倍率: 设置为该值
@@ -290,6 +309,7 @@ const handleSave = async () => {
     for (const c of groupConfigs.value) {
       const hadOriginalRate = originalGroupRates.value[c.groupId] !== undefined
 
+      if (c.customRate === (originalGroupRates.value[c.groupId] ?? null)) continue
       if (c.customRate !== null) {
         // 有专属倍率
         groupRates[c.groupId] = c.customRate
@@ -300,8 +320,9 @@ const handleSave = async () => {
     }
 
     await adminAPI.users.update(props.user.id, {
-      allowed_groups: allowedGroups,
-      group_rates: Object.keys(groupRates).length > 0 ? groupRates : undefined,
+      ...(allowedChanged ? { allowed_groups: [...allowedGroups] } : {}),
+      ...(Object.keys(groupRates).length ? { group_rates: groupRates } : {}),
+      ...(finalPrice.value !== originalFinalPrice.value ? { vip_group_override_final_price: finalPrice.value } : {}),
     })
 
     appStore.showSuccess(t('admin.users.groupConfigUpdated'))

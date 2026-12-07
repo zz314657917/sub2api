@@ -158,27 +158,34 @@ type CafeQuotaResetService interface {
 
 // CreateUserInput represents input for creating a new user via admin operations.
 type CreateUserInput struct {
-	Email         string
-	Password      string
-	Username      string
-	Notes         string
-	Balance       float64
-	Concurrency   int
-	RPMLimit      int
-	AllowedGroups []int64
+	Email                string
+	Password             string
+	Username             string
+	Notes                string
+	Balance              float64
+	Concurrency          int
+	VIPFollowConcurrency bool
+	RPMLimit             int
+	AllowedGroups        []int64
+}
+
+type userFinalPriceRepository interface {
+	GetUserFinalPrice(context.Context, int64) (bool, error)
+	SyncUserPricing(context.Context, int64, map[int64]*float64, *bool) error
 }
 
 type UpdateUserInput struct {
-	Email                  string
-	Password               string
-	Username               *string
-	Notes                  *string
-	Balance                *float64 // 使用指针区分"未提供"和"设置为0"
-	Concurrency            *int     // 使用指针区分"未提供"和"设置为0"
-	RPMLimit               *int     // 使用指针区分"未提供"和"设置为0"
-	Status                 string
-	ExcludeFromLeaderboard *bool
-	AllowedGroups          *[]int64 // 使用指针区分"未提供"和"设置为空数组"
+	VIPGroupOverrideFinalPrice *bool
+	Email                      string
+	Password                   string
+	Username                   *string
+	Notes                      *string
+	Balance                    *float64 // 使用指针区分"未提供"和"设置为0"
+	Concurrency                *int     // 使用指针区分"未提供"和"设置为0"
+	RPMLimit                   *int     // 使用指针区分"未提供"和"设置为0"
+	Status                     string
+	ExcludeFromLeaderboard     *bool
+	AllowedGroups              *[]int64 // 使用指针区分"未提供"和"设置为空数组"
 	// GroupRates 用户专属分组倍率配置
 	// map[groupID]*rate，nil 表示删除该分组的专属倍率
 	GroupRates map[int64]*float64
@@ -903,11 +910,18 @@ func (s *adminServiceImpl) GetUser(ctx context.Context, id int64) (*User, error)
 	} else {
 		user.LastUsedAt = lastUsedAt
 	}
+	if repo, ok := s.userGroupRateRepo.(userFinalPriceRepository); ok {
+		final, err := repo.GetUserFinalPrice(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		user.VIPGroupOverrideFinalPrice = &final
+	}
 	// 加载用户专属分组倍率
 	if s.userGroupRateRepo != nil {
 		rates, err := s.userGroupRateRepo.GetByUserID(ctx, id)
 		if err != nil {
-			logger.LegacyPrintf("service.admin", "failed to load user group rates: user_id=%d err=%v", id, err)
+			return nil, err
 		} else {
 			user.GroupRates = rates
 		}
@@ -917,15 +931,16 @@ func (s *adminServiceImpl) GetUser(ctx context.Context, id int64) (*User, error)
 
 func (s *adminServiceImpl) CreateUser(ctx context.Context, input *CreateUserInput) (*User, error) {
 	user := &User{
-		Email:         input.Email,
-		Username:      input.Username,
-		Notes:         input.Notes,
-		Role:          RoleUser, // Always create as regular user, never admin
-		Balance:       input.Balance,
-		Concurrency:   input.Concurrency,
-		RPMLimit:      input.RPMLimit,
-		Status:        StatusActive,
-		AllowedGroups: input.AllowedGroups,
+		Email:             input.Email,
+		Username:          input.Username,
+		Notes:             input.Notes,
+		Role:              RoleUser, // Always create as regular user, never admin
+		Balance:           input.Balance,
+		Concurrency:       input.Concurrency,
+		VIPFollowOnCreate: input.VIPFollowConcurrency,
+		RPMLimit:          input.RPMLimit,
+		Status:            StatusActive,
+		AllowedGroups:     input.AllowedGroups,
 	}
 	if err := user.SetPassword(input.Password); err != nil {
 		return nil, err
@@ -955,11 +970,11 @@ func (s *adminServiceImpl) assignDefaultSubscriptions(ctx context.Context, userI
 }
 
 func (s *adminServiceImpl) UpdateUser(ctx context.Context, id int64, input *UpdateUserInput) (*User, error) {
-	// 校验用户专属分组倍率：必须 > 0（nil 合法，表示清除专属倍率）
+	// Zero is an explicit free rate; nil clears the override.
 	if input.GroupRates != nil {
 		for groupID, rate := range input.GroupRates {
-			if rate != nil && *rate <= 0 {
-				return nil, fmt.Errorf("rate_multiplier must be > 0 (group_id=%d)", groupID)
+			if rate != nil && *rate < 0 {
+				return nil, fmt.Errorf("rate_multiplier must be >= 0 (group_id=%d)", groupID)
 			}
 		}
 	}
@@ -1039,10 +1054,22 @@ func (s *adminServiceImpl) UpdateUser(ctx context.Context, id int64, input *Upda
 		return nil, err
 	}
 
-	// 同步用户专属分组倍率
-	if input.GroupRates != nil && s.userGroupRateRepo != nil {
+	if repo, ok := s.userGroupRateRepo.(userFinalPriceRepository); ok {
+		if input.GroupRates != nil || input.VIPGroupOverrideFinalPrice != nil {
+			if err := repo.SyncUserPricing(ctx, user.ID, input.GroupRates, input.VIPGroupOverrideFinalPrice); err != nil {
+				return nil, err
+			}
+		}
+		final, err := repo.GetUserFinalPrice(ctx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		user.VIPGroupOverrideFinalPrice = &final
+	} else if input.VIPGroupOverrideFinalPrice != nil {
+		return nil, ErrVIPUnavailable
+	} else if input.GroupRates != nil && s.userGroupRateRepo != nil {
 		if err := s.userGroupRateRepo.SyncUserGroupRates(ctx, user.ID, input.GroupRates); err != nil {
-			logger.LegacyPrintf("service.admin", "failed to sync user group rates: user_id=%d err=%v", user.ID, err)
+			return nil, err
 		}
 	}
 	var groupRateChanges []map[string]any
@@ -1083,7 +1110,7 @@ func (s *adminServiceImpl) UpdateUser(ctx context.Context, id int64, input *Upda
 	if s.authCacheInvalidator != nil {
 		// RPMLimit 直接参与 billing_cache_service.checkRPM 的三级级联，
 		// allowed_groups 参与 API Key 专属分组授权判断；不失效缓存会让修改在一个 L2 TTL 内失去效果。
-		if user.Concurrency != oldConcurrency || user.Status != oldStatus || user.Role != oldRole || user.RPMLimit != oldRPMLimit || !sameInt64Set(user.AllowedGroups, oldAllowedGroups) {
+		if input.VIPGroupOverrideFinalPrice != nil || input.GroupRates != nil || user.Concurrency != oldConcurrency || user.Status != oldStatus || user.Role != oldRole || user.RPMLimit != oldRPMLimit || !sameInt64Set(user.AllowedGroups, oldAllowedGroups) {
 			s.authCacheInvalidator.InvalidateAuthCacheByUserID(ctx, user.ID)
 		}
 	}
@@ -3663,7 +3690,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 		Status:      StatusActive,
 		Schedulable: true,
 	}
-	if err := normalizeAPIMartVideoMultiplier(account); err != nil { return nil, err }
+	if err := normalizeAPIMartVideoMultiplier(account); err != nil {
+		return nil, err
+	}
 	// 预计算固定时间重置的下次重置时间
 	if account.Extra != nil {
 		if err := ValidateQuotaResetConfig(account.Extra); err != nil {
@@ -3952,7 +3981,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 		account.Proxy = nil // 清除关联对象，防止 GORM Save 时根据 Proxy.ID 覆盖 ProxyID
 	}
-	if err := normalizeAPIMartVideoMultiplier(account); err != nil { return nil, err }
+	if err := normalizeAPIMartVideoMultiplier(account); err != nil {
+		return nil, err
+	}
 	if !reflect.DeepEqual(previousProbeIdentity, upstreamBillingProbeIdentity(account)) && account.Extra != nil {
 		delete(account.Extra, UpstreamBillingProbeExtraKey)
 		if !isUpstreamBillingProbeAccount(account) {
@@ -4116,7 +4147,9 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 // BulkUpdateAccounts updates multiple accounts in one request.
 // It merges credentials/extra keys instead of overwriting the whole object.
 func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error) {
-	if _, ok := input.Credentials[apimartVideoMultiplierKey]; ok { return nil, infraerrors.BadRequest("APIMART_VIDEO_MULTIPLIER_SINGLE_ACCOUNT", "configure the APIMart video multiplier on an individual account") }
+	if _, ok := input.Credentials[apimartVideoMultiplierKey]; ok {
+		return nil, infraerrors.BadRequest("APIMART_VIDEO_MULTIPLIER_SINGLE_ACCOUNT", "configure the APIMart video multiplier on an individual account")
+	}
 	delete(input.Extra, UpstreamBillingProbeEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingProbeExtraKey)

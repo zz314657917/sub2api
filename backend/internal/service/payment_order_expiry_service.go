@@ -59,6 +59,13 @@ func (s *PaymentOrderExpiryService) Stop() {
 }
 
 func (s *PaymentOrderExpiryService) runOnce() {
+	if membership := s.paymentSvc.membershipSvc; membership != nil {
+		vipCtx, done := context.WithTimeout(context.Background(), expiryCheckTimeout)
+		if err := membership.reconcileVIPRecharge(vipCtx); err != nil {
+			slog.Warn("[PaymentOrderExpiry] failed to reconcile VIP recharge queue", "error", err)
+		}
+		done()
+	}
 	reconcileCtx, cancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
 	recovered, err := s.paymentSvc.ReconcilePendingWxpayOrders(reconcileCtx)
 	cancel()

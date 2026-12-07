@@ -257,15 +257,16 @@ func (s *AuthService) registerWithVerificationFromIP(ctx context.Context, email,
 
 	// 创建用户
 	user := &User{
-		Email:        email,
-		PasswordHash: hashedPassword,
-		Role:         RoleUser,
-		Balance:      grantPlan.Balance,
-		Concurrency:  grantPlan.Concurrency,
-		RPMLimit:     defaultRPMLimit,
-		Status:       StatusActive,
-		RegisterIP:   strings.TrimSpace(registerIP),
-		LastLoginIP:  strings.TrimSpace(registerIP),
+		Email:             email,
+		PasswordHash:      hashedPassword,
+		Role:              RoleUser,
+		Balance:           grantPlan.Balance,
+		Concurrency:       grantPlan.Concurrency,
+		VIPFollowOnCreate: true,
+		RPMLimit:          defaultRPMLimit,
+		Status:            StatusActive,
+		RegisterIP:        strings.TrimSpace(registerIP),
+		LastLoginIP:       strings.TrimSpace(registerIP),
 	}
 
 	if err := s.userRepo.CreateWithEmailAliasGuard(ctx, user); err != nil {
@@ -560,17 +561,18 @@ func (s *AuthService) LoginOrRegisterOAuth(ctx context.Context, email, username 
 			}
 
 			newUser := &User{
-				Email:        email,
-				Username:     username,
-				PasswordHash: hashedPassword,
-				Role:         RoleUser,
-				Balance:      grantPlan.Balance,
-				Concurrency:  grantPlan.Concurrency,
-				RPMLimit:     defaultRPMLimit,
-				Status:       StatusActive,
-				SignupSource: signupSource,
-				RegisterIP:   registerIPFromContext(ctx),
-				LastLoginIP:  loginIPFromContext(ctx),
+				Email:             email,
+				Username:          username,
+				PasswordHash:      hashedPassword,
+				Role:              RoleUser,
+				Balance:           grantPlan.Balance,
+				Concurrency:       grantPlan.Concurrency,
+				VIPFollowOnCreate: true,
+				RPMLimit:          defaultRPMLimit,
+				Status:            StatusActive,
+				SignupSource:      signupSource,
+				RegisterIP:        registerIPFromContext(ctx),
+				LastLoginIP:       loginIPFromContext(ctx),
 			}
 
 			if err := s.userRepo.Create(ctx, newUser); err != nil {
@@ -679,17 +681,18 @@ func (s *AuthService) LoginOrRegisterOAuthWithTokenPair(ctx context.Context, ema
 			}
 
 			newUser := &User{
-				Email:        email,
-				Username:     username,
-				PasswordHash: hashedPassword,
-				Role:         RoleUser,
-				Balance:      grantPlan.Balance,
-				Concurrency:  grantPlan.Concurrency,
-				RPMLimit:     defaultRPMLimit,
-				Status:       StatusActive,
-				SignupSource: signupSource,
-				RegisterIP:   registerIPFromContext(ctx),
-				LastLoginIP:  loginIPFromContext(ctx),
+				Email:             email,
+				Username:          username,
+				PasswordHash:      hashedPassword,
+				Role:              RoleUser,
+				Balance:           grantPlan.Balance,
+				Concurrency:       grantPlan.Concurrency,
+				VIPFollowOnCreate: true,
+				RPMLimit:          defaultRPMLimit,
+				Status:            StatusActive,
+				SignupSource:      signupSource,
+				RegisterIP:        registerIPFromContext(ctx),
+				LastLoginIP:       loginIPFromContext(ctx),
 			}
 
 			if s.entClient != nil && invitationRedeemCode != nil {

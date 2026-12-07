@@ -696,6 +696,14 @@
                 {{ t('admin.users.withdraw') }}
               </button>
 
+              <button
+                @click="vipUser = user; closeActionMenu()"
+                class="flex w-full items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
+              >
+                <span class="inline-block w-4 text-center text-primary-600" aria-hidden="true">✪</span>
+                {{ locale.startsWith('zh') ? '会员管理' : 'Manage membership' }}
+              </button>
+
               <!-- Balance History -->
               <button
                 @click="handleBalanceHistory(user); closeActionMenu()"
@@ -741,6 +749,7 @@
     <GroupReplaceModal :show="showGroupReplaceModal" :user="groupReplaceUser" :old-group="groupReplaceOldGroup" :all-groups="allGroups" @close="closeGroupReplaceModal" @success="loadUsers" />
     <UserTicketMessageModal :show="showTicketMessageModal" :user="ticketMessageUser" @close="closeTicketMessageModal" />
     <UserAttributesConfigModal :show="showAttributesModal" @close="handleAttributesModalClose" />
+    <UserVipDialog v-if="vipUser" :key="vipUser.id" :user-id="vipUser.id" :user-label="vipUser.email" @close="vipUser = null" />
   </AppLayout>
 </template>
 
@@ -752,7 +761,7 @@ import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { formatDateTime } from '@/utils/format'
 import Icon from '@/components/icons/Icon.vue'
 
-const { t } = useI18n()
+const { locale, t } = useI18n()
 import { adminAPI } from '@/api/admin'
 import type { AdminUser, AdminGroup, UserAttributeDefinition } from '@/types'
 import type { BatchUserUsageStats } from '@/api/admin/dashboard'
@@ -779,6 +788,7 @@ import UserBalanceModal from '@/components/admin/user/UserBalanceModal.vue'
 import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryModal.vue'
 import GroupReplaceModal from '@/components/admin/user/GroupReplaceModal.vue'
 import UserTicketMessageModal from '@/components/admin/user/UserTicketMessageModal.vue'
+import UserVipDialog from '@/components/admin/UserVipDialog.vue'
 import { formatCreditAmount } from '@/utils/credits'
 
 const appStore = useAppStore()
@@ -989,6 +999,7 @@ const columns = computed<Column[]>(() =>
 )
 
 const users = ref<AdminUser[]>([])
+const vipUser = ref<AdminUser | null>(null)
 const loading = ref(false)
 const searchQuery = ref('')
 const USER_SORT_STORAGE_KEY = 'admin-users-table-sort'
@@ -1343,7 +1354,7 @@ const openActionMenu = (user: AdminUser, e: MouseEvent) => {
 
     const rect = target.getBoundingClientRect()
     const menuWidth = 200
-    const menuHeight = 240
+    const menuHeight = 300
     const padding = 8
     const viewportWidth = window.innerWidth
     const viewportHeight = window.innerHeight

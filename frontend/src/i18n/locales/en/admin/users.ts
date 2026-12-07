@@ -131,6 +131,8 @@ export default {
       publicGroups: 'Public Groups (Default Available)',
       defaultRate: 'Default Rate',
       customRate: 'Custom Rate',
+      finalPrice: 'Use custom group rates as final prices',
+      finalPriceHint: 'No additional VIP discount applies to groups with an explicit custom rate for this user. Groups left blank keep their usual pricing. Concurrency, RPM and other benefits are unchanged.',
       useDefaultRate: 'Use Default',
       customRatePlaceholder: 'Leave empty for default',
       groupConfigUpdated: 'Group configuration updated successfully',

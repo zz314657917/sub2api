@@ -202,9 +202,6 @@ func (s *OpenAIGatewayService) EstimateOpenAIVideoCost(ctx context.Context, apiK
 		resolver = newUserGroupRateResolver(nil, nil, resolveUserGroupRateCacheTTL(s.cfg), nil, "service.openai_gateway")
 	}
 	multiplier = resolver.Resolve(ctx, user.ID, *apiKey.GroupID, apiKey.Group.RateMultiplier)
-	if s.membershipService != nil {
-		multiplier = s.membershipService.ApplyRateMultiplier(ctx, user.ID, multiplier)
-	}
 	if s.resolver == nil {
 		return nil, billingModel, errors.New("openai video channel pricing resolver is unavailable")
 	}

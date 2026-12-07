@@ -125,6 +125,11 @@ func (r *userRepository) create(ctx context.Context, userIn *service.User, guard
 		return translatePersistenceError(err, nil, service.ErrEmailExists)
 	}
 
+	if userIn.VIPFollowOnCreate && txClient.Driver().Dialect() == "postgres" {
+		if _, err := txAwareSQLExecutor(txCtx, r.sql, r.client).ExecContext(txCtx, `INSERT INTO vip_v2_concurrency_follow(user_id) VALUES($1)`, created.ID); err != nil {
+			return err
+		}
+	}
 	if err := r.syncUserAllowedGroupsWithClient(txCtx, txClient, created.ID, userIn.AllowedGroups); err != nil {
 		return err
 	}

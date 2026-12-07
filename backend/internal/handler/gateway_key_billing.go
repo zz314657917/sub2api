@@ -14,20 +14,21 @@ import (
 const keyBillingInfoSchemaVersion = 1
 
 type keyBillingInfoResponse struct {
-	Object                  string    `json:"object"`
-	SchemaVersion           int       `json:"schema_version"`
-	BillingScope            string    `json:"billing_scope"`
-	GroupRateMultiplier     float64   `json:"group_rate_multiplier"`
-	UserRateMultiplier      *float64  `json:"user_rate_multiplier,omitempty"`
-	ResolvedRateMultiplier  float64   `json:"resolved_rate_multiplier"`
-	PeakRateEnabled         bool      `json:"peak_rate_enabled"`
-	PeakStart               *string   `json:"peak_start,omitempty"`
-	PeakEnd                 *string   `json:"peak_end,omitempty"`
-	PeakRateMultiplier      *float64  `json:"peak_rate_multiplier,omitempty"`
-	AppliedPeakMultiplier   *float64  `json:"applied_peak_multiplier,omitempty"`
-	EffectiveRateMultiplier float64   `json:"effective_rate_multiplier"`
-	Timezone                *string   `json:"timezone,omitempty"`
-	ObservedAt              time.Time `json:"observed_at"`
+	Object                   string    `json:"object"`
+	SchemaVersion            int       `json:"schema_version"`
+	BillingScope             string    `json:"billing_scope"`
+	GroupRateMultiplier      float64   `json:"group_rate_multiplier"`
+	UserRateMultiplier       *float64  `json:"user_rate_multiplier,omitempty"`
+	ResolvedRateMultiplier   float64   `json:"resolved_rate_multiplier"`
+	MembershipDiscountFactor *float64  `json:"membership_discount_factor,omitempty"`
+	PeakRateEnabled          bool      `json:"peak_rate_enabled"`
+	PeakStart                *string   `json:"peak_start,omitempty"`
+	PeakEnd                  *string   `json:"peak_end,omitempty"`
+	PeakRateMultiplier       *float64  `json:"peak_rate_multiplier,omitempty"`
+	AppliedPeakMultiplier    *float64  `json:"applied_peak_multiplier,omitempty"`
+	EffectiveRateMultiplier  float64   `json:"effective_rate_multiplier"`
+	Timezone                 *string   `json:"timezone,omitempty"`
+	ObservedAt               time.Time `json:"observed_at"`
 }
 
 // KeyBillingInfo returns the token billing multiplier effective for the authenticated API key.
@@ -55,14 +56,24 @@ func (h *GatewayHandler) KeyBillingInfo(c *gin.Context) {
 		return
 	}
 
-	resolvedRate, ok := h.resolveKeyBillingRate(c, apiKey)
-	if !ok {
-		h.errorResponse(c, http.StatusInternalServerError, "api_error", "Billing information is unavailable")
-		return
+	var info keyBillingInfoResponse
+	if h.apiKeyService != nil {
+		base, factor, override, err := h.apiKeyService.CurrentKeyBillingRates(c.Request.Context(), apiKey)
+		if err != nil {
+			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Billing information is unavailable")
+			return
+		}
+		info = buildKeyBillingInfoWithVIP(apiKey, base, factor, override, timezone.Now())
+	} else {
+		resolvedRate, ok := h.resolveKeyBillingRate(c, apiKey)
+		if !ok {
+			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Billing information is unavailable")
+			return
+		}
+		info = buildKeyBillingInfo(apiKey, resolvedRate, timezone.Now())
 	}
-
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, buildKeyBillingInfo(apiKey, resolvedRate, timezone.Now()))
+	c.JSON(http.StatusOK, info)
 }
 
 func hasAmbiguousKeyBillingGroups(apiKey *service.APIKey) bool {
@@ -107,18 +118,26 @@ func buildKeyBillingInfo(apiKey *service.APIKey, resolvedRate float64, now time.
 	if resolvedRate != groupRate {
 		userRate = &resolvedRate
 	}
-	appliedPeak := apiKey.Group.PeakMultiplierAt(now)
+	return buildKeyBillingInfoWithVIP(apiKey, resolvedRate, 1, userRate, now)
+}
 
+func buildKeyBillingInfoWithVIP(apiKey *service.APIKey, resolvedRate, factor float64, userRate *float64, now time.Time) keyBillingInfoResponse {
+	appliedPeak := apiKey.Group.PeakMultiplierAt(now)
+	var membershipFactor *float64
+	if factor != 1 {
+		membershipFactor = &factor
+	}
 	response := keyBillingInfoResponse{
-		Object:                  "sub2api.key_billing",
-		SchemaVersion:           keyBillingInfoSchemaVersion,
-		BillingScope:            "token",
-		GroupRateMultiplier:     groupRate,
-		UserRateMultiplier:      userRate,
-		ResolvedRateMultiplier:  resolvedRate,
-		PeakRateEnabled:         apiKey.Group.PeakRateEnabled,
-		EffectiveRateMultiplier: resolvedRate * appliedPeak,
-		ObservedAt:              now.UTC(),
+		Object:                   "sub2api.key_billing",
+		SchemaVersion:            keyBillingInfoSchemaVersion,
+		BillingScope:             "token",
+		GroupRateMultiplier:      apiKey.Group.RateMultiplier,
+		UserRateMultiplier:       userRate,
+		ResolvedRateMultiplier:   resolvedRate,
+		MembershipDiscountFactor: membershipFactor,
+		PeakRateEnabled:          apiKey.Group.PeakRateEnabled,
+		EffectiveRateMultiplier:  resolvedRate * appliedPeak * factor,
+		ObservedAt:               now.UTC(),
 	}
 	if apiKey.Group.PeakRateEnabled {
 		response.PeakStart = &apiKey.Group.PeakStart

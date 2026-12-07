@@ -167,17 +167,18 @@ func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username,
 		defaultRPMLimit = s.settingService.GetDefaultUserRPMLimit(ctx)
 	}
 	user := &User{
-		Email:        email,
-		Username:     strings.TrimSpace(username),
-		PasswordHash: hashedPassword,
-		Role:         RoleUser,
-		Balance:      grantPlan.Balance,
-		Concurrency:  grantPlan.Concurrency,
-		RPMLimit:     defaultRPMLimit,
-		Status:       StatusActive,
-		SignupSource: providerType,
-		RegisterIP:   registerIPFromContext(ctx),
-		LastLoginIP:  loginIPFromContext(ctx),
+		Email:             email,
+		Username:          strings.TrimSpace(username),
+		PasswordHash:      hashedPassword,
+		Role:              RoleUser,
+		Balance:           grantPlan.Balance,
+		Concurrency:       grantPlan.Concurrency,
+		VIPFollowOnCreate: true,
+		RPMLimit:          defaultRPMLimit,
+		Status:            StatusActive,
+		SignupSource:      providerType,
+		RegisterIP:        registerIPFromContext(ctx),
+		LastLoginIP:       loginIPFromContext(ctx),
 	}
 	if err := s.userRepo.Create(ctx, user); err != nil {
 		if errors.Is(err, ErrEmailExists) {
