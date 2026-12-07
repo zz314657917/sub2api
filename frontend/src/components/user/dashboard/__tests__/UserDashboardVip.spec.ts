@@ -91,15 +91,15 @@ describe('UserDashboardVip', () => {
     wrapper.unmount()
   })
 
-  it('retries loading and shows no progress for a disabled membership plan', async () => {
-    getStatus.mockReset().mockRejectedValueOnce(new Error('Service down')).mockResolvedValue({ ...status, enabled: false })
+  it.each([false, true])('hides the whole card until membership is confirmed enabled (request fails: %s)', async (fails) => {
+    getStatus.mockReset()
+    if (fails) getStatus.mockRejectedValue(new Error('Service down'))
+    else getStatus.mockResolvedValue({ ...status, enabled: false })
     const wrapper = render()
+    expect(wrapper.find('section').exists()).toBe(false)
     await flushPromises()
-    expect(wrapper.get('[role=alert]').text()).toContain('Could not load')
-    await wrapper.get('button').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('progress').exists()).toBe(false)
-    expect(wrapper.text()).toContain('Membership is off')
+    expect(wrapper.find('section').exists()).toBe(false)
+    expect(wrapper.text()).toBe('')
     wrapper.unmount()
   })
 

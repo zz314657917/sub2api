@@ -1,5 +1,5 @@
 <template>
-  <section class="card min-w-0 space-y-5 p-4 sm:p-6" aria-labelledby="dashboard-vip-heading">
+  <section v-if="status?.enabled" class="card min-w-0 space-y-5 p-4 sm:p-6" aria-labelledby="dashboard-vip-heading">
     <header class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 id="dashboard-vip-heading" class="text-lg font-semibold text-gray-900 dark:text-white">
