@@ -101,6 +101,60 @@ func TestConvertClaudeMessagesToGeminiGenerateContent_ToolResultImagesOrdered(t 
 	}
 }
 
+func TestConvertClaudeMessagesToGeminiGenerateContent_ToolResultPDF(t *testing.T) {
+	const pdf = `{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0xLjQK"}}`
+	const png = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}`
+	const pdfPart = `{"inlineData":{"mimeType":"application/pdf","data":"JVBERi0xLjQK"}}`
+	const pngPart = `{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgo="}}`
+	for _, model := range []string{"gemini-2.5-flash", "gemini-3.1-pro"} {
+		t.Run(model, func(t *testing.T) {
+			convert := func(t *testing.T, calls, results, later string) []json.RawMessage {
+				t.Helper()
+				body := []byte(`{"messages":[{"role":"assistant","content":[` + calls + `]},{"role":"user","content":[` + results + `]}` + later + `]}`)
+				converted, err := convertClaudeMessagesToGeminiGenerateContent(body, model)
+				require.NoError(t, err)
+				var output struct{ Contents []json.RawMessage }
+				require.NoError(t, json.Unmarshal(converted, &output))
+				return output.Contents
+			}
+			const read = `{"type":"tool_use","id":"pdf-id","name":"Read","input":{}}`
+			const lookup = `{"type":"tool_use","id":"lookup-id","name":"Lookup","input":{}}`
+			t.Run("pure_pdf_final_turn", func(t *testing.T) {
+				turns := convert(t, read, `{"type":"tool_result","tool_use_id":"pdf-id","content":[`+pdf+`]}`, "")
+				require.Len(t, turns, 3)
+				require.JSONEq(t, `{"role":"user","parts":[{"functionResponse":{"name":"Read","response":{"content":"[document attached below]"}}}]}`, string(turns[1]))
+				require.JSONEq(t, `{"role":"user","parts":[`+pdfPart+`]}`, string(turns[2]))
+			})
+			t.Run("mixed_historical_turn", func(t *testing.T) {
+				turns := convert(t, read, `{"type":"tool_result","tool_use_id":"pdf-id","is_error":false,"content":[{"type":"text","text":"before"},`+png+`,`+pdf+`,{"type":"text","text":"after"}]}`, `,{"role":"assistant","content":"Done"},{"role":"user","content":"Thanks"}`)
+				require.Len(t, turns, 4)
+				if model == "gemini-2.5-flash" {
+					require.JSONEq(t, `{"role":"user","parts":[{"functionResponse":{"name":"Read","response":{"content":"before","is_error":false}}},`+pngPart+`,`+pdfPart+`,{"text":"after"}]}`, string(turns[1]))
+				} else {
+					require.JSONEq(t, `{"role":"user","parts":[{"functionResponse":{"name":"Read","response":{"content":"beforeafter","is_error":false},"parts":[`+pngPart+`]}},`+pdfPart+`]}`, string(turns[1]))
+				}
+			})
+			t.Run("parallel_final_turn_with_user_text", func(t *testing.T) {
+				// Reverse result order to exercise the ID-to-name lookup and preserve input order.
+				turns := convert(t, lookup+`,`+read, `{"type":"tool_result","tool_use_id":"pdf-id","content":[`+pdf+`]},{"type":"tool_result","tool_use_id":"lookup-id","content":"found"},{"type":"text","text":"continue"}`, "")
+				require.Len(t, turns, 3)
+				require.JSONEq(t, `{"role":"user","parts":[{"functionResponse":{"name":"Read","response":{"content":"[document attached below]"}}},{"functionResponse":{"name":"Lookup","response":{"content":"found"}}}]}`, string(turns[1]))
+				require.JSONEq(t, `{"role":"user","parts":[`+pdfPart+`,{"text":"continue"}]}`, string(turns[2]))
+			})
+			t.Run("unsupported_documents_keep_existing_behavior", func(t *testing.T) {
+				turns := convert(t, read, `{"type":"tool_result","tool_use_id":"pdf-id","content":[
+					{"type":"document","source":{"type":"url","media_type":"application/pdf","url":"https://example.test/a.pdf"}},
+					{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":""}},
+					{"type":"document","source":{"type":"base64","media_type":"application/zip","data":"YWJj"}},
+					{"type":"document","source":{"type":"text","media_type":"text/plain","data":"not forwarded"}},
+					{"type":"text","text":"kept"}]}`, "")
+				require.Len(t, turns, 2)
+				require.JSONEq(t, `{"role":"user","parts":[{"functionResponse":{"name":"Read","response":{"content":"kept"}}}]}`, string(turns[1]))
+			})
+		})
+	}
+}
+
 func TestGenerateAnthropicMsgIDUsesOfficialShape(t *testing.T) {
 	for range 10 {
 		require.Regexp(t, `^msg_01[0-9A-Za-z]{22}$`, generateAnthropicMsgID())

@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -104,36 +107,171 @@ func prepareOpenAIWSHTTPBridgeBody(payload []byte) ([]byte, error) {
 	return json.Marshal(body)
 }
 
+const (
+	openAIWSHTTPBridgeHistoryLimit        = 64 << 20
+	openAIWSHTTPBridgeProcessHistoryLimit = 512 << 20
+	openAIWSHTTPBridgeHistoryItemOverhead = 64
+)
+
+var openAIWSHTTPBridgeProcessHistoryBytes atomic.Int64
+
+func newOpenAIWSHTTPBridgeHistoryCloseError() error {
+	return NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater,
+		"bridge replay history unavailable; reconnect and send full input", nil)
+}
+
+type openAIWSHTTPBridgeHistory struct {
+	held int
+}
+
+func (h *openAIWSHTTPBridgeHistory) resize(size int) bool {
+	delta := size - h.held
+	if delta <= 0 {
+		openAIWSHTTPBridgeProcessHistoryBytes.Add(int64(delta))
+		h.held = size
+		return true
+	}
+	reason := "connection"
+	if size <= openAIWSHTTPBridgeHistoryLimit {
+		reason = "process"
+		for {
+			used := openAIWSHTTPBridgeProcessHistoryBytes.Load()
+			if int64(delta) > openAIWSHTTPBridgeProcessHistoryLimit-used {
+				break
+			}
+			if openAIWSHTTPBridgeProcessHistoryBytes.CompareAndSwap(used, used+int64(delta)) {
+				h.held = size
+				return true
+			}
+		}
+	}
+	logOpenAIWSModeInfo("bridge_history_limit reason=%s connection_bytes=%d requested_bytes=%d", reason, h.held, size)
+	return false
+}
+
+func (h *openAIWSHTTPBridgeHistory) reserve(size int) bool { return h.resize(h.held + size) }
+
+// Preflight the input without building a replay slice. Measure owned items again
+// after normalization, since marshaling a string can expand its escapes.
+func openAIWSHTTPBridgeHistoryInputFits(payload []byte) bool {
+	input := gjson.Get(string(payload), "input")
+	remaining := openAIWSHTTPBridgeHistoryLimit - len(input.Raw)
+	if !input.IsArray() {
+		return !input.Exists() || remaining >= openAIWSHTTPBridgeHistoryItemOverhead
+	}
+	input.ForEach(func(_, _ gjson.Result) bool {
+		remaining -= openAIWSHTTPBridgeHistoryItemOverhead
+		return remaining >= 0
+	})
+	return remaining >= 0
+}
+
+func openAIWSHTTPBridgeHistoryItemsBytes(items []json.RawMessage) int {
+	size := len(items) * openAIWSHTTPBridgeHistoryItemOverhead
+	for _, item := range items {
+		size += len(item)
+	}
+	return size
+}
+
+// Count immutable bodies shared between replay and failover only once.
+func openAIWSHTTPBridgeHistoryUnionBytes(a, b []json.RawMessage) int {
+	if len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0]) {
+		return openAIWSHTTPBridgeHistoryItemsBytes(a)
+	}
+	size := openAIWSHTTPBridgeHistoryItemsBytes(a) + len(b)*openAIWSHTTPBridgeHistoryItemOverhead
+	prefix := 0
+	for prefix < len(a) && prefix < len(b) && len(a[prefix]) > 0 && len(a[prefix]) == len(b[prefix]) && &a[prefix][0] == &b[prefix][0] {
+		prefix++
+	}
+	seen := make(map[*byte]int, len(a)-prefix)
+	for _, item := range a[prefix:] {
+		if len(item) > 0 {
+			seen[&item[0]] = len(item)
+		}
+	}
+	for _, item := range b[prefix:] {
+		if len(item) > 0 && seen[&item[0]] != len(item) {
+			size += len(item)
+		}
+	}
+	return size
+}
+
+func combineOpenAIWSHTTPBridgeReplayItems(a, b []json.RawMessage) []json.RawMessage {
+	if len(a) == 0 {
+		return b
+	}
+	if len(b) == 0 {
+		return a
+	}
+	return append(slices.Clone(a), b...)
+}
+
+func buildOpenAIWSHTTPBridgeReplayInput(previous []json.RawMessage, previousExists bool, current []json.RawMessage, currentExists bool, needsReplay bool) ([]json.RawMessage, bool) {
+	if !needsReplay || !previousExists {
+		return current, currentExists
+	}
+	previous = filterOpenAIWSHistoricalReplayToolCalls(previous, current)
+	if openAIWSRawItemsHasPrefix(current, previous) {
+		return current, true
+	}
+	return combineOpenAIWSHTTPBridgeReplayItems(previous, current), true
+}
+
 type openAIWSToolCallReplayCollector struct {
 	items    []json.RawMessage
 	seen     map[string]struct{}
 	allItems []json.RawMessage
 	allSeen  map[string]struct{}
+	budget   *openAIWSHTTPBridgeHistory
+	disabled bool
+	overflow bool
+}
+
+func (c *openAIWSToolCallReplayCollector) reserveItem(raw, key string) bool {
+	if c.budget == nil || c.budget.reserve(len(raw)+len(key)+openAIWSHTTPBridgeHistoryItemOverhead) {
+		return true
+	}
+	c.overflow = true
+	c.items, c.allItems, c.seen, c.allSeen = nil, nil, nil, nil
+	return false
 }
 
 func (c *openAIWSToolCallReplayCollector) AddEvent(eventType string, message []byte) {
+	if c.disabled || c.overflow {
+		return
+	}
+	add := func(item gjson.Result) bool {
+		c.addAllItem(item)
+		if !c.overflow {
+			c.addItem(item)
+		}
+		return !c.overflow
+	}
+	body := string(message)
 	switch strings.TrimSpace(eventType) {
 	case "response.output_item.done":
-		item := gjson.GetBytes(message, "item")
-		c.addAllItem(item)
-		c.addItem(item)
+		add(gjson.Get(body, "item"))
 	case "response.completed", "response.done":
-		output := gjson.GetBytes(message, "response.output")
-		if !output.IsArray() {
-			return
-		}
-		for _, item := range output.Array() {
-			c.addAllItem(item)
-			c.addItem(item)
+		output := gjson.Get(body, "response.output")
+		if output.IsArray() {
+			output.ForEach(func(_, item gjson.Result) bool { return add(item) })
 		}
 	}
 }
 
 func (c *openAIWSToolCallReplayCollector) Items() []json.RawMessage {
+	if c.budget != nil {
+		return c.items
+	}
 	return cloneOpenAIWSRawMessages(c.items)
 }
 
 func (c *openAIWSToolCallReplayCollector) AllItems() []json.RawMessage {
+	if c.budget != nil {
+		return c.allItems
+	}
 	return cloneOpenAIWSRawMessages(c.allItems)
 }
 
@@ -152,13 +290,13 @@ func (c *openAIWSToolCallReplayCollector) addAllItem(item gjson.Result) {
 	if key == "" {
 		key = raw
 	}
+	if _, ok := c.allSeen[key]; ok || !c.reserveItem(raw, key) {
+		return
+	}
 	if c.allSeen == nil {
 		c.allSeen = make(map[string]struct{})
 	}
-	if _, ok := c.allSeen[key]; ok {
-		return
-	}
-	c.allSeen[key] = struct{}{}
+	c.allSeen[strings.Clone(key)] = struct{}{}
 	c.allItems = append(c.allItems, json.RawMessage(raw))
 }
 
@@ -180,13 +318,13 @@ func (c *openAIWSToolCallReplayCollector) addItem(item gjson.Result) {
 	if key == "" {
 		key = raw
 	}
+	if _, ok := c.seen[key]; ok || !c.reserveItem(raw, key) {
+		return
+	}
 	if c.seen == nil {
 		c.seen = make(map[string]struct{})
 	}
-	if _, ok := c.seen[key]; ok {
-		return
-	}
-	c.seen[key] = struct{}{}
+	c.seen[strings.Clone(key)] = struct{}{}
 	c.items = append(c.items, json.RawMessage(raw))
 }
 
@@ -228,6 +366,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	imageInputSize string,
 	turn int,
 	writeClientMessage func([]byte) error,
+	bridgeReplayCollector ...*openAIWSToolCallReplayCollector,
 ) (*OpenAIForwardResult, error) {
 	if s == nil {
 		return nil, errors.New("service is nil")
@@ -343,9 +482,13 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	tokenEventCount := 0
 	terminalEventCount := 0
 	replayCollector := &openAIWSToolCallReplayCollector{}
+	if len(bridgeReplayCollector) > 0 && bridgeReplayCollector[0] != nil {
+		replayCollector = bridgeReplayCollector[0]
+	}
 	firstEventType := ""
 	lastEventType := ""
 	upstreamTerminalEvent := ""
+	parentEligible := false
 	sawDone := false
 	wroteDownstream := false
 	clientDisconnected := false
@@ -380,6 +523,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			Stream:                        reqStream,
 			OpenAIWSMode:                  true,
 			UpstreamTerminalEvent:         upstreamTerminalEvent,
+			wsHTTPBridgeParentEligible:    parentEligible,
 			ResponseHeaders:               cloneHeader(resp.Header),
 			Duration:                      time.Since(turnStart),
 			FirstTokenMs:                  firstTokenMs,
@@ -535,8 +679,17 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			return resultWithUsage(), errors.New(errMessage)
 		}
 		if isOpenAIWSTerminalEvent(eventType) {
+			if eventResponseID != "" {
+				responseID = eventResponseID
+			}
 			terminalEventCount++
 			upstreamTerminalEvent = s.handleOpenAIWSTerminalTransientFailure(ctx, account, mappedModel, resp.Header, upstreamMessage)
+			if upstreamTerminalEvent == "response.completed" || upstreamTerminalEvent == "response.done" {
+				status := gjson.GetBytes(upstreamMessage, "response.status")
+				// Older terminals omit status. When present, only a successful
+				// status may establish the parent of the next bridge turn.
+				parentEligible = !status.Exists() || status.String() == "completed"
+			}
 			firstTokenMsValue := -1
 			if firstTokenMs != nil {
 				firstTokenMsValue = *firstTokenMs

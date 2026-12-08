@@ -3735,6 +3735,13 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 		}
 
 		parts := make([]any, 0)
+		type toolResultTail struct {
+			position int
+			parts    []any
+		}
+		var toolTails []toolResultTail
+		lastToolResponse := -1
+		hasToolPDF := false
 		droppedThinking := false
 		switch content := mm["content"].(type) {
 		case string:
@@ -3788,22 +3795,32 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 					if name == "" {
 						name = "tool"
 					}
-					text, attachments := convertClaudeToolResultContent(bm["content"])
+					var text string
+					var attachments, responseParts []any
+					var hasPDF bool
 					if multimodalToolResults {
 						text = extractClaudeContentText(bm["content"])
-						attachments = extractClaudeToolResultImageParts(bm["content"])
+						responseParts, attachments = extractClaudeToolResultInlineParts(bm["content"])
+						hasPDF = len(attachments) > 0
+						if text == "" && hasPDF {
+							text = "[document attached below]"
+						}
+					} else {
+						text, attachments, hasPDF = convertClaudeToolResultContent(bm["content"])
 					}
+					hasToolPDF = hasToolPDF || hasPDF
 					result := map[string]any{"content": text}
 					if isError, ok := bm["is_error"].(bool); ok {
 						result["is_error"] = isError
 					}
 					response := map[string]any{"name": name, "response": result}
-					if multimodalToolResults && len(attachments) > 0 {
-						response["parts"] = attachments
+					if len(responseParts) > 0 {
+						response["parts"] = responseParts
 					}
 					parts = append(parts, map[string]any{"functionResponse": response})
-					if !multimodalToolResults {
-						parts = append(parts, attachments...)
+					lastToolResponse = len(parts)
+					if len(attachments) > 0 {
+						toolTails = append(toolTails, toolResultTail{position: lastToolResponse, parts: attachments})
 					}
 
 				case "image":
@@ -3830,6 +3847,22 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 			}
 		default:
 			// ignore
+		}
+		if len(toolTails) > 0 {
+			withTails := make([]any, 0, len(parts))
+			start := 0
+			for _, tail := range toolTails {
+				position := tail.position
+				if hasToolPDF {
+					// Keep parallel function responses together. Preserve the order of
+					// their media/text tails and any subsequent user content.
+					position = lastToolResponse
+				}
+				withTails = append(withTails, parts[start:position]...)
+				withTails = append(withTails, tail.parts...)
+				start = position
+			}
+			parts = append(withTails, parts[start:]...)
 		}
 		// 只含思考块的消息去掉思考后为空，整条跳过（Gemini 拒收空 parts）。
 		if droppedThinking && len(parts) == 0 {
@@ -3872,15 +3905,16 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 	return out, nil
 }
 
-// Keep the legacy text-only response shape. With images, leading text stays in
-// functionResponse and subsequent image/text parts follow it in source order.
-func convertClaudeToolResultContent(v any) (string, []any) {
+// Keep the legacy text-only response shape. Leading text stays in
+// functionResponse and subsequent attachments/text follow it in source order.
+func convertClaudeToolResultContent(v any) (string, []any, bool) {
 	arr, ok := v.([]any)
 	if !ok {
-		return extractClaudeContentText(v), nil
+		return extractClaudeContentText(v), nil, false
 	}
 	var leading strings.Builder
 	var parts []any
+	hasPDF := false
 	for _, item := range arr {
 		block, ok := item.(map[string]any)
 		if !ok {
@@ -3894,6 +3928,11 @@ func convertClaudeToolResultContent(v any) (string, []any) {
 				} else {
 					parts = append(parts, map[string]any{"text": text})
 				}
+			}
+		case "document":
+			if part := claudeToolResultPDFPart(block); part != nil {
+				parts = append(parts, part)
+				hasPDF = true
 			}
 		case "image":
 			src, ok := block["source"].(map[string]any)
@@ -3921,9 +3960,25 @@ func convertClaudeToolResultContent(v any) (string, []any) {
 	}
 	text := leading.String()
 	if text == "" && len(parts) > 0 {
-		text = "[image attached below]"
+		if hasPDF {
+			text = "[document attached below]"
+		} else {
+			text = "[image attached below]"
+		}
 	}
-	return text, parts
+	return text, parts, hasPDF
+}
+
+func claudeToolResultPDFPart(block map[string]any) map[string]any {
+	source, ok := block["source"].(map[string]any)
+	if !ok || source["type"] != "base64" || source["media_type"] != "application/pdf" {
+		return nil
+	}
+	data, _ := source["data"].(string)
+	if data == "" {
+		return nil
+	}
+	return map[string]any{"inlineData": map[string]any{"mimeType": "application/pdf", "data": data}}
 }
 
 func extractClaudeContentText(v any) string {
@@ -4334,16 +4389,24 @@ func (s *GeminiMessagesCompatService) recordGeminiNativeUpstreamError(c *gin.Con
 	return upstreamMsg
 }
 
-func extractClaudeToolResultImageParts(v any) []any {
+func extractClaudeToolResultInlineParts(v any) (images, pdfs []any) {
 	arr, ok := v.([]any)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 
-	parts := make([]any, 0)
 	for _, part := range arr {
 		pm, ok := part.(map[string]any)
-		if !ok || pm["type"] != "image" {
+		if !ok {
+			continue
+		}
+		if pm["type"] == "document" {
+			// Gemini accepts PDFs as turn-level parts, not functionResponse.parts.
+			if pdf := claudeToolResultPDFPart(pm); pdf != nil {
+				pdfs = append(pdfs, pdf)
+			}
+		}
+		if pm["type"] != "image" {
 			continue
 		}
 		source, ok := pm["source"].(map[string]any)
@@ -4358,14 +4421,14 @@ func extractClaudeToolResultImageParts(v any) []any {
 		if mediaType == "" || data == "" {
 			continue
 		}
-		parts = append(parts, map[string]any{
+		images = append(images, map[string]any{
 			"inlineData": map[string]any{
 				"mimeType": mediaType,
 				"data":     data,
 			},
 		})
 	}
-	return parts
+	return images, pdfs
 }
 
 func (d *geminiTextDelta) next(incoming string) string {

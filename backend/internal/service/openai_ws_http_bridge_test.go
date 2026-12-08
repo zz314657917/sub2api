@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -796,4 +797,161 @@ func TestOpenAIWSHTTPBridgeCompleteToolContextWithoutPreviousResponseIDDoesNotRe
 	require.Len(t, secondInput, 3)
 	require.Equal(t, "custom_tool_call", secondInput[0].Get("type").String())
 	require.Equal(t, "custom_tool_call_output", secondInput[1].Get("type").String())
+}
+
+func TestOpenAIWSHTTPBridgeV028ParentAndBudget(t *testing.T) {
+	const initial = `{"type":"response.create","model":"%s","input":"first"}`
+	const follow = `{"type":"response.create","model":"%s","previous_response_id":"%s","input":"next"}`
+	const fresh = `{"type":"response.create","model":"%s","input":"new chain"}`
+	for _, tc := range []struct {
+		name, terminal, parent, responseStatus  string
+		grok, loseHistory, restart, endOverflow bool
+		wantClose                               coderws.StatusCode
+	}{
+		{name: "wrong parent", terminal: "response.completed", parent: "resp_wrong", wantClose: coderws.StatusPolicyViolation},
+		{name: "failed parent", terminal: "response.failed", parent: "resp_first", wantClose: coderws.StatusPolicyViolation},
+		{name: "successful parent", terminal: "response.completed", parent: "resp_first"},
+		{name: "done with failed status cannot be a parent", terminal: "response.done", parent: "resp_first", responseStatus: "failed", wantClose: coderws.StatusPolicyViolation},
+		{name: "done with completed status can be a parent", terminal: "response.done", parent: "resp_first", responseStatus: "completed"},
+		{name: "legacy done without status can be a parent", terminal: "response.done", parent: "resp_first"},
+		{name: "budget before parent check", terminal: "response.completed", parent: "resp_wrong", loseHistory: true, wantClose: coderws.StatusTryAgainLater},
+		{name: "end of turn resize drops entire history", terminal: "response.completed", parent: "resp_first", endOverflow: true, wantClose: coderws.StatusTryAgainLater},
+		{name: "full input restarts", terminal: "response.completed", parent: "resp_new", loseHistory: true, restart: true},
+		{name: "Grok parent exemption", terminal: "response.completed", parent: "resp_opaque", grok: true},
+		{name: "Grok still bounded", terminal: "response.completed", parent: "resp_opaque", grok: true, loseHistory: true, wantClose: coderws.StatusTryAgainLater},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model, platform := "gpt-5.1", PlatformOpenAI
+			if tc.grok {
+				model, platform = "grok-4.3", PlatformGrok
+			}
+			const outputItem = `{"type":"message","id":"o","role":"assistant","content":[]}`
+			makeResponse := func(kind, id string) *http.Response {
+				output := `[]`
+				if tc.endOverflow && id == "resp_first" {
+					output = `[` + outputItem + `]`
+				}
+				statusField := ""
+				if id == "resp_first" && tc.responseStatus != "" {
+					statusField = fmt.Sprintf(`,"status":%q`, tc.responseStatus)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf("data: {\"type\":%q,\"response\":{\"id\":%q,\"model\":%q,\"output\":%s,\"usage\":{\"input_tokens\":1}%s}}\n\n", kind, id, model, output, statusField)))}
+			}
+			upstream := &httpUpstreamRecorder{responses: []*http.Response{makeResponse(tc.terminal, "resp_first"), makeResponse("response.completed", "resp_new"), makeResponse("response.completed", "resp_next")}}
+			cfg := &config.Config{}
+			cfg.Gateway.OpenAIWS.Enabled = true
+			cfg.Gateway.OpenAIWS.APIKeyEnabled = true
+			cfg.Gateway.OpenAIWS.ResponsesWebsocketsV2 = true
+			cfg.Gateway.OpenAIWS.HTTPBridgeEnabled = true
+			cfg.Gateway.OpenAIWS.HTTPBridgeThresholdBytes = 1
+			cfg.Gateway.OpenAIWS.ReadTimeoutSeconds = 3
+			cfg.Gateway.OpenAIWS.WriteTimeoutSeconds = 3
+			svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: upstream, cache: &stubGatewayCache{}, openaiWSResolver: NewOpenAIWSProtocolResolver(cfg)}
+			account := &Account{ID: 1, Platform: platform, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "fake-key"}, Extra: map[string]any{"responses_websockets_v2_enabled": true}}
+			var fillers [8]openAIWSHTTPBridgeHistory
+			if tc.loseHistory || tc.endOverflow {
+				for i := range fillers {
+					size := openAIWSHTTPBridgeHistoryLimit
+					if tc.endOverflow && i == 0 {
+						// Allow input and output reservations, but not the additional
+						// replay slice entries needed while retaining both histories.
+						size -= len(`"first"`) + len(outputItem) + len("o") + 2*openAIWSHTTPBridgeHistoryItemOverhead
+					}
+					require.True(t, fillers[i].reserve(size))
+				}
+			}
+			t.Cleanup(func() {
+				for i := range fillers {
+					fillers[i].resize(0)
+				}
+			})
+			errCh := make(chan error, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := coderws.Accept(w, r, nil)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				defer conn.CloseNow()
+				_, first, err := conn.Read(r.Context())
+				if err != nil {
+					errCh <- err
+					return
+				}
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = r
+				err = svc.ProxyResponsesWebSocketFromClient(r.Context(), c, conn, account, "fake-key", first, nil)
+				var closeErr *OpenAIWSClientCloseError
+				if errors.As(err, &closeErr) {
+					_ = conn.Close(closeErr.StatusCode(), closeErr.Reason())
+				}
+				errCh <- err
+			}))
+			defer server.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			client, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+			require.NoError(t, err)
+			defer client.CloseNow()
+			send := func(s string) { require.NoError(t, client.Write(ctx, coderws.MessageText, []byte(s))) }
+			read := func(kind, id string) {
+				_, event, err := client.Read(ctx)
+				require.NoError(t, err)
+				require.Equal(t, kind, gjson.GetBytes(event, "type").String())
+				require.Equal(t, id, gjson.GetBytes(event, "response.id").String())
+			}
+			send(fmt.Sprintf(initial, model))
+			read(tc.terminal, "resp_first")
+			if tc.restart {
+				// Restore process space only after successful uncached streaming.
+				fillers[0].resize(0)
+				send(fmt.Sprintf(fresh, model))
+				read("response.completed", "resp_new")
+			}
+			send(fmt.Sprintf(follow, model, tc.parent))
+			wantPosts := 1
+			if tc.wantClose != 0 {
+				_, _, err = client.Read(ctx)
+				require.Equal(t, tc.wantClose, coderws.CloseStatus(err))
+			} else {
+				id := "resp_new"
+				wantPosts = 2
+				if tc.restart {
+					id, wantPosts = "resp_next", 3
+				}
+				read("response.completed", id)
+				require.NoError(t, client.Close(coderws.StatusNormalClosure, "done"))
+			}
+			select {
+			case err = <-errCh:
+				if tc.wantClose == 0 {
+					require.NoError(t, err)
+				} else {
+					var closeErr *OpenAIWSClientCloseError
+					require.ErrorAs(t, err, &closeErr)
+					require.Equal(t, tc.wantClose, closeErr.StatusCode())
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			require.Len(t, upstream.bodies, wantPosts)
+			for _, body := range upstream.bodies {
+				require.False(t, gjson.GetBytes(body, "previous_response_id").Exists())
+			}
+			if tc.wantClose == 0 {
+				first := "first"
+				if tc.restart {
+					first = "new chain"
+				}
+				input := gjson.GetBytes(upstream.bodies[wantPosts-1], "input").Array()
+				require.Len(t, input, 2)
+				require.Equal(t, first, input[0].String())
+				require.Equal(t, "next", input[1].String())
+			}
+			for i := range fillers {
+				fillers[i].resize(0)
+			}
+			require.Zero(t, openAIWSHTTPBridgeProcessHistoryBytes.Load())
+		})
+	}
 }

@@ -863,7 +863,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					continue
 				}
 				submitPartialResponsesUsage(result)
-				h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, false, nil, account.GetMappedModel(reqModel))
+				if !errors.Is(err, service.ErrOpenAISSEReaderPanic) {
+					h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, false, nil, account.GetMappedModel(reqModel))
+				}
 				if c.Request.Context().Err() != nil {
 					return
 				}

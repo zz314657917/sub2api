@@ -462,6 +462,7 @@ func (s *BillingService) initFallbackPricing() {
 	s.fallbackPrices["kimi-k2-thinking"] = &ModelPricing{InputPricePerToken: 0.56e-6, OutputPricePerToken: 2.24e-6, CacheReadPricePerToken: 0.14e-6}
 	s.fallbackPrices["kimi-k2"] = &ModelPricing{InputPricePerToken: 0.56e-6, OutputPricePerToken: 2.24e-6, CacheReadPricePerToken: 0.14e-6}
 
+	s.fallbackPrices["minimax-m4"] = &ModelPricing{InputPricePerToken: 0.80e-6, OutputPricePerToken: 3.10e-6, CacheReadPricePerToken: 0.05e-6}
 	s.fallbackPrices["minimax-m3"] = &ModelPricing{InputPricePerToken: 0.60e-6, OutputPricePerToken: 2.40e-6, CacheReadPricePerToken: 0.12e-6}
 	s.fallbackPrices["minimax-m2.7-highspeed"] = &ModelPricing{InputPricePerToken: 0.60e-6, OutputPricePerToken: 2.40e-6, CacheReadPricePerToken: 0.06e-6}
 	s.fallbackPrices["minimax-m2.7"] = &ModelPricing{InputPricePerToken: 0.30e-6, OutputPricePerToken: 1.20e-6, CacheReadPricePerToken: 0.06e-6}
@@ -554,6 +555,11 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	}
 	if strings.HasPrefix(modelLower, "deepseek-") {
 		return nil
+	}
+
+	// Exact model IDs take precedence over model-family keywords in route prefixes.
+	if lastOpenAIModelSegment(modelLower) == "minimax-m4" {
+		return s.fallbackPrices["minimax-m4"]
 	}
 
 	// 按模型系列匹配

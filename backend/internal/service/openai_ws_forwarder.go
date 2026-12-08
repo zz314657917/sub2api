@@ -1706,8 +1706,13 @@ func sanitizeOpenAIWSHistoricalReplayToolCalls(
 	previousItems []json.RawMessage,
 	currentItems []json.RawMessage,
 ) []json.RawMessage {
+	return cloneOpenAIWSRawMessages(filterOpenAIWSHistoricalReplayToolCalls(previousItems, currentItems))
+}
+
+// The bridge owns immutable replay bodies and can share them across its two histories.
+func filterOpenAIWSHistoricalReplayToolCalls(previousItems, currentItems []json.RawMessage) []json.RawMessage {
 	if len(previousItems) == 0 {
-		return cloneOpenAIWSRawMessages(previousItems)
+		return previousItems
 	}
 	outputCallIDs := make(map[string]struct{})
 	collectOutputCallIDs := func(items []json.RawMessage) {
@@ -1731,7 +1736,7 @@ func sanitizeOpenAIWSHistoricalReplayToolCalls(
 				continue
 			}
 		}
-		sanitized = append(sanitized, append(json.RawMessage(nil), item...))
+		sanitized = append(sanitized, item)
 	}
 	return sanitized
 }
@@ -3194,6 +3199,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			storeDisabled,
 		)
 		currentBridgePayload := firstPayload
+		var history openAIWSHTTPBridgeHistory
+		defer history.resize(0)
+		historyLost := false
+		bridgeLastResponseID := ""
 		var bridgeReplayInput []json.RawMessage
 		bridgeReplayInputExists := false
 		var bridgeAccountFailoverInput []json.RawMessage
@@ -3217,24 +3226,46 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			toolOutputCoverage := AnalyzeToolCallOutputContextCoverageBytes(currentBridgePayload.payloadRaw)
 			needsBridgeReplay := currentBridgePayload.previousResponseID != "" ||
 				(toolOutputCoverage.HasFunctionCallOutput && !toolOutputCoverage.ContextCoversAllCallIDs)
-			turnReplayInput, turnReplayInputExists, replayInputErr := buildOpenAIWSReplayInputSequence(
-				bridgeReplayInput,
-				bridgeReplayInputExists,
-				currentBridgePayload.payloadRaw,
-				needsBridgeReplay,
-			)
-			if replayInputErr != nil {
-				return fmt.Errorf("build websocket http bridge replay input: %w", replayInputErr)
+			if needsBridgeReplay && historyLost {
+				return newOpenAIWSHTTPBridgeHistoryCloseError()
 			}
-			turnAccountFailoverInput, turnAccountFailoverInputExists, failoverInputErr := buildOpenAIWSReplayInputSequence(
-				bridgeAccountFailoverInput,
-				bridgeAccountFailoverInputExists,
-				currentBridgePayload.payloadRaw,
-				needsBridgeReplay,
-			)
-			if failoverInputErr != nil {
-				return fmt.Errorf("build websocket account failover input: %w", failoverInputErr)
+			if parent := currentBridgePayload.previousResponseID; parent != "" && account.Platform != PlatformGrok &&
+				(parent != bridgeLastResponseID || !bridgeReplayInputExists || len(bridgeReplayInput) == 0) {
+				return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation,
+					"previous_response_id cannot be resolved on this connection; resend full input without previous_response_id", nil)
 			}
+			if !needsBridgeReplay {
+				bridgeReplayInput, bridgeAccountFailoverInput = nil, nil
+				bridgeReplayInputExists, bridgeAccountFailoverInputExists = false, false
+				history.resize(0)
+			}
+			var turnReplayInput, turnAccountFailoverInput, currentItems []json.RawMessage
+			var turnReplayInputExists, turnAccountFailoverInputExists, currentExists, parsed bool
+			cacheTurn := openAIWSHTTPBridgeHistoryInputFits(bridgePayloadRaw)
+			if cacheTurn {
+				var err error
+				currentItems, currentExists, err = openAIWSExtractNormalizedInputSequence(bridgePayloadRaw)
+				if err != nil {
+					return fmt.Errorf("build websocket http bridge replay input: %w", err)
+				}
+				parsed = true
+				cacheTurn = history.reserve(openAIWSHTTPBridgeHistoryItemsBytes(currentItems))
+				if cacheTurn {
+					turnReplayInput, turnReplayInputExists = buildOpenAIWSHTTPBridgeReplayInput(
+						bridgeReplayInput, bridgeReplayInputExists, currentItems, currentExists, needsBridgeReplay)
+					turnAccountFailoverInput, turnAccountFailoverInputExists = buildOpenAIWSHTTPBridgeReplayInput(
+						bridgeAccountFailoverInput, bridgeAccountFailoverInputExists, currentItems, currentExists, needsBridgeReplay)
+					cacheTurn = history.resize(openAIWSHTTPBridgeHistoryUnionBytes(turnReplayInput, turnAccountFailoverInput))
+				}
+			}
+			if !cacheTurn {
+				if needsBridgeReplay {
+					return newOpenAIWSHTTPBridgeHistoryCloseError()
+				}
+				turnReplayInput, turnReplayInputExists = nil, false
+				history.resize(0)
+			}
+			collector := &openAIWSToolCallReplayCollector{budget: &history, disabled: !cacheTurn}
 			if needsBridgeReplay && turnReplayInputExists {
 				updatedPayload, setInputErr := setOpenAIWSPayloadInputSequence(
 					currentBridgePayload.payloadRaw,
@@ -3269,6 +3300,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				currentBridgePayload.imageInputSize,
 				turn,
 				writeClientMessage,
+				collector,
 			)
 			if hooks != nil && hooks.AfterTurn != nil {
 				hooks.AfterTurn(turn, result, bridgeErr)
@@ -3276,6 +3308,16 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if bridgeErr != nil {
 				var failoverErr *UpstreamFailoverError
 				if turn > 1 && errors.As(bridgeErr, &failoverErr) && failoverErr != nil {
+					if !cacheTurn {
+						if !parsed {
+							var err error
+							currentItems, currentExists, err = openAIWSExtractNormalizedInputSequence(currentBridgePayload.payloadRaw)
+							if err != nil {
+								return fmt.Errorf("build websocket http bridge failover input: %w", err)
+							}
+						}
+						turnAccountFailoverInput, turnAccountFailoverInputExists = currentItems, currentExists
+					}
 					retryPayload, retrySafe, retryPayloadErr := buildOpenAIWSCurrentTurnRetryPayload(
 						bridgePayloadRaw,
 						turnAccountFailoverInput,
@@ -3295,20 +3337,18 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if result == nil {
 				return errors.New("websocket http bridge turn result is nil")
 			}
-			bridgeReplayInput = cloneOpenAIWSRawMessages(turnReplayInput)
-			bridgeReplayInputExists = turnReplayInputExists
-			if result.wsReplayInputExists {
-				bridgeReplayInput = append(bridgeReplayInput, cloneOpenAIWSRawMessages(result.wsReplayInput)...)
-				bridgeReplayInputExists = true
+			historyLost = !cacheTurn || collector.overflow
+			if !historyLost {
+				bridgeReplayInput = combineOpenAIWSHTTPBridgeReplayItems(turnReplayInput, result.wsReplayInput)
+				bridgeReplayInputExists = turnReplayInputExists || result.wsReplayInputExists
+				bridgeAccountFailoverInput = combineOpenAIWSHTTPBridgeReplayItems(turnAccountFailoverInput, result.wsAccountFailoverReplayInput)
+				bridgeAccountFailoverInputExists = turnAccountFailoverInputExists || len(result.wsAccountFailoverReplayInput) > 0
+				historyLost = !history.resize(openAIWSHTTPBridgeHistoryUnionBytes(bridgeReplayInput, bridgeAccountFailoverInput))
 			}
-			bridgeAccountFailoverInput = cloneOpenAIWSRawMessages(turnAccountFailoverInput)
-			bridgeAccountFailoverInputExists = turnAccountFailoverInputExists
-			if len(result.wsAccountFailoverReplayInput) > 0 {
-				bridgeAccountFailoverInput = append(
-					bridgeAccountFailoverInput,
-					cloneOpenAIWSRawMessages(result.wsAccountFailoverReplayInput)...,
-				)
-				bridgeAccountFailoverInputExists = true
+			if historyLost {
+				bridgeReplayInput, bridgeAccountFailoverInput = nil, nil
+				bridgeReplayInputExists, bridgeAccountFailoverInputExists = false, false
+				history.resize(0)
 			}
 			if bridgeTurnState := strings.TrimSpace(result.ResponseHeaders.Get(openAIWSTurnStateHeader)); bridgeTurnState != "" {
 				turnState = bridgeTurnState
@@ -3317,6 +3357,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				}
 			}
 			responseID := strings.TrimSpace(result.RequestID)
+			bridgeLastResponseID = ""
+			if result.wsHTTPBridgeParentEligible {
+				bridgeLastResponseID = responseID
+			}
 			if responseID != "" && stateStore != nil {
 				ttl := s.openAIWSResponseStickyTTL()
 				logOpenAIWSBindResponseAccountWarn(groupID, account.ID, responseID, stateStore.BindResponseAccount(ctx, groupID, responseID, account.ID, ttl))
