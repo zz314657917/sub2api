@@ -1,13 +1,22 @@
 package securityaudit
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
+	"io"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
@@ -111,6 +120,139 @@ func TestPromptSnapshotNormalizesTextProtocolsWithoutMutatingRequestBody(t *test
 			require.Equal(t, originalBody, body)
 		})
 	}
+}
+
+func TestPromptSnapshotMinimizesInlineImagesAcrossAuditPaths(t *testing.T) {
+	payload := smallAuditRaster(t, png.Encode)
+	header := "data:image/png;base64,"
+	old := "旧轮文本"
+	previous := "缩略图 [" + header + payload + "] 结束"
+	user := " ｌａｔｅｓｔ😀 (" + header + payload + ") 末尾 "
+	body := mustJSON(t, map[string]any{"messages": []map[string]string{
+		{"role": "user", "content": old},
+		{"role": "assistant", "content": previous},
+		{"role": "user", "content": user},
+	}})
+	original := bytes.Clone(body)
+	req := Request{Protocol: "openai_chat_completions", Body: body}
+
+	wantLatest := "latest😀 (" + header + "[image data omitted]) 末尾"
+	wantPrevious := "缩略图 [" + header + "[image data omitted]] 结束"
+	wantFullScan := wantLatest + promptAuditPrioritySeparator + old + "\n\n" + wantPrevious
+	full, err := ExtractPromptSnapshot(req)
+	require.NoError(t, err)
+	require.Equal(t, wantFullScan, full.ScanText)
+	require.Equal(t, wantLatest+"\n\n"+old+"\n\n"+wantPrevious, full.FullPrompt)
+	require.Equal(t, utf8.RuneCountInString(full.FullPrompt), full.PromptLength)
+	require.Equal(t, 3, full.MessageCount)
+	digest := sha256.Sum256([]byte(full.FullPrompt))
+	require.Equal(t, hex.EncodeToString(digest[:]), full.PromptHash)
+
+	narrow, err := ExtractBlockingPromptSnapshot(req, true)
+	require.NoError(t, err)
+	require.Equal(t, wantLatest+promptAuditPrioritySeparator+wantPrevious, narrow.ScanText)
+	require.Equal(t, 2, narrow.MessageCount)
+	blockingFull, err := ExtractBlockingPromptSnapshot(req, false)
+	require.NoError(t, err)
+	require.Equal(t, full, blockingFull)
+
+	repo := &fakeJobRepository{createJob: &Job{ID: 41}}
+	store := &fakePayloadStore{}
+	enqueuer := NewEnqueuer(&fakeConfigStore{cfg: asyncConfig(), active: true}, repo, store)
+	require.NoError(t, enqueuer.Enqueue(context.Background(), req))
+	queued, err := store.Get(context.Background(), 41)
+	require.NoError(t, err)
+	require.Equal(t, wantFullScan, queued)
+	require.Empty(t, repo.createdSnapshot.ScanText)
+	require.Equal(t, original, body)
+
+	var chunks []string
+	var sharedDeadline time.Time
+	evaluator := NewGuardEvaluator(PromptScannerFunc(func(ctx context.Context, _ ActiveEndpoint, chunk string, _ []string) (*NormalizedResult, error) {
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+		if len(chunks) == 0 {
+			sharedDeadline = deadline
+		}
+		require.Equal(t, sharedDeadline, deadline)
+		chunks = append(chunks, chunk)
+		return &NormalizedResult{Decision: EventPass, RiskLevel: RiskLow, Action: ActionAllow}, nil
+	}), nil, nil)
+	decision, err := evaluator.Evaluate(context.Background(), guardConfig(ActiveEndpoint{ID: "fake", Enabled: true, TimeoutMS: 1000, InputLimit: 16}), narrow)
+	require.NoError(t, err)
+	require.Equal(t, DecisionAllow, decision.Kind)
+	require.Greater(t, len(chunks), 2)
+	require.Equal(t, wantLatest+wantPrevious, strings.Join(chunks, ""))
+	for _, chunk := range chunks {
+		require.True(t, utf8.ValidString(chunk))
+		require.LessOrEqual(t, utf8.RuneCountInString(chunk), 16)
+	}
+}
+
+func TestPromptSnapshotMinimizesVerifiedRasterFormats(t *testing.T) {
+	imgJPEG := smallAuditRaster(t, func(w io.Writer, img image.Image) error { return jpeg.Encode(w, img, nil) })
+	imgGIF := smallAuditRaster(t, func(w io.Writer, img image.Image) error { return gif.Encode(w, img, nil) })
+	imgPNG := smallAuditRaster(t, png.Encode)
+	// Normal, lossless, 1x1 solid-color WebP, generated with Pillow.
+	const imgWebP = "UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQx1a0uv+BiOh/AAA="
+	for _, tt := range []struct{ name, header, data string }{
+		{"png", "data:image/png;base64,", imgPNG},
+		{"jpeg", "data:image/jpeg;base64,", imgJPEG},
+		{"gif", "data:image/gif;base64,", imgGIF},
+		{"webp", "data:image/webp;base64,", imgWebP},
+		{"escaped and mixed case", `DaTa:ImAgE\/JPEG;name=thumbnail;BaSe64, `, strings.ReplaceAll(imgJPEG, "/", `\/`)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			text := `(“preview”) {"image":"` + tt.header + tt.data + `"} finished`
+			want := `(“preview”) {"image":"` + tt.header + `[image data omitted]"} finished`
+			snapshot, err := ExtractPromptSnapshot(Request{Protocol: "openai_responses", Body: mustJSON(t, map[string]string{"input": text})})
+			require.NoError(t, err)
+			require.Equal(t, want, snapshot.ScanText)
+		})
+	}
+}
+
+func TestPromptSnapshotRetainsUnconfirmedAndOverBudgetInlineText(t *testing.T) {
+	pngPayload := smallAuditRaster(t, png.Encode)
+	pngHeader := "data:image/png;base64,"
+	// Plain generated text and valid images in differently labelled or unsupported
+	// URIs stay visible. Restrict the byte budget with a small image fixture.
+	plain := pngHeader + base64.StdEncoding.EncodeToString([]byte("sample note"))
+	unsupported := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`))
+	mismatched := "data:image/jpeg;base64," + pngPayload
+	text := " start " + plain + " | " + unsupported + " | " + mismatched + " finish "
+	snapshot, err := ExtractBlockingPromptSnapshot(Request{Protocol: "openai_responses", Body: mustJSON(t, map[string]string{"instructions": text})}, true)
+	require.NoError(t, err)
+	require.Equal(t, strings.TrimSpace(text), snapshot.ScanText)
+
+	imageText := "preview (" + pngHeader + pngPayload + ") finished"
+	budget := inlineImageBudget{checks: 1, encodedBytes: len(pngPayload) - 1, pixels: maxInlineImagePixels}
+	require.Equal(t, imageText, budget.omitInlineImages(imageText))
+
+	// The per-snapshot cap is shared across all extracted text segments.
+	segments := make([]promptSegment, maxInlineImageChecks+1)
+	for i := range segments {
+		segments[i] = promptSegment{text: imageText}
+	}
+	normalized := normalizedPromptSegments(segments)
+	require.Len(t, normalized, len(segments))
+	for _, segment := range normalized[:maxInlineImageChecks] {
+		require.Equal(t, "preview ("+pngHeader+"[image data omitted]) finished", segment.text)
+	}
+	require.Equal(t, imageText, normalized[maxInlineImageChecks].text)
+}
+
+func smallAuditRaster(t *testing.T, encode func(io.Writer, image.Image) error) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 12, 12))
+	for y := 0; y < 12; y++ {
+		for x := 0; x < 12; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: uint8(x * 16), G: uint8(y * 16), B: uint8((x + y) * 10), A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	require.NoError(t, encode(&buf, img))
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
 func TestPromptSnapshotNormalizationRetainsPriorityAndOmitsEmptySegments(t *testing.T) {
@@ -432,7 +574,7 @@ func TestBuildPromptPreviewFullyMasksShortUnlabelledSecrets(t *testing.T) {
 	require.Contains(t, partial, "***")
 }
 
-func mustJSON(t *testing.T, value string) []byte {
+func mustJSON(t *testing.T, value any) []byte {
 	t.Helper()
 	raw, err := json.Marshal(value)
 	require.NoError(t, err)

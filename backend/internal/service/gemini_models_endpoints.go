@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/googleapi"
@@ -27,7 +30,55 @@ func (s *GeminiMessagesCompatService) ForwardAIStudioGET(ctx context.Context, ac
 	if strings.HasPrefix(path, "/v1beta/models/") {
 		return s.ForwardGetModel(ctx, account, strings.TrimPrefix(path, "/v1beta/models/"))
 	}
-	return s.forwardGeminiModelsGET(ctx, account, path)
+	return s.forwardGeminiModelsGET(ctx, account, path, GeminiListModelsQuery{})
+}
+
+const maxGeminiListModelsPageTokenBytes = 4096
+
+// GeminiListModelsQuery contains the only client query parameters allowed on an AI Studio list request.
+type GeminiListModelsQuery struct {
+	PageSize  int
+	PageToken string
+}
+
+// ParseGeminiListModelsQuery validates a requested size and keeps the cursor opaque.
+func ParseGeminiListModelsQuery(rawPageSize, rawPageToken string) (GeminiListModelsQuery, error) {
+	query := GeminiListModelsQuery{PageToken: rawPageToken}
+	if rawPageSize != "" {
+		size, err := strconv.Atoi(rawPageSize)
+		if err != nil {
+			return GeminiListModelsQuery{}, errors.New("pageSize must be a non-negative integer")
+		}
+		query.PageSize = size
+	}
+	if err := query.validate(); err != nil {
+		return GeminiListModelsQuery{}, err
+	}
+	return query, nil
+}
+
+func (q GeminiListModelsQuery) validate() error {
+	if q.PageSize < 0 {
+		return errors.New("pageSize must be a non-negative integer")
+	}
+	if len(q.PageToken) > maxGeminiListModelsPageTokenBytes || strings.ContainsFunc(q.PageToken, unicode.IsControl) {
+		return errors.New("invalid pageToken")
+	}
+	return nil
+}
+
+func (q GeminiListModelsQuery) urlValues() url.Values {
+	if q.PageSize == 0 && q.PageToken == "" {
+		return nil
+	}
+	values := url.Values{}
+	if q.PageSize > 0 {
+		values.Set("pageSize", strconv.Itoa(q.PageSize))
+	}
+	if q.PageToken != "" {
+		values.Set("pageToken", q.PageToken)
+	}
+	return values
 }
 
 // DeclaredModelIDs 在分组内每个可调度 Gemini 账号都有生效的 model_mapping（含 Google One 的默认映射）时，
@@ -76,11 +127,19 @@ func DeclaredModelsCover(declared []string, model string) bool {
 }
 
 func (s *GeminiMessagesCompatService) ForwardListModels(ctx context.Context, account *Account) (*UpstreamHTTPResult, error) {
+	return s.ForwardListModelsWithQuery(ctx, account, GeminiListModelsQuery{})
+}
+
+// ForwardListModelsWithQuery forwards pagination only to AI Studio. Vertex uses its own discovery pagination.
+func (s *GeminiMessagesCompatService) ForwardListModelsWithQuery(ctx context.Context, account *Account, query GeminiListModelsQuery) (*UpstreamHTTPResult, error) {
 	if account == nil {
 		return nil, errors.New("account is nil")
 	}
 	if !account.IsVertexServiceAccount() {
-		return s.forwardGeminiModelsGET(ctx, account, "/v1beta/models")
+		if err := query.validate(); err != nil {
+			return nil, err
+		}
+		return s.forwardGeminiModelsGET(ctx, account, "/v1beta/models", query)
 	}
 	if account.IsVertexAPIKey() {
 		return geminiModelsJSONResult(http.StatusOK, gemini.FallbackModelsList())
@@ -104,7 +163,7 @@ func (s *GeminiMessagesCompatService) ForwardGetModel(ctx context.Context, accou
 		return nil, errors.New("invalid model in URL")
 	}
 	if !account.IsVertexServiceAccount() {
-		return s.forwardGeminiModelsGET(ctx, account, "/v1beta/models/"+model)
+		return s.forwardGeminiModelsGET(ctx, account, "/v1beta/models/"+model, GeminiListModelsQuery{})
 	}
 	if account.IsVertexAPIKey() {
 		return geminiModelsJSONResult(http.StatusOK, gemini.FallbackModel(model))

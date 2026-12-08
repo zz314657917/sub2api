@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -43,6 +44,17 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 	forcePlatform, hasForcePlatform := middleware.GetForcePlatformFromContext(c)
 	if !hasForcePlatform && (apiKey.Group == nil || apiKey.Group.Platform != service.PlatformGemini) {
 		googleError(c, http.StatusBadRequest, "API key group platform is not gemini")
+		return
+	}
+
+	params, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil || len(params["pageSize"]) > 1 || len(params["pageToken"]) > 1 {
+		googleError(c, http.StatusBadRequest, "Invalid query parameters")
+		return
+	}
+	listQuery, err := service.ParseGeminiListModelsQuery(params.Get("pageSize"), params.Get("pageToken"))
+	if err != nil {
+		googleError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -95,7 +107,7 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 
 	account, err := h.geminiCompatService.SelectAccountForModelsEndpoints(c.Request.Context(), apiKey.GroupID)
 	if err != nil {
-		if len(agModels) > 0 && !errors.Is(err, service.ErrCafeAccountUnavailable) {
+		if listQuery.PageToken == "" && len(agModels) > 0 && !errors.Is(err, service.ErrCafeAccountUnavailable) {
 			c.JSON(http.StatusOK, gemini.ModelsListResponse{Models: agModels})
 			return
 		}
@@ -104,16 +116,22 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 		return
 	}
 
-	res, err := h.geminiCompatService.ForwardListModels(c.Request.Context(), account)
+	if listQuery.PageToken != "" && account.IsVertexServiceAccount() {
+		googleError(c, http.StatusServiceUnavailable, "No Gemini AI Studio account available to continue the model list")
+		return
+	}
+	res, err := h.geminiCompatService.ForwardListModelsWithQuery(c.Request.Context(), account, listQuery)
 	if err != nil {
 		googleError(c, http.StatusBadGateway, err.Error())
 		return
 	}
-	if shouldFallbackGeminiModels(res) {
+	// On an AI Studio continuation, keep the upstream page/error instead of returning a mixed first page.
+	firstPage := listQuery.PageToken == ""
+	if firstPage && shouldFallbackGeminiModels(res) {
 		c.JSON(http.StatusOK, gemini.ModelsListResponse{Models: mergeGeminiModelLists(gemini.DefaultModels(), agModels)})
 		return
 	}
-	if res.StatusCode == http.StatusOK && len(agModels) > 0 {
+	if firstPage && res != nil && res.StatusCode == http.StatusOK && len(agModels) > 0 {
 		if merged, ok := appendUpstreamGeminiModels(res.Body, agModels); ok {
 			res.Body = merged
 		}

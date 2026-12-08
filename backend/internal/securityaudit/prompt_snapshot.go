@@ -1,15 +1,25 @@
 package securityaudit
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
+	"io"
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/image/webp"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -21,9 +31,21 @@ var (
 	canaryPattern = regexp.MustCompile(`(?i)([A-Z]+_CANARY_)[A-Za-z0-9_-]+`)
 	emailPattern  = regexp.MustCompile(`(?i)\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b`)
 	phonePattern  = regexp.MustCompile(`(?:\+?\d[\d\s().-]{8,}\d)`)
+
+	// Match only supported raster URI headers, including a JSON-escaped slash.
+	inlineImageHeader = regexp.MustCompile(`(?i:data:image(?:/|\\/)(png|jpeg|gif|webp)(?:;[a-z0-9._+-]+=[a-z0-9._+-]*)*;base64,)[ \t\r\n]*`)
 )
 
 const promptAuditPrioritySeparator = "\x00SUB2API_PROMPT_AUDIT_PRIORITY_END\x00"
+
+const (
+	promptInlineImagePlaceholder = "[image data omitted]"
+	maxInlineImageEncodedBytes   = 2 << 20
+	maxInlineImagePixels         = 2 << 20
+	maxInlineImageTotalBytes     = 8 << 20
+	maxInlineImageTotalPixels    = 8 << 20
+	maxInlineImageChecks         = 32
+)
 
 type promptSegment struct {
 	text string
@@ -47,10 +69,12 @@ func extractPromptSnapshot(req Request, latestTurnOnly bool) (PromptSnapshot, er
 	if err := json.Unmarshal(req.Body, &document); err != nil {
 		return PromptSnapshot{}, errors.New("prompt audit request JSON is invalid")
 	}
-	extracted := extractProtocolSegments(req.Protocol, document)
-	segments := normalizeSegmentsLatestUserFirst(extracted)
+	normalized := normalizedPromptSegments(extractProtocolSegments(req.Protocol, document))
+	var segments []string
 	if latestTurnOnly {
-		segments = blockingSegmentsLatestUserAndPreviousOutput(extracted)
+		segments = blockingSegmentsLatestUserAndPreviousOutput(normalized)
+	} else {
+		segments = segmentsLatestUserFirst(normalized)
 	}
 	if len(segments) == 0 {
 		return PromptSnapshot{}, ErrNoPromptText
@@ -436,8 +460,7 @@ func contentTexts(value any) []string {
 	return nil
 }
 
-func normalizeSegmentsLatestUserFirst(values []promptSegment) []string {
-	normalized := normalizedPromptSegments(values)
+func segmentsLatestUserFirst(normalized []promptSegment) []string {
 	if len(normalized) == 0 {
 		return nil
 	}
@@ -461,11 +484,10 @@ func normalizeSegmentsLatestUserFirst(values []promptSegment) []string {
 // blockingSegmentsLatestUserAndPreviousOutput limits synchronous Guard input
 // only when an administrator opts in. The async worker always scans the full
 // client-controlled transcript.
-func blockingSegmentsLatestUserAndPreviousOutput(values []promptSegment) []string {
-	normalized := normalizedPromptSegments(values)
+func blockingSegmentsLatestUserAndPreviousOutput(normalized []promptSegment) []string {
 	latestUserStart := latestUserSegmentStart(normalized)
 	if latestUserStart < 0 {
-		return normalizeSegmentsLatestUserFirst(values)
+		return segmentsLatestUserFirst(normalized)
 	}
 	latestUserEnd := latestUserStart
 	for latestUserEnd < len(normalized) && isUserSegment(normalized[latestUserEnd]) {
@@ -492,13 +514,139 @@ func blockingSegmentsLatestUserAndPreviousOutput(values []promptSegment) []strin
 
 func normalizedPromptSegments(values []promptSegment) []promptSegment {
 	normalized := make([]promptSegment, 0, len(values))
+	budget := inlineImageBudget{checks: maxInlineImageChecks, encodedBytes: maxInlineImageTotalBytes, pixels: maxInlineImageTotalPixels}
 	for _, value := range values {
 		value.text = strings.TrimSpace(value.text)
 		if value.text != "" {
+			value.text = budget.omitInlineImages(value.text)
 			normalized = append(normalized, value)
 		}
 	}
 	return normalized
+}
+
+type inlineImageBudget struct {
+	checks, encodedBytes, pixels int
+}
+
+// The budget only limits image validation work. Text from unknown or oversized
+// candidates still reaches the existing Unicode normalization and audit paths.
+func (b *inlineImageBudget) omitInlineImages(text string) string {
+	var out strings.Builder
+	last := 0
+	for offset := 0; offset < len(text) && b.checks > 0 && b.encodedBytes > 0 && b.pixels > 0; {
+		header := inlineImageHeader.FindStringSubmatchIndex(text[offset:])
+		if header == nil {
+			break
+		}
+		kind := strings.ToLower(text[offset+header[2] : offset+header[3]])
+		start := offset + header[1]
+		end := inlineImagePayloadEnd(text, start)
+		offset = end
+		length := end - start
+		if length == 0 || length > maxInlineImageEncodedBytes || length > b.encodedBytes || !inlineImageBoundary(text[end:]) {
+			continue
+		}
+		b.checks--
+		b.encodedBytes -= length
+		payload := strings.ReplaceAll(text[start:end], `\/`, "/")
+		data, err := base64.StdEncoding.Strict().DecodeString(payload)
+		if err != nil || !b.isRasterImage(kind, data) {
+			continue
+		}
+		out.WriteString(text[last:start])
+		out.WriteString(promptInlineImagePlaceholder)
+		last = end
+	}
+	if last == 0 {
+		return text
+	}
+	out.WriteString(text[last:])
+	return out.String()
+}
+
+func inlineImagePayloadEnd(text string, start int) int {
+	for i := start; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case 'A' <= c && c <= 'Z', 'a' <= c && c <= 'z', '0' <= c && c <= '9', c == '+', c == '/', c == '=':
+		case c == '\\' && i+1 < len(text) && text[i+1] == '/':
+			i++
+		default:
+			return i
+		}
+	}
+	return len(text)
+}
+
+// Only consider a candidate delimited when it ends at an ordinary text or
+// serialized JSON separator, not midway through another encoding.
+func inlineImageBoundary(tail string) bool {
+	if tail == "" {
+		return true
+	}
+	if len(tail) > 1 && tail[0] == '\\' && strings.ContainsRune(`"nrt`, rune(tail[1])) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(tail)
+	return unicode.IsSpace(r) || strings.ContainsRune("\"'`)]}>.,;!，。！？）】", r)
+}
+
+func (b *inlineImageBudget) isRasterImage(kind string, data []byte) bool {
+	var config func(io.Reader) (image.Config, error)
+	var decode func(io.Reader) (image.Image, error)
+	switch kind {
+	case "png":
+		config, decode = png.DecodeConfig, png.Decode
+	case "jpeg":
+		// The decoder reads ahead; only accept an unambiguous final end marker.
+		if len(data) < 4 || bytes.Index(data, []byte{0xff, 0xd9}) != len(data)-2 {
+			return false
+		}
+		config, decode = jpeg.DecodeConfig, jpeg.Decode
+	case "gif":
+		config, decode = gif.DecodeConfig, gif.Decode
+	case "webp":
+		// Accept single VP8/VP8L raster chunks. Other RIFF profiles may contain
+		// animation or metadata the decoder doesn't verify, so leave them alone.
+		if !simpleInlineWebP(data) {
+			return false
+		}
+		config, decode = webp.DecodeConfig, webp.Decode
+	default:
+		return false
+	}
+	r := bytes.NewReader(data)
+	dim, err := config(r)
+	if err != nil || dim.Width <= 0 || dim.Height <= 0 ||
+		dim.Width > maxInlineImagePixels/dim.Height || dim.Width > b.pixels/dim.Height {
+		return false
+	}
+	b.pixels -= dim.Width * dim.Height
+	r.Reset(data)
+	img, err := decode(r)
+	if err != nil || img == nil || img.Bounds().Empty() {
+		return false
+	}
+	switch kind {
+	case "png":
+		return r.Len() == 0
+	case "gif":
+		// gif.Decode stops after the first frame. Only accept a complete static GIF.
+		return r.Len() == 1 && data[len(data)-1] == 0x3b
+	default:
+		return true
+	}
+}
+
+func simpleInlineWebP(data []byte) bool {
+	if len(data) < 20 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" ||
+		uint64(binary.LittleEndian.Uint32(data[4:8])) != uint64(len(data)-8) {
+		return false
+	}
+	kind := string(data[12:16])
+	chunkLen := uint64(binary.LittleEndian.Uint32(data[16:20]))
+	return (kind == "VP8 " || kind == "VP8L") && chunkLen+chunkLen%2 == uint64(len(data)-20)
 }
 
 func latestUserSegmentStart(values []promptSegment) int {

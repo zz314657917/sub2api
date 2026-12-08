@@ -3,10 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/stretchr/testify/require"
 )
@@ -17,13 +21,16 @@ type createLimitsRepo struct {
 	countErr, createErr error
 	created             []*APIKey
 	exists              bool
+	existsErr           error
+	existsCalls         int
 }
 
 func (r *createLimitsRepo) CountByUserID(context.Context, int64) (int64, error) {
 	return r.count, r.countErr
 }
 func (r *createLimitsRepo) ExistsByKey(context.Context, string) (bool, error) {
-	return r.exists, nil
+	r.existsCalls++
+	return r.exists, r.existsErr
 }
 func (r *createLimitsRepo) Create(_ context.Context, key *APIKey) error {
 	if r.createErr != nil {
@@ -184,7 +191,7 @@ func TestAPIKeyCreateLimitsValidationAndFailedCustomCounter(t *testing.T) {
 	s := createLimitsService(r, c, 200, 1)
 	custom := "duplicate-key-123456"
 	_, err := s.Create(context.Background(), 1, CreateAPIKeyRequest{CustomKey: &custom})
-	require.ErrorIs(t, err, ErrAPIKeyExists)
+	require.ErrorIs(t, err, ErrAPIKeyUnavailable)
 	require.Equal(t, 1, c.failures)
 	require.Zero(t, c.attempts)
 	_, err = s.Create(context.Background(), 1, CreateAPIKeyRequest{Quota: -1})
@@ -194,6 +201,89 @@ func TestAPIKeyCreateLimitsValidationAndFailedCustomCounter(t *testing.T) {
 	_, err = s.Create(context.Background(), 1, CreateAPIKeyRequest{CustomKey: &custom})
 	require.ErrorIs(t, err, ErrAPIKeyRateLimited)
 	require.Zero(t, c.attempts)
+}
+
+func TestAPIKeyCreateCustomKeyUnifiedRejection(t *testing.T) {
+	const syntheticKey = "synthetic-key-12345"
+	for _, tc := range []struct {
+		name, custom string
+		repo         createLimitsRepo
+		checks       int
+		failures     int
+		attempts     int64
+	}{
+		{name: "too short", custom: "short"},
+		{name: "invalid characters", custom: syntheticKey + "!"},
+		{name: "over storage limit", custom: strings.Repeat("a", 129)},
+		{name: "preflight duplicate", custom: syntheticKey, repo: createLimitsRepo{exists: true}, checks: 1, failures: 1},
+		{name: "repository conflict", custom: syntheticKey, repo: createLimitsRepo{
+			createErr: fmt.Errorf("insert fixture: %w", ErrAPIKeyExists.WithCause(errors.New("private repository detail"))),
+		}, checks: 1, failures: 1, attempts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &createLimitsCache{}
+			key, err := createLimitsService(&tc.repo, c, 200, 5).Create(context.Background(), 1, CreateAPIKeyRequest{CustomKey: &tc.custom})
+			require.Nil(t, key)
+			require.ErrorIs(t, err, ErrAPIKeyUnavailable)
+			require.Equal(t, http.StatusBadRequest, infraerrors.Code(err))
+			require.Equal(t, "API_KEY_UNAVAILABLE", infraerrors.Reason(err))
+			require.Equal(t, "unable to use this key, please choose another", infraerrors.Message(err))
+			require.Empty(t, infraerrors.FromError(err).Metadata)
+			require.Nil(t, errors.Unwrap(err))
+			require.NotContains(t, err.Error(), tc.custom)
+			require.NotContains(t, err.Error(), "private repository detail")
+			require.Equal(t, tc.checks, tc.repo.existsCalls)
+			require.Equal(t, tc.failures, c.failures)
+			require.Equal(t, tc.attempts, c.attempts)
+			require.Empty(t, tc.repo.created)
+		})
+	}
+}
+
+func TestAPIKeyCreateCustomKeyBoundariesAndGeneratedKey(t *testing.T) {
+	r, c := &createLimitsRepo{}, &createLimitsCache{}
+	s := createLimitsService(r, c, 200, 5)
+	for _, custom := range []string{strings.Repeat("a", 16), strings.Repeat("a", 128)} {
+		key, err := s.Create(context.Background(), 1, CreateAPIKeyRequest{CustomKey: &custom})
+		require.NoError(t, err)
+		require.Equal(t, custom, key.Key)
+	}
+	empty := ""
+	for _, custom := range []*string{nil, &empty} {
+		key, err := s.Create(context.Background(), 1, CreateAPIKeyRequest{CustomKey: custom})
+		require.NoError(t, err)
+		require.Regexp(t, `^sk-[0-9a-f]{64}$`, key.Key)
+	}
+	require.Equal(t, 2, r.existsCalls)
+	require.Zero(t, c.failures)
+	require.EqualValues(t, 4, c.attempts)
+}
+
+func TestAPIKeyCreateCustomKeyPreservesUnrelatedRepositoryErrors(t *testing.T) {
+	storageError := errors.New("repository unavailable")
+	for _, tc := range []struct {
+		name   string
+		repo   createLimitsRepo
+		custom bool
+		want   error
+	}{
+		{"custom preflight error", createLimitsRepo{existsErr: storageError}, true, storageError},
+		{"custom insert error", createLimitsRepo{createErr: storageError}, true, storageError},
+		{"generated conflict behavior", createLimitsRepo{createErr: ErrAPIKeyExists}, false, ErrAPIKeyExists},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &createLimitsCache{}
+			req := CreateAPIKeyRequest{}
+			if tc.custom {
+				custom := "synthetic-key-12345"
+				req.CustomKey = &custom
+			}
+			_, err := createLimitsService(&tc.repo, c, 200, 5).Create(context.Background(), 1, req)
+			require.ErrorIs(t, err, tc.want)
+			require.NotErrorIs(t, err, ErrAPIKeyUnavailable)
+			require.Zero(t, c.failures)
+		})
+	}
 }
 
 func TestAPIKeyCreateLimitsEnsureInitialKeyConsumesOnlyCreation(t *testing.T) {

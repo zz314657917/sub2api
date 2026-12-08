@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/model"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -236,6 +238,146 @@ func TestForwardGrokAPIKeyResponses(t *testing.T) {
 			require.Equal(t, "resp_grok_apikey", result.ResponseID)
 			require.Equal(t, 5, result.Usage.InputTokens)
 			require.Equal(t, 3, result.Usage.OutputTokens)
+		})
+	}
+}
+
+func TestForwardGrokResponsesContextLengthExceeded(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const (
+		flatBody = `{"code":"invalid-argument","error":"Failed to start sampling: [input_too_large] The prompt is too long for this model’s context window (612345 tokens > 500000 tokens)"}`
+		noCounts = `{"code":"invalid-argument","error":"[input_too_large] The prompt is too long"}`
+		message  = "The prompt is too long for this model's context window"
+	)
+	for _, tc := range []struct {
+		name, body, windowHeader, wantWindow, wantErrorType, wantCode, wantMessage string
+		upstreamStatus, wantStatus                                                 int
+		stream, adminRule, customCodeExcluded, failover, keepalive, committed      bool
+	}{
+		{name: "positive header wins", body: flatBody, windowHeader: " 2000000 ", wantWindow: "2000000", wantCode: "context_length_exceeded", wantMessage: message + " (612345 tokens > 500000 tokens)"},
+		{name: "fallback window for streaming request", body: flatBody, stream: true, wantWindow: "500000", wantCode: "context_length_exceeded", wantMessage: message + " (612345 tokens > 500000 tokens)"},
+		{name: "invalid header falls back to body", body: `{"error":{"message":"[INPUT_TOO_LARGE] (12 tokens > 10 tokens)"}}`, windowHeader: "0", wantWindow: "10", wantCode: "context_length_exceeded", wantMessage: message + " (12 tokens > 10 tokens)"},
+		{name: "no counts", body: noCounts, wantCode: "context_length_exceeded", wantMessage: message},
+		{name: "overflow counts and negative header", body: `{"error":"[input_too_large] (612345 tokens > 9223372036854775808 tokens)"}`, windowHeader: "-5", wantCode: "context_length_exceeded", wantMessage: message},
+		{name: "inconsistent comparison", body: `{"error":"[input_too_large] (8 tokens > 10 tokens)"}`, wantCode: "context_length_exceeded", wantMessage: message},
+		{name: "no marker", body: `{"code":"invalid-argument","error":"The prompt is too long for this model’s context window"}`, windowHeader: "500000", wantStatus: http.StatusBadGateway, wantErrorType: "upstream_error"},
+		{name: "marker only in unrelated field", body: `{"error":"invalid tool schema","request":"[input_too_large]"}`, windowHeader: "500000", wantStatus: http.StatusBadGateway, wantErrorType: "upstream_error"},
+		{name: "non-400 remains failover", body: flatBody, upstreamStatus: http.StatusServiceUnavailable, failover: true},
+		{name: "administrator rule retains precedence", body: flatBody, windowHeader: "500000", adminRule: true, wantStatus: http.StatusTeapot, wantErrorType: "upstream_error", wantMessage: "administrator error message"},
+		{name: "custom account codes retain precedence", body: flatBody, windowHeader: "500000", customCodeExcluded: true, wantStatus: http.StatusInternalServerError, wantErrorType: "upstream_error", wantMessage: "Upstream gateway error"},
+		{name: "compact keepalive emits one terminal frame", body: noCounts, keepalive: true, wantCode: "context_length_exceeded", wantMessage: message},
+		{name: "already terminal does not append another error", body: noCounts, committed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			body := []byte(`{"model":"grok-4.3","input":"fixture"}`)
+			if tc.stream {
+				body = []byte(`{"model":"grok-4.3","input":"fixture","stream":true}`)
+			}
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+			account := &Account{ID: 54, Platform: PlatformGrok, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"api_key":                    "xai-fixture",
+				"temp_unschedulable_enabled": true,
+				"temp_unschedulable_rules": []any{map[string]any{
+					"error_code":       float64(http.StatusBadRequest),
+					"keywords":         []any{"failed to start sampling: [input_too_large]"},
+					"duration_minutes": float64(10),
+				}},
+			}}
+			if tc.customCodeExcluded {
+				account.Credentials["custom_error_codes_enabled"] = true
+				account.Credentials["custom_error_codes"] = []any{float64(http.StatusTooManyRequests)}
+			}
+			if tc.adminRule {
+				ruleSvc := &ErrorPassthroughService{}
+				rule := newNonFailoverPassthroughRule(http.StatusBadRequest, "[input_too_large]", http.StatusTeapot, tc.wantMessage)
+				rule.Platforms = []string{PlatformOpenAI}
+				rule.SkipMonitoring = true
+				ruleSvc.setLocalCache([]*model.ErrorPassthroughRule{rule})
+				BindErrorPassthroughService(c, ruleSvc)
+			}
+			if tc.keepalive {
+				// Start the real compact writer and emit its first comment synchronously.
+				c.Request.URL.Path = "/v1/responses/compact"
+				MarkOpenAICompactClientStream(c)
+				stop := StartOpenAICompactSSEKeepalive(c, time.Hour)
+				defer stop()
+				value, exists := c.Get(openAICompactSSEKeepaliveKey)
+				require.True(t, exists)
+				require.True(t, value.(*openAICompactSSEKeepalive).beat())
+			}
+			if tc.committed {
+				MarkResponseCommitted(c)
+				c.String(http.StatusBadRequest, "already terminal")
+			}
+			status := tc.upstreamStatus
+			if status == 0 {
+				status = http.StatusBadRequest
+			}
+			headers := make(http.Header)
+			headers.Set("Content-Type", "application/json")
+			headers.Set("X-Ratelimit-Limit-Requests", "10")
+			if tc.windowHeader != "" {
+				headers.Set("X-Grok-Context-Window", tc.windowHeader)
+			}
+			upstream := &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: status,
+				Header:     headers,
+				Body:       io.NopCloser(strings.NewReader(tc.body)),
+			}}
+			repo := &grokQuotaAccountRepo{}
+			cfg := &config.Config{}
+			svc := &OpenAIGatewayService{
+				httpUpstream:     upstream,
+				accountRepo:      repo,
+				rateLimitService: NewRateLimitService(repo, nil, cfg, nil, nil),
+			}
+
+			result, err := svc.Forward(c.Request.Context(), c, account, body)
+			require.Error(t, err)
+			require.Nil(t, result)
+			require.Len(t, upstream.requests, 1)
+			require.NotNil(t, repo.updates[account.ID][grokQuotaSnapshotExtraKey])
+			require.Equal(t, tc.wantWindow, recorder.Result().Header.Get("X-Grok-Context-Window"))
+			if tc.failover {
+				require.ErrorAs(t, err, new(*UpstreamFailoverError))
+				require.Equal(t, 1, repo.tempUnschedCalls)
+				require.Empty(t, recorder.Body.String())
+				return
+			}
+			require.NotErrorAs(t, err, new(*UpstreamFailoverError))
+			require.Zero(t, repo.tempUnschedCalls)
+			require.Nil(t, account.TempUnschedulableUntil)
+			if tc.committed {
+				require.Equal(t, "already terminal", recorder.Body.String())
+				return
+			}
+			if tc.keepalive {
+				require.True(t, IsResponseCommitted(c))
+				require.Equal(t, http.StatusOK, recorder.Code)
+				require.Equal(t, 1, strings.Count(recorder.Body.String(), "event: response.failed\n"))
+				require.Contains(t, recorder.Body.String(), `"code":"`+tc.wantCode+`"`)
+				return
+			}
+			wantStatus, wantType := tc.wantStatus, tc.wantErrorType
+			if wantStatus == 0 {
+				wantStatus, wantType = http.StatusBadRequest, "invalid_request_error"
+			}
+			require.Equal(t, wantStatus, recorder.Code)
+			require.Contains(t, recorder.Header().Get("Content-Type"), "application/json")
+			require.True(t, json.Valid(recorder.Body.Bytes()), "expected exactly one JSON response")
+			require.Equal(t, wantType, gjson.GetBytes(recorder.Body.Bytes(), "error.type").String())
+			require.Equal(t, tc.wantCode, gjson.GetBytes(recorder.Body.Bytes(), "error.code").String())
+			if tc.wantMessage != "" {
+				require.Equal(t, tc.wantMessage, gjson.GetBytes(recorder.Body.Bytes(), "error.message").String())
+			}
+			if tc.wantCode != "" || tc.adminRule || tc.customCodeExcluded {
+				require.True(t, IsResponseCommitted(c))
+			}
+			if tc.adminRule {
+				require.True(t, c.GetBool(OpsSkipPassthroughKey))
+			}
 		})
 	}
 }

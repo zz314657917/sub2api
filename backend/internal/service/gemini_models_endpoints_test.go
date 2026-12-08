@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -139,13 +140,14 @@ func TestForwardListModelsVertexPaginationAndTransport(t *testing.T) {
 		require.Equal(t, account.ID, id)
 		require.Equal(t, account.Concurrency, concurrency)
 		if calls == 1 {
+			require.Empty(t, r.URL.Query().Get("pageToken"))
 			return vertexModelsResponse(200, `{"publisherModels":[{"name":"publishers/google/models/gemini-2.5-pro"}],"nextPageToken":"next?&host=evil#x"}`), nil
 		}
 		require.Equal(t, "next?&host=evil#x", r.URL.Query().Get("pageToken"))
 		require.Empty(t, r.URL.Fragment)
 		return vertexModelsResponse(200, `{"publisherModels":[{"name":"publishers/google/models/gemini-2.5-pro"},{"name":"publishers/google/models/gemini-2.5-flash"},{"name":"publishers/google/models/veo-3"}]}`), nil
 	}})
-	result, err := svc.ForwardListModels(context.Background(), account)
+	result, err := svc.ForwardListModelsWithQuery(context.Background(), account, GeminiListModelsQuery{PageSize: 1, PageToken: "client-cursor"})
 	require.NoError(t, err)
 	require.Equal(t, 2, calls)
 	require.Equal(t, http.StatusOK, result.StatusCode)
@@ -316,6 +318,86 @@ func TestGeminiModelsAIStudioMetadataAndPathControl(t *testing.T) {
 		require.Error(t, err)
 	}
 	require.Equal(t, 1, calls)
+}
+
+func TestParseGeminiListModelsQuery(t *testing.T) {
+	for _, tc := range []struct {
+		name, size, token string
+		want              url.Values
+		wantErr           string
+	}{
+		{name: "empty"},
+		{name: "zero", size: "0"},
+		{name: "positive opaque cursor", size: "0017", token: " +/?&x=%25#= 雪 ", want: url.Values{"pageSize": {"17"}, "pageToken": {" +/?&x=%25#= 雪 "}}},
+		{name: "max bytes", token: strings.Repeat("é", 2048), want: url.Values{"pageToken": {strings.Repeat("é", 2048)}}},
+		{name: "over max bytes", token: strings.Repeat("é", 2048) + "x", wantErr: "invalid pageToken"},
+		{name: "control byte", token: "a\x00b", wantErr: "invalid pageToken"},
+		{name: "line break", token: "a\r\nb", wantErr: "invalid pageToken"},
+		{name: "DEL", token: "a\x7fb", wantErr: "invalid pageToken"},
+		{name: "unicode control", token: "a\u0085b", wantErr: "invalid pageToken"},
+		{name: "negative", size: "-1", wantErr: "pageSize must be a non-negative integer"},
+		{name: "noninteger", size: "1.5", wantErr: "pageSize must be a non-negative integer"},
+		{name: "overflow", size: "999999999999999999999999999", wantErr: "pageSize must be a non-negative integer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query, err := ParseGeminiListModelsQuery(tc.size, tc.token)
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, query.urlValues())
+		})
+	}
+}
+
+func TestGeminiModelsAIStudioPaginationPreservesBaseURLAndAuth(t *testing.T) {
+	const cursor = " +/?&x=%25#= 雪 "
+	for _, typ := range []string{AccountTypeAPIKey, AccountTypeOAuth} {
+		t.Run(typ, func(t *testing.T) {
+			account := &Account{Type: typ, Platform: PlatformGemini, Credentials: map[string]any{
+				"base_url": "https://fixture.invalid/custom%2Ftenant/?tenant=one&tenant=two&suffix=/",
+				"api_key":  "fixture-disabled-key",
+			}}
+			calls := 0
+			svc := vertexModelsService(vertexModelsUpstream{do: func(r *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+				calls++
+				wantPath := "/custom%2Ftenant/v1beta/models"
+				if calls == 3 {
+					wantPath += "/gemini-test"
+				}
+				require.Equal(t, wantPath, r.URL.EscapedPath())
+				require.Equal(t, "fixture.invalid", r.URL.Host)
+				values := url.Values{"tenant": {"one", "two"}, "suffix": {"/"}}
+				if calls == 1 {
+					values.Set("pageSize", "17")
+					values.Set("pageToken", cursor)
+				}
+				require.Equal(t, values, r.URL.Query())
+				require.Empty(t, r.URL.Fragment)
+				if typ == AccountTypeAPIKey {
+					require.Equal(t, "fixture-disabled-key", r.Header.Get("x-goog-api-key"))
+					require.Empty(t, r.Header.Get("Authorization"))
+				} else {
+					require.Equal(t, "Bearer fixture-cached-token", r.Header.Get("Authorization"))
+					require.Empty(t, r.Header.Get("x-goog-api-key"))
+				}
+				return vertexModelsResponse(http.StatusOK, `{"models":[]}`), nil
+			}})
+			ctx := context.Background()
+			_, err := svc.ForwardListModelsWithQuery(ctx, account, GeminiListModelsQuery{PageSize: 17, PageToken: cursor})
+			require.NoError(t, err)
+			_, err = svc.ForwardListModelsWithQuery(ctx, account, GeminiListModelsQuery{PageSize: 0})
+			require.NoError(t, err)
+			_, err = svc.ForwardGetModel(ctx, account, "gemini-test")
+			require.NoError(t, err)
+			for _, invalid := range []GeminiListModelsQuery{{PageSize: -1}, {PageToken: "bad\n"}} {
+				_, err := svc.ForwardListModelsWithQuery(ctx, account, invalid)
+				require.Error(t, err)
+			}
+			require.Equal(t, 3, calls)
+		})
+	}
 }
 
 type vertexModelsAccountRepo struct {

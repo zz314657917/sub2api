@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,6 +77,9 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 		respBody := s.readUpstreamErrorBody(resp)
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
 		s.updateGrokUsageSnapshot(ctx, account.ID, xai.ParseQuotaHeaders(resp.Header, resp.StatusCode))
+		if err := s.handleGrokResponsesContextLengthError(ctx, c, account, resp, respBody); err != nil {
+			return nil, err
+		}
 		upstreamMsg := sanitizeUpstreamErrorMessage(extractUpstreamErrorMessage(respBody))
 		if upstreamMsg == "" {
 			upstreamMsg = fmt.Sprintf("xAI upstream returned status %d", resp.StatusCode)
@@ -147,6 +152,111 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
 	}, nil
+}
+
+const grokContextWindowHeader = "X-Grok-Context-Window"
+
+var (
+	grokInputTooLargeMarker = regexp.MustCompile(`(?i)\[input_too_large\]`)
+	grokContextWindowTokens = regexp.MustCompile(`\((\d+)\s+tokens\s*>\s*(\d+)\s+tokens\)`)
+)
+
+// grokResponsesContextLengthExceeded recognizes the xAI reason tag, not the
+// generic invalid-argument code or context-window wording alone.
+func grokResponsesContextLengthExceeded(status int, body []byte) (message string, window int64, ok bool) {
+	if status != http.StatusBadRequest {
+		return "", 0, false
+	}
+	candidates := make([]string, 0, 5)
+	if gjson.ValidBytes(body) {
+		for _, result := range gjson.GetManyBytes(body, "error.message", "error.error", "error", "message", "detail") {
+			if result.Type == gjson.String {
+				candidates = append(candidates, result.Str)
+			}
+		}
+	} else if text := strings.TrimSpace(string(body)); !strings.HasPrefix(text, "{") {
+		candidates = append(candidates, text)
+	}
+	for _, candidate := range candidates {
+		marker := grokInputTooLargeMarker.FindStringIndex(candidate)
+		if marker == nil {
+			continue
+		}
+		message = "The prompt is too long for this model's context window"
+		if match := grokContextWindowTokens.FindStringSubmatch(candidate[marker[1]:]); match != nil {
+			actual, actualErr := strconv.ParseInt(match[1], 10, 64)
+			limit, limitErr := strconv.ParseInt(match[2], 10, 64)
+			if actualErr == nil && limitErr == nil && limit > 0 && actual > limit {
+				message += fmt.Sprintf(" (%d tokens > %d tokens)", actual, limit)
+				window = limit
+			}
+		}
+		return message, window, true
+	}
+	return "", 0, false
+}
+
+func (s *OpenAIGatewayService) handleGrokResponsesContextLengthError(ctx context.Context, c *gin.Context, account *Account, resp *http.Response, body []byte) error {
+	message, window, ok := grokResponsesContextLengthExceeded(resp.StatusCode, body)
+	if !ok {
+		return nil
+	}
+	body = s.redactAgentIdentitySensitiveBody(ctx, account, body)
+	// Let the existing shared path handle policy denials and administrator
+	// overrides with the same precedence and platform lookup as before.
+	if policy, _, _ := detectOpenAICyberPolicy(body); policy || !account.ShouldHandleErrorCode(resp.StatusCode) {
+		return nil
+	}
+	if rules := getBoundErrorPassthroughService(c); rules != nil && rules.MatchRule(PlatformOpenAI, resp.StatusCode, body) != nil {
+		return nil
+	}
+
+	detail := ""
+	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
+		if maxBytes <= 0 {
+			maxBytes = 2048
+		}
+		detail = truncateString(string(body), maxBytes)
+	}
+	setOpsUpstreamError(c, resp.StatusCode, message, detail)
+	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		ProxyID:            opsUpstreamProxyID(account),
+		ProxyName:          opsUpstreamProxyName(account),
+		Platform:           account.Platform,
+		AccountID:          account.ID,
+		AccountName:        account.Name,
+		UpstreamStatusCode: resp.StatusCode,
+		UpstreamRequestID:  firstNonEmpty(resp.Header.Get("x-request-id"), resp.Header.Get("xai-request-id")),
+		Kind:               "http_error",
+		Message:            message,
+		Detail:             detail,
+	})
+
+	const code = "context_length_exceeded"
+	err := fmt.Errorf("upstream error: %d %s message=%s", resp.StatusCode, code, message)
+	if IsResponseCommitted(c) {
+		return err
+	}
+	MarkResponseCommitted(c)
+	if StopOpenAICompactSSEKeepaliveCommitted(c) {
+		writeOpenAICompactSSEFailureMessage(c, resp.StatusCode, code, message)
+		return err
+	}
+	if headerWindow, parseErr := strconv.ParseInt(strings.TrimSpace(resp.Header.Get(grokContextWindowHeader)), 10, 64); parseErr == nil && headerWindow > 0 {
+		window = headerWindow
+	}
+	if window > 0 {
+		c.Header(grokContextWindowHeader, strconv.FormatInt(window, 10))
+	}
+	c.JSON(resp.StatusCode, gin.H{
+		"error": gin.H{
+			"type":    "invalid_request_error",
+			"code":    code,
+			"message": message,
+		},
+	})
+	return err
 }
 
 func patchGrokResponsesBody(body []byte, upstreamModel string) ([]byte, error) {

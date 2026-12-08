@@ -15,6 +15,7 @@ import (
 	"math"
 	mathrand "math/rand"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -3099,7 +3100,7 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 // endpoints like /v1beta/models and /v1beta/models/{model}.
 //
 // This is used to support Gemini SDKs that call models listing endpoints before generation.
-func (s *GeminiMessagesCompatService) forwardGeminiModelsGET(ctx context.Context, account *Account, path string) (*UpstreamHTTPResult, error) {
+func (s *GeminiMessagesCompatService) forwardGeminiModelsGET(ctx context.Context, account *Account, path string, query GeminiListModelsQuery) (*UpstreamHTTPResult, error) {
 	if account == nil {
 		return nil, errors.New("account is nil")
 	}
@@ -3107,16 +3108,35 @@ func (s *GeminiMessagesCompatService) forwardGeminiModelsGET(ctx context.Context
 	if !ok || sanitizedPath == "" {
 		return nil, errors.New("invalid path")
 	}
-	path = sanitizedPath
 
 	baseURL := account.GetGeminiBaseURL(geminicli.AIStudioBaseURL)
-	normalizedBaseURL, err := s.validateUpstreamBaseURL(baseURL)
-	if err != nil {
+	if _, err := s.validateUpstreamBaseURL(baseURL); err != nil {
 		return nil, err
 	}
-	fullURL := strings.TrimRight(normalizedBaseURL, "/") + path
+	// The shared validator normalizes the path and trims trailing slashes from
+	// the serialized URL. Keep the configured path and query components here.
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return nil, errors.New("invalid model endpoint base URL")
+	}
+	u.Fragment, u.RawFragment = "", ""
+	u.RawPath = strings.TrimRight(u.EscapedPath(), "/") + sanitizedPath
+	u.Path, err = url.PathUnescape(u.RawPath)
+	if err != nil {
+		return nil, errors.New("invalid model endpoint base URL path")
+	}
+	if pagination := query.urlValues(); len(pagination) > 0 {
+		values, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return nil, errors.New("invalid model endpoint base URL query")
+		}
+		for name, value := range pagination {
+			values[name] = value
+		}
+		u.RawQuery = values.Encode()
+	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
