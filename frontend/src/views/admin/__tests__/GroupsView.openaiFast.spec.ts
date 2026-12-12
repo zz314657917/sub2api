@@ -177,6 +177,79 @@ describe('mounted group dashboard visibility', () => {
   })
 })
 
+describe('mounted group OpenAI reasoning ceiling', () => {
+  const createEffort = '[data-testid="create-max-reasoning-effort"]'
+  const createAction = '[data-testid="create-max-reasoning-effort-over-limit"]'
+  const editEffort = '[data-testid="edit-max-reasoning-effort"]'
+  const editAction = '[data-testid="edit-max-reasoning-effort-over-limit"]'
+  const defaults = { max_reasoning_effort: '', max_reasoning_effort_over_limit: 'downgrade' }
+  const policy = { max_reasoning_effort: 'xhigh', max_reasoning_effort_over_limit: 'deny' }
+
+  it('defaults to unlimited and disables the action until a ceiling is selected', async () => {
+    const view = await openCreate()
+    expect(view.findAll(`${createEffort} option`).map(option => option.attributes('value')))
+      .toEqual(['', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+    expect(view.get(createAction).attributes('disabled')).toBeDefined()
+    await save(view, 'create')
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining(defaults))
+  })
+
+  it.each(['openai', 'composite'])('creates %s with a ceiling independent of Fast', async (platform) => {
+    const view = await openCreate()
+    await view.get('#create-group-form [data-tour="group-form-platform"]').setValue(platform)
+    await view.get(createEffort).setValue('xhigh')
+    expect(view.get(createAction).attributes('disabled')).toBeUndefined()
+    await view.get(createAction).setValue('deny')
+    await save(view, 'create')
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ platform, ...policy, force_openai_fast: false }))
+  })
+
+  it('clears both fields after leaving supported platforms', async () => {
+    const view = await openCreate()
+    await view.get(createEffort).setValue('max')
+    await view.get(createAction).setValue('deny')
+    const platform = view.get('#create-group-form [data-tour="group-form-platform"]')
+    await platform.setValue('anthropic')
+    expect(view.find(createEffort).exists()).toBe(false)
+    await platform.setValue('openai')
+    await save(view, 'create')
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining(defaults))
+  })
+
+  it.each(['openai', 'composite'])('loads and saves the stored %s policy', async (platform) => {
+    const source = { ...group(platform, true), ...policy }
+    const view = await openEdit(source)
+    expect(view.get<HTMLSelectElement>(editEffort).element.value).toBe('xhigh')
+    expect(view.get<HTMLSelectElement>(editAction).element.value).toBe('deny')
+    await save(view, 'edit')
+    expect(api.update).toHaveBeenCalledWith(42, expect.objectContaining({ platform, ...policy, force_openai_fast: true }))
+  })
+
+  it('explicitly removes a stored ceiling on edit', async () => {
+    const view = await openEdit({ ...group(), ...policy })
+    await view.get(editAction).setValue('downgrade')
+    await view.get(editEffort).setValue('')
+    expect(view.get(editAction).attributes('disabled')).toBeDefined()
+    await save(view, 'edit')
+    expect(api.update).toHaveBeenCalledWith(42, expect.objectContaining(defaults))
+  })
+
+  it('uses downgrade for a legacy group with no stored action', async () => {
+    const view = await openEdit(group())
+    await view.get(editEffort).setValue('minimal')
+    await save(view, 'edit')
+    expect(api.update).toHaveBeenCalledWith(42, expect.objectContaining({ ...defaults, max_reasoning_effort: 'minimal' }))
+  })
+
+  it('hides and clears stale policy fields for unsupported groups', async () => {
+    const view = await openEdit({ ...group('gemini'), ...policy })
+    expect(view.find(editEffort).exists()).toBe(false)
+    expect(view.find(editAction).exists()).toBe(false)
+    await save(view, 'edit')
+    expect(api.update).toHaveBeenCalledWith(42, expect.objectContaining(defaults))
+  })
+})
+
 describe('mounted group Fast create/save', () => {
   it('defaults off and clicks Save to send false', async () => {
     const view = await openCreate()

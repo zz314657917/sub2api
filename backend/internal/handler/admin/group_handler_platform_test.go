@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -19,6 +21,29 @@ func bindGroupPlatformJSON(t *testing.T, target any, body string) error {
 	c.Request = httptest.NewRequest("POST", "/", bytes.NewBufferString(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 	return c.ShouldBindJSON(target)
+}
+
+func TestGroupReasoningEffortBindingAndDTO(t *testing.T) {
+	var create CreateGroupRequest
+	require.NoError(t, bindGroupPlatformJSON(t, &create, `{"name":"g","platform":"composite","max_reasoning_effort":"medium","max_reasoning_effort_over_limit":"deny"}`))
+	require.Equal(t, "medium", create.MaxReasoningEffort)
+	require.Equal(t, "deny", create.MaxReasoningEffortOverLimit)
+
+	var update UpdateGroupRequest
+	require.NoError(t, bindGroupPlatformJSON(t, &update, `{}`))
+	require.Nil(t, update.MaxReasoningEffort)
+	require.Nil(t, update.MaxReasoningEffortOverLimit)
+	require.NoError(t, bindGroupPlatformJSON(t, &update, `{"max_reasoning_effort":"","max_reasoning_effort_over_limit":""}`))
+	require.NotNil(t, update.MaxReasoningEffort)
+	require.NotNil(t, update.MaxReasoningEffortOverLimit)
+	require.Empty(t, *update.MaxReasoningEffort)
+	require.Empty(t, *update.MaxReasoningEffortOverLimit)
+
+	group := dto.GroupFromServiceAdmin(&service.Group{
+		Platform: create.Platform, MaxReasoningEffort: create.MaxReasoningEffort, MaxReasoningEffortOverLimit: create.MaxReasoningEffortOverLimit,
+	})
+	require.Equal(t, "medium", group.MaxReasoningEffort)
+	require.Equal(t, "deny", group.MaxReasoningEffortOverLimit)
 }
 
 func TestGroupPlatformBinding_AllowedPlatforms(t *testing.T) {

@@ -843,6 +843,7 @@ func (s *AccountUsageService) persistOpenAICodexProbeSnapshot(account *Account, 
 			return
 		}
 		applyOpenAICodex7dTempBlock(updateCtx, s.accountRepo, nil, accountID, updates, time.Now())
+		notifyOpenAIAutoReset(accountID)
 	}()
 }
 

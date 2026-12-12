@@ -7,6 +7,11 @@ package apicompat
 import (
 	"bytes"
 	"encoding/json"
+	"math/big"
+	"strconv"
+	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 // ---------------------------------------------------------------------------
@@ -229,7 +234,7 @@ type ResponsesRequest struct {
 
 // ResponsesReasoning configures reasoning effort in the Responses API.
 type ResponsesReasoning struct {
-	Effort  string `json:"effort"`            // "low" | "medium" | "high" | "xhigh"
+	Effort  string `json:"effort"`            // "low" | "medium" | "high" | "xhigh" | "max"
 	Summary string `json:"summary,omitempty"` // "auto" | "concise" | "detailed"
 }
 
@@ -424,6 +429,9 @@ type ResponsesUsage struct {
 	OutputTokens             int  `json:"output_tokens"`
 	TotalTokens              int  `json:"total_tokens"`
 	CacheCreationInputTokens int  `json:"cache_creation_input_tokens,omitempty"`
+	// Billing-only counters derived from a complete upstream cache write split.
+	CacheCreation30mInputTokens int `json:"-"`
+	CacheCreation12hInputTokens int `json:"-"`
 
 	// Optional detailed breakdown
 	InputTokensDetails  *ResponsesInputTokensDetails  `json:"input_tokens_details,omitempty"`
@@ -499,10 +507,52 @@ func (u *ResponsesUsage) UnmarshalJSON(data []byte) error {
 	if canonicalCacheCreationTokens != nil {
 		u.CacheCreationInputTokens = max(*canonicalCacheCreationTokens, 0)
 	}
+	if u.CacheCreationInputTokens > 0 {
+		u.CacheCreation30mInputTokens, u.CacheCreation12hInputTokens = CacheWriteTTLTokens(gjson.ParseBytes(data), u.CacheCreationInputTokens)
+	}
 	if u.TotalTokens == 0 && (u.InputTokens != 0 || u.OutputTokens != 0) {
 		u.TotalTokens = u.InputTokens + u.OutputTokens
 	}
 	return nil
+}
+
+// CacheWriteTTLTokens returns a complete split or leaves billing on the aggregate.
+func CacheWriteTTLTokens(usage gjson.Result, total int) (int, int) {
+	if total <= 0 {
+		return 0, 0
+	}
+	details := usage.Get("input_tokens_details.cache_write_tokens_details")
+	if !details.Exists() {
+		details = usage.Get("prompt_tokens_details.cache_write_tokens_details")
+	}
+	short, shortOK := cacheWriteTokenCount(details.Get("ttl_30m_tokens"))
+	long, longOK := cacheWriteTokenCount(details.Get("ttl_12h_tokens"))
+	if !shortOK || !longOK || short > total || long != total-short {
+		return 0, 0
+	}
+	return short, long
+}
+
+func cacheWriteTokenCount(value gjson.Result) (int, bool) {
+	raw := value.Raw
+	if value.Type != gjson.Number || len(raw) == 0 || len(raw) > 64 || raw[0] == '-' {
+		return 0, false
+	}
+	if n, err := strconv.Atoi(raw); err == nil {
+		return n, true
+	}
+	// Accept integral decimal/exponent forms without rounding fractions via float64.
+	if i := strings.IndexAny(raw, "eE"); i >= 0 {
+		exponent, err := strconv.Atoi(raw[i+1:])
+		if err != nil || exponent < -100 || exponent > 100 {
+			return 0, false
+		}
+	}
+	n, ok := new(big.Rat).SetString(raw)
+	if !ok || !n.IsInt() || n.Num().BitLen() >= strconv.IntSize {
+		return 0, false
+	}
+	return int(n.Num().Int64()), true
 }
 
 // ResponsesInputTokensDetails breaks down input token usage.

@@ -95,6 +95,11 @@ func TestOpenAIQuotaQueryUsageSendsCodexHeadersAndUsesEagerProxy(t *testing.T) {
 	var gotAccountID string
 	var gotOriginator string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/backend-api/wham/rate-limit-reset-credits" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"available_count":2,"credits":[{"id":"private-id","expires_at":"2099-01-01T00:00:00Z"},{"creditId":"private-id-2","expiresAt":"2099-02-01T00:00:00Z"}]}`))
+			return
+		}
 		require.Equal(t, "/backend-api/wham/usage", r.URL.Path)
 		gotAuth = r.Header.Get("Authorization")
 		gotAccountID = r.Header.Get("Chatgpt-Account-Id")
@@ -126,6 +131,11 @@ func TestOpenAIQuotaQueryUsageSendsCodexHeadersAndUsesEagerProxy(t *testing.T) {
 	require.Equal(t, "plus", usage.PlanType)
 	require.NotNil(t, usage.RateLimitResetCredits)
 	require.Equal(t, 2, usage.RateLimitResetCredits.AvailableCount)
+	require.Len(t, usage.autoResetCandidates, 2)
+	require.Equal(t, "private-id-2", usage.autoResetCandidates[1].ID)
+	raw, err := json.Marshal(usage)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "private-id")
 	require.Greater(t, usage.FetchedAt, int64(0))
 	require.Equal(t, "Bearer access-token", gotAuth)
 	require.Equal(t, "acct_123", gotAccountID)
@@ -178,6 +188,42 @@ func TestOpenAIQuotaResetCreditPostsRedeemRequestIDAndFallsBackToProxyRepo(t *te
 	require.Regexp(t, `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, body["redeem_request_id"])
 	require.Equal(t, "socks5://127.0.0.1:1080", gotProxyURL)
 	require.Equal(t, int32(1), atomic.LoadInt32(&proxyRepo.calls))
+}
+
+func TestOpenAIQuotaAutoResetTargetedOnly(t *testing.T) {
+	account := newOpenAIQuotaTestAccount()
+	account.Status, account.Schedulable = StatusActive, true
+	account.Extra = map[string]any{OpenAIAutoResetCreditEnabledExtraKey: true}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var body map[string]string
+		if r.Method != http.MethodPost || r.URL.Path != "/backend-api/wham/rate-limit-reset-credits/consume" ||
+			json.NewDecoder(r.Body).Decode(&body) != nil || body["credit_id"] != "private-credit" || body["redeem_request_id"] != "stable-request" {
+			t.Error("expected a targeted redemption")
+		}
+		http.Error(w, "private-credit stable-request", http.StatusBadGateway)
+	}))
+	defer server.Close()
+	withOpenAIQuotaTestURLs(t, server.URL)
+	svc := newOpenAIQuotaTestService(account, nil, func(string) (*req.Client, error) {
+		return req.C().SetTimeout(time.Second), nil
+	})
+	ctx := withOpenAIAutoResetContext(context.Background())
+	_, err := svc.ResetCreditTargeted(ctx, account.ID, "", "stable-request")
+	require.Error(t, err)
+	_, err = svc.ResetCreditTargeted(ctx, account.ID, "private-credit", "")
+	require.Error(t, err)
+	require.Zero(t, calls.Load())
+	_, err = svc.ResetCreditTargeted(ctx, account.ID, "private-credit", "stable-request")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "private-credit")
+	require.NotContains(t, err.Error(), "stable-request")
+	account.Extra[OpenAIAutoResetCreditEnabledExtraKey] = false
+	_, err = svc.ResetCreditTargeted(ctx, account.ID, "private-credit", "stable-request")
+	require.Error(t, err)
+	require.Equal(t, "OPENAI_AUTO_RESET_NOT_ELIGIBLE", infraerrors.Reason(err))
+	require.Equal(t, int32(1), calls.Load())
 }
 
 func TestOpenAIQuotaValidationErrors(t *testing.T) {
@@ -250,11 +296,22 @@ func TestOpenAIQuotaUpstreamStatusMapping(t *testing.T) {
 }
 
 func TestOpenAIQuotaServiceNotConfigured(t *testing.T) {
-	svc := &OpenAIQuotaService{}
-	_, err := svc.QueryUsage(context.Background(), 1)
-	require.Error(t, err)
-	require.Equal(t, "OPENAI_QUOTA_NOT_CONFIGURED", infraerrors.Reason(err))
-	require.Equal(t, http.StatusInternalServerError, infraerrors.Code(err))
+	for _, tc := range []struct {
+		name string
+		svc  *OpenAIQuotaService
+	}{
+		{name: "nil service"},
+		{name: "missing dependencies", svc: &OpenAIQuotaService{}},
+		{name: "missing client factory", svc: &OpenAIQuotaService{accountRepo: &openAIQuotaAccountRepoStub{}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			usage, err := tc.svc.QueryUsage(context.Background(), 1)
+			require.Nil(t, usage)
+			require.Error(t, err)
+			require.Equal(t, "OPENAI_QUOTA_NOT_CONFIGURED", infraerrors.Reason(err))
+			require.Equal(t, http.StatusInternalServerError, infraerrors.Code(err))
+		})
+	}
 }
 
 func TestOpenAIQuotaAccountNotFound(t *testing.T) {
@@ -268,6 +325,12 @@ func TestOpenAIQuotaAccountNotFound(t *testing.T) {
 
 	_, err := svc.QueryUsage(context.Background(), 404)
 	require.Error(t, err)
+	require.Equal(t, "OPENAI_QUOTA_ACCOUNT_NOT_FOUND", infraerrors.Reason(err))
+	require.Equal(t, http.StatusNotFound, infraerrors.Code(err))
+
+	// A missing account takes precedence over an unset client factory.
+	svc.privacyClientFactory = nil
+	_, err = svc.QueryUsage(context.Background(), 404)
 	require.Equal(t, "OPENAI_QUOTA_ACCOUNT_NOT_FOUND", infraerrors.Reason(err))
 	require.Equal(t, http.StatusNotFound, infraerrors.Code(err))
 }

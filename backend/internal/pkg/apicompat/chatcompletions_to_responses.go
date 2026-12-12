@@ -18,6 +18,9 @@ type chatMessageContent struct {
 // true. store is always false and reasoning.encrypted_content is always
 // included so that the response translator has full context.
 func ChatCompletionsToResponses(req *ChatCompletionsRequest) (*ResponsesRequest, error) {
+	if err := openai.ValidateGPT63ReasoningEffort(req.Model, req.ReasoningEffort); err != nil {
+		return nil, err
+	}
 	if err := openai.ValidateGPT61TerraReasoningEffort(req.Model, req.ReasoningEffort); err != nil {
 		return nil, err
 	}

@@ -2659,6 +2659,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		UpstreamModel:                 mappedModel,
 		UpstreamResponseModel:         responseModelObserver.Model(),
 		UpstreamResponseModelConflict: responseModelObserver.Conflict(),
+		UpstreamResponseServiceTier:   responseModelObserver.ServiceTier(),
 		ImageCount:                    imageCounter.Count(),
 		ImageOutputSizes:              imageCounter.Sizes(),
 		ServiceTier:                   extractOpenAIServiceTier(reqBody),
@@ -3016,6 +3017,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		upstreamModel := originalModel
 		if !account.IsOpenAIPassthroughModelFilterEnabled() {
 			upstreamModel = normalizeOpenAIModelForUpstream(account, account.GetMappedModel(originalModel))
+		}
+		if err := validateGPT63CompatRequest(normalized, upstreamModel); err != nil {
+			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 		}
 		if err := validateGPT61TerraCompatRequest(normalized, upstreamModel); err != nil {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
@@ -3828,6 +3832,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					UpstreamModel:                 mappedModel,
 					UpstreamResponseModel:         responseModelObserver.Model(),
 					UpstreamResponseModelConflict: responseModelObserver.Conflict(),
+					UpstreamResponseServiceTier:   responseModelObserver.ServiceTier(),
 					ServiceTier:                   extractOpenAIServiceTierFromBody(payload),
 					ReasoningEffort:               extractOpenAIReasoningEffortFromBody(payload, mappedModel, originalModel),
 					Stream:                        reqStream,

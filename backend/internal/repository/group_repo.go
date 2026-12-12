@@ -90,6 +90,8 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *servi
 		SetMcpXMLInject(groupIn.MCPXMLInject).
 		SetForceOpenaiFast(groupIn.ForceOpenAIFast).
 		SetForceOpenaiUltrafast(groupIn.ForceOpenAIUltrafast).
+		SetMaxReasoningEffort(groupIn.MaxReasoningEffort).
+		SetMaxReasoningEffortOverLimit(service.NormalizeMaxReasoningEffortOverLimit(groupIn.MaxReasoningEffortOverLimit)).
 		SetAllowMessagesDispatch(groupIn.AllowMessagesDispatch).
 		SetAllowLive(groupIn.AllowLive).
 		SetRequireOauthOnly(groupIn.RequireOAuthOnly).
@@ -280,6 +282,8 @@ func (r *groupRepository) Update(ctx context.Context, groupIn *service.Group) er
 		SetMcpXMLInject(groupIn.MCPXMLInject).
 		SetForceOpenaiFast(groupIn.ForceOpenAIFast).
 		SetForceOpenaiUltrafast(groupIn.ForceOpenAIUltrafast).
+		SetMaxReasoningEffort(groupIn.MaxReasoningEffort).
+		SetMaxReasoningEffortOverLimit(service.NormalizeMaxReasoningEffortOverLimit(groupIn.MaxReasoningEffortOverLimit)).
 		SetAllowMessagesDispatch(groupIn.AllowMessagesDispatch).
 		SetAllowLive(groupIn.AllowLive).
 		SetRequireOauthOnly(groupIn.RequireOAuthOnly).

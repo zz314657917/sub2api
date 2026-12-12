@@ -20,6 +20,24 @@ import (
 )
 
 func TestFeature20261108TerraWSFirstAndLaterFrame(t *testing.T) {
+	testMappedWSFirstAndLaterFrame(t, "gpt-6.1-terra", "none")
+}
+
+func TestGPT63WSFirstAndLaterFrame(t *testing.T) {
+	testMappedWSFirstAndLaterFrame(t, "gpt-6.3-astra-2026-12-11", "max")
+}
+
+func TestGPT63GroupCeilingWSFirstAndLaterFrame(t *testing.T) {
+	testMappedWSFrames(t, "gpt-6.3-astra-2026-12-11", "high", true)
+}
+
+func testMappedWSFirstAndLaterFrame(t *testing.T, model, validEffort string) {
+	t.Helper()
+	testMappedWSFrames(t, model, validEffort, false)
+}
+
+func testMappedWSFrames(t *testing.T, model, validEffort string, ceiling bool) {
+	t.Helper()
 	for _, firstInvalid := range []bool{true, false} {
 		t.Run(fmt.Sprintf("firstInvalid=%t", firstInvalid), func(t *testing.T) {
 			cfg := &config.Config{}
@@ -33,13 +51,13 @@ func TestFeature20261108TerraWSFirstAndLaterFrame(t *testing.T) {
 			cfg.Gateway.OpenAIWS.DialTimeoutSeconds = 3
 			cfg.Gateway.OpenAIWS.ReadTimeoutSeconds = 3
 			cfg.Gateway.OpenAIWS.WriteTimeoutSeconds = 3
-			event := []byte(`{"type":"response.completed","response":{"id":"resp_terra","model":"gpt-6.1-terra","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}`)
+			event := []byte(fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_terra","model":%q,"status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}`, model))
 			capture := &openAIWSCaptureConn{events: [][]byte{event}}
 			dialer := &openAIWSCaptureDialer{conn: capture}
 			pool := newOpenAIWSConnPool(cfg)
 			pool.setClientDialerForTest(dialer)
 			svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: &httpUpstreamRecorder{}, cache: &stubGatewayCache{}, openaiWSResolver: NewOpenAIWSProtocolResolver(cfg), toolCorrector: NewCodexToolCorrector(), openaiWSPool: pool}
-			account := &Account{ID: 20261108, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Concurrency: 1, Credentials: map[string]any{"api_key": "sk-fake-feature", "model_mapping": map[string]any{"public": "gpt-6.1-terra"}}, Extra: map[string]any{"responses_websockets_v2_enabled": true}}
+			account := &Account{ID: 20261108, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Concurrency: 1, Credentials: map[string]any{"api_key": "sk-fake-feature", "model_mapping": map[string]any{"public": model}}, Extra: map[string]any{"responses_websockets_v2_enabled": true}}
 			errs := make(chan error, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, err := coderws.Accept(w, r, nil)
@@ -52,6 +70,9 @@ func TestFeature20261108TerraWSFirstAndLaterFrame(t *testing.T) {
 				c.Request = r
 				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 				defer cancel()
+				if ceiling {
+					ctx = groupEffortContext(ctx, PlatformComposite, validEffort, "deny")
+				}
 				_, first, err := conn.Read(ctx)
 				if err != nil {
 					errs <- err
@@ -67,9 +88,19 @@ func TestFeature20261108TerraWSFirstAndLaterFrame(t *testing.T) {
 			defer client.CloseNow()
 			invalid := []byte(`{"type":"response.create","model":"public","reasoning":{"effort":"minimal"},"input":"hi"}`)
 			if !firstInvalid {
-				require.NoError(t, client.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"public","reasoning":{"effort":"none"},"input":"hi"}`)))
+				valid := fmt.Sprintf(`{"type":"response.create","model":"public","reasoning":{"effort":%q},"temperature":0.4,"input":"hi"}`, validEffort)
+				require.NoError(t, client.Write(ctx, coderws.MessageText, []byte(valid)))
+				if isOpenAIGPT63AstraModel(model) {
+					invalid = []byte(`{"type":"response.create","reasoning":{"effort":"none"},"input":"hi"}`)
+				}
 				_, _, err = client.Read(ctx)
 				require.NoError(t, err)
+			}
+			if ceiling {
+				invalid = []byte(`{"type":"response.create","model":"public","reasoning":{"experimental":{"persistent":{}}},"input":"hi"}`)
+				if !firstInvalid {
+					invalid = []byte(`{"type":"response.create","input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
+				}
 			}
 			require.NoError(t, client.Write(ctx, coderws.MessageText, invalid))
 			select {
@@ -80,7 +111,13 @@ func TestFeature20261108TerraWSFirstAndLaterFrame(t *testing.T) {
 			}
 			capture.mu.Lock()
 			writes := len(capture.writes)
+			last := capture.lastWrite
 			capture.mu.Unlock()
+			if !firstInvalid && isOpenAIGPT63AstraModel(model) {
+				require.Equal(t, model, last["model"])
+				require.NotContains(t, last, "temperature")
+				require.Equal(t, validEffort, last["reasoning"].(map[string]any)["effort"])
+			}
 			want := 0
 			if !firstInvalid {
 				want = 1

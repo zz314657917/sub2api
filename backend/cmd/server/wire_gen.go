@@ -376,7 +376,9 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	channelMonitorRunner := service.ProvideChannelMonitorRunner(channelMonitorService, settingService)
 	cnProviderBalanceCheckService := service.ProvideCNProviderBalanceCheckService(accountRepository, cnProviderBalanceService, cnProviderQuotaService, configConfig)
 	v2Poller := service.NewGlobalAIOPCV2Poller(v2Ledger, openAIGatewayService)
-	v2 := provideCleanup(client, redisClient, opsMetricsCollector, opsAggregationService, opsAlertEvaluatorService, affiliateRiskScannerService, opsCleanupService, opsScheduledReportService, opsSystemLogSink, schedulerSnapshotService, tokenRefreshService, accountExpiryService, subscriptionExpiryService, usageCleanupService, idempotencyCleanupService, auditLogService, leaderboardLotteryRunner, pricingService, emailQueueService, billingCacheService, usageRecordWorkerPool, subscriptionService, oAuthService, openAIOAuthService, geminiOAuthService, antigravityOAuthService, grokOAuthService, openAIGatewayService, imageCreatorService, scheduledTestRunnerService, pelicanTestService, backupService, paymentOrderExpiryService, groupBuyLifecycleService, channelMonitorRunner, promptService, upstreamBillingProbeService, cnProviderBalanceCheckService, usageBillingSettlementService, geminiCachedContentService, v2Poller)
+	leaderLockCache := repository.NewLeaderLockCache(redisClient)
+	openAIAutoReset := service.ProvideOpenAIQuotaAutoResetService(accountRepository, openAIQuotaService, rateLimitService, idempotencyCoordinator, auditLogService, settingService, leaderLockCache)
+	v2 := provideCleanup(client, redisClient, opsMetricsCollector, opsAggregationService, opsAlertEvaluatorService, affiliateRiskScannerService, opsCleanupService, opsScheduledReportService, opsSystemLogSink, schedulerSnapshotService, tokenRefreshService, accountExpiryService, subscriptionExpiryService, usageCleanupService, idempotencyCleanupService, auditLogService, leaderboardLotteryRunner, pricingService, emailQueueService, billingCacheService, usageRecordWorkerPool, subscriptionService, oAuthService, openAIOAuthService, geminiOAuthService, antigravityOAuthService, grokOAuthService, openAIGatewayService, imageCreatorService, scheduledTestRunnerService, pelicanTestService, backupService, paymentOrderExpiryService, groupBuyLifecycleService, channelMonitorRunner, promptService, upstreamBillingProbeService, cnProviderBalanceCheckService, usageBillingSettlementService, geminiCachedContentService, v2Poller, openAIAutoReset)
 	application := &Application{
 		Server:            httpServer,
 		PromptAudit:       promptService,
@@ -448,8 +450,10 @@ func provideCleanup(
 	billingSettlement *service.UsageBillingSettlementService,
 	geminiCachedContent *service.GeminiCachedContentService,
 	v2Poller *service.GlobalAIOPCV2Poller,
+	openAIAutoReset *service.OpenAIQuotaAutoResetService,
 ) func() {
 	return func() {
+		openAIAutoReset.Stop()
 		v2Poller.Stop()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

@@ -1005,6 +1005,9 @@ func (s *RateLimitService) handle429(ctx context.Context, account *Account, head
 
 	// 1. OpenAI 平台：优先尝试解析 x-codex-* 响应头（用于 rate_limit_exceeded）
 	if account.Platform == PlatformOpenAI {
+		if ResolveOpenAIAutoResetCreditConfig(account).Enabled {
+			defer notifyOpenAIAutoReset(account.ID)
+		}
 		persistOpenAI429PlanType(ctx, s.accountRepo, account, responseBody)
 		if s.persistOpenAICodexSnapshot(ctx, account, headers) {
 			return

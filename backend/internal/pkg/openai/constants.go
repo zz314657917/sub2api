@@ -21,6 +21,7 @@ type Model struct {
 // DefaultModels OpenAI models list
 var DefaultModels = []Model{
 	{ID: "gpt-5.6-sol", Object: "model", Created: 1780876800, OwnedBy: "openai", Type: "model", DisplayName: "GPT-5.6 Sol"},
+	{ID: "gpt-6.3-astra", Object: "model", Created: 1796947200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.3 Astra"},
 	{ID: "gpt-6.1-terra", Object: "model", Created: 1792972800, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.1 Terra"},
 	{ID: "gpt-6-astra", Object: "model", Created: 1788480000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 Astra"},
 	{ID: "gpt-6", Object: "model", Created: 1788480000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 (Astra)"},
@@ -86,6 +87,11 @@ var instructionsGPT55 string
 //go:embed instructions_gpt6_astra.txt
 var instructionsGPT6Astra string
 
+// CodexGPT63AstraMetadata is the official Codex descriptor for GPT-6.3 Astra.
+//
+//go:embed codex_gpt63_astra.json
+var CodexGPT63AstraMetadata []byte
+
 // CodexGPT61TerraMetadata is the official descriptor bundled by the fixed
 // openai/codex 126a0ee92ed2c5e73cd8a8f7e37563e8527552d7 snapshot.
 //
@@ -98,6 +104,23 @@ func latestCodexInstructions() string {
 	}
 	return DefaultInstructions
 }
+
+func codexDescriptorInstructions(data []byte) string {
+	var descriptor struct {
+		ModelMessages struct {
+			InstructionsTemplate string `json:"instructions_template"`
+		} `json:"model_messages"`
+	}
+	if err := json.Unmarshal(data, &descriptor); err != nil {
+		panic(err)
+	}
+	return descriptor.ModelMessages.InstructionsTemplate
+}
+
+var (
+	instructionsGPT63Astra = codexDescriptorInstructions(CodexGPT63AstraMetadata)
+	instructionsGPT61Terra = codexDescriptorInstructions(CodexGPT61TerraMetadata)
+)
 
 // CodexBaseInstructionsForModel returns the closest Codex base prompt for a
 // model. Codex-family models use the GPT-5 Codex prompt, GPT-5.1/5.2/5.5 use
@@ -114,16 +137,10 @@ func CodexBaseInstructionsForModel(model string) string {
 		m = strings.ReplaceAll(m, "--", "-")
 	}
 	switch {
+	case GPT63ModelID(m) != "":
+		return instructionsGPT63Astra
 	case IsGPT61TerraModelSpelling(m):
-		var descriptor struct {
-			ModelMessages struct {
-				InstructionsTemplate string `json:"instructions_template"`
-			} `json:"model_messages"`
-		}
-		if err := json.Unmarshal(CodexGPT61TerraMetadata, &descriptor); err != nil {
-			panic(err)
-		}
-		return descriptor.ModelMessages.InstructionsTemplate
+		return instructionsGPT61Terra
 	case m == "gpt-6" || m == "gpt-6-astra" || strings.HasPrefix(m, "gpt-6-astra-"):
 		if strings.TrimSpace(instructionsGPT6Astra) != "" {
 			return instructionsGPT6Astra
@@ -171,9 +188,67 @@ func IsGPT6SolOrLunaModelSpelling(model string) bool {
 	return false
 }
 
-// IsGPT61TerraModelSpelling recognizes only the published model and the local
-// effort/compact spellings. Minimal stays identifiable so validation can reject
-// it before compatibility normalization loses its meaning.
+// GPT63ModelID returns the canonical GPT-6.3 Astra model ID for published
+// snapshots and supported reasoning spellings. Unknown variants are rejected.
+func GPT63ModelID(model string) string {
+	id := strings.ToLower(strings.TrimSpace(model))
+	if slash := strings.LastIndexByte(id, '/'); slash >= 0 {
+		id = id[slash+1:]
+	}
+	id = strings.ReplaceAll(id, "_", "-")
+	id = strings.Join(strings.Fields(id), "-")
+	for strings.Contains(id, "--") {
+		id = strings.ReplaceAll(id, "--", "-")
+	}
+	if id == "gpt-6.3-astra" {
+		return id
+	}
+	if suffix, ok := strings.CutPrefix(id, "gpt-6.3-astra-"); ok {
+		switch suffix {
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max", "openai-compact":
+			return "gpt-6.3-astra"
+		}
+		if isGPT6DateSuffix(suffix) {
+			return "gpt-6.3-astra"
+		}
+	}
+	return ""
+}
+
+func isGPT6DateSuffix(suffix string) bool {
+	if len(suffix) != 10 || suffix[4] != '-' || suffix[7] != '-' {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		if i == 4 || i == 7 {
+			continue
+		}
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// RequiresResponsesForToolCalls reports models whose tool calls require Responses.
+func RequiresResponsesForToolCalls(model string) bool {
+	return GPT63ModelID(model) != "" || IsGPT61TerraModelSpelling(model)
+}
+
+// ValidateGPT63ReasoningEffort rejects none and minimal. Codex uses the
+// distinct wire value "disabled" for Persistent mode.
+func ValidateGPT63ReasoningEffort(model, effort string) error {
+	if GPT63ModelID(model) == "" {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none", "minimal":
+		return fmt.Errorf("gpt-6.3-astra does not support reasoning effort %q; use low, medium, high, xhigh or max", effort)
+	}
+	return nil
+}
+
+// IsGPT61TerraModelSpelling recognizes Terra and its supported local suffixes.
 func IsGPT61TerraModelSpelling(model string) bool {
 	id := strings.ToLower(strings.TrimSpace(model))
 	if slash := strings.LastIndexByte(id, '/'); slash >= 0 {

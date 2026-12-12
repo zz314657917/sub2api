@@ -226,6 +226,136 @@ function mountModal(account = buildAccount()) {
   })
 }
 
+describe('EditAccountModal OpenAI billing and automatic reset credits', () => {
+  const tierToggle = '[data-testid="openai-ignore-default-service-tier-downgrade-toggle"]'
+  const resetToggle = '[data-testid="auto-reset-credit-enabled"]'
+  const condition5h = '[data-testid="auto-reset-credit-5h-condition"]'
+  const condition7d = '[data-testid="auto-reset-credit-7d-condition"]'
+  const threshold5h = '[data-testid="auto-reset-credit-5h-threshold"]'
+  const threshold7d = '[data-testid="auto-reset-credit-7d-threshold"]'
+
+  function open(account: ReturnType<typeof buildAccount>) {
+    showErrorMock.mockClear()
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    return mountModal(account)
+  }
+
+  async function submit(wrapper: ReturnType<typeof mountModal>) {
+    await wrapper.get('#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    return updateAccountMock.mock.calls.at(-1)?.[1].extra
+  }
+
+  it('loads only a custom relay opt-in, then clears it on every URL change', async () => {
+    const account = buildAccount()
+    account.credentials.base_url = 'https://relay.example/v1'
+    account.extra = { openai_ignore_default_service_tier_downgrade: true }
+    const wrapper = open(account)
+    const toggle = wrapper.get(tierToggle)
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    expect(await submit(wrapper)).toHaveProperty('openai_ignore_default_service_tier_downgrade', true)
+    const url = wrapper.get('input[placeholder="https://api.openai.com"]')
+    await url.setValue('https://api.openai.com/v1')
+    expect(toggle.attributes('disabled')).toBeDefined()
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    await url.setValue('https://other-relay.example/v1')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    expect(await submit(wrapper)).not.toHaveProperty('openai_ignore_default_service_tier_downgrade')
+    await toggle.trigger('click')
+    expect(await submit(wrapper)).toHaveProperty('openai_ignore_default_service_tier_downgrade', true)
+    await toggle.trigger('click')
+    expect(await submit(wrapper)).not.toHaveProperty('openai_ignore_default_service_tier_downgrade')
+    wrapper.unmount()
+  })
+
+  it('drops stale official URL opt-ins rather than carrying them to a relay', async () => {
+    const account = buildAccount()
+    account.extra = { openai_ignore_default_service_tier_downgrade: true }
+    const wrapper = open(account)
+    expect(wrapper.get(tierToggle).attributes('aria-checked')).toBe('false')
+    expect(await submit(wrapper)).not.toHaveProperty('openai_ignore_default_service_tier_downgrade')
+    await wrapper.get('input[placeholder="https://api.openai.com"]').setValue('https://relay.example')
+    expect(wrapper.get(tierToggle).attributes('aria-checked')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('defaults off with both windows selected, validates only enabled conditions and writes ratios', async () => {
+    const account = buildOpenAIAccount('oauth')
+    account.extra = { codex_auto_reset_credit_state: { status: 'checking' }, openai_ignore_default_service_tier_downgrade: true }
+    const wrapper = open(account)
+    expect(wrapper.find(tierToggle).exists()).toBe(false)
+    expect(wrapper.get(resetToggle).attributes('aria-checked')).toBe('false')
+    for (const selector of [condition5h, condition7d]) {
+      expect(wrapper.get<HTMLInputElement>(selector).element.checked).toBe(true)
+      expect(wrapper.get(selector).attributes('disabled')).toBeDefined()
+    }
+    expect(wrapper.get<HTMLInputElement>(threshold5h).element.value).toBe('100')
+    await wrapper.get(resetToggle).trigger('click')
+    await wrapper.get(threshold5h).setValue('0.1')
+    await wrapper.get(threshold7d).setValue('100.1')
+    await submit(wrapper)
+    expect(showErrorMock).toHaveBeenCalledWith('admin.accounts.autoResetCredit.thresholdInvalid')
+    await wrapper.get(condition7d).setValue(false)
+    expect(wrapper.get(threshold7d).attributes('disabled')).toBeDefined()
+    await wrapper.get(condition5h).setValue(false)
+    await submit(wrapper)
+    expect(showErrorMock).toHaveBeenCalledWith('admin.accounts.autoResetCredit.conditionRequired')
+    expect(updateAccountMock).not.toHaveBeenCalled()
+    await wrapper.get(condition5h).setValue(true)
+    const extra = await submit(wrapper)
+    expect(extra).toMatchObject({
+      auto_reset_credit_enabled: true, auto_reset_credit_5h_disabled: false,
+      auto_reset_credit_7d_disabled: true, auto_reset_credit_5h_threshold: 0.001
+    })
+    expect(extra).not.toHaveProperty('auto_reset_credit_7d_threshold')
+    expect(extra).not.toHaveProperty('codex_auto_reset_credit_state')
+    expect(extra).not.toHaveProperty('openai_ignore_default_service_tier_downgrade')
+    wrapper.unmount()
+  })
+
+  it('preserves a saved threshold for an invalid inactive draft and reloads per account', async () => {
+    const account = buildOpenAIAccount('oauth')
+    account.extra = { auto_reset_credit_enabled: true, auto_reset_credit_5h_threshold: 0.85, auto_reset_credit_7d_disabled: true }
+    const wrapper = open(account)
+    expect(wrapper.get<HTMLInputElement>(threshold5h).element.value).toBe('85')
+    expect(wrapper.get<HTMLInputElement>(condition7d).element.checked).toBe(false)
+    await wrapper.get(threshold5h).setValue('')
+    await wrapper.get(condition5h).setValue(false)
+    await wrapper.get(condition7d).setValue(true)
+    await wrapper.get(threshold7d).setValue('95')
+    expect(await submit(wrapper)).toMatchObject({
+      auto_reset_credit_enabled: true, auto_reset_credit_5h_disabled: true,
+      auto_reset_credit_7d_disabled: false, auto_reset_credit_5h_threshold: 0.85, auto_reset_credit_7d_threshold: 0.95
+    })
+    await wrapper.get(condition7d).setValue(false)
+    await wrapper.get(resetToggle).trigger('click')
+    expect(await submit(wrapper)).toMatchObject({
+      auto_reset_credit_enabled: false, auto_reset_credit_5h_disabled: true, auto_reset_credit_7d_disabled: true
+    })
+    await wrapper.setProps({ account: { ...buildOpenAIAccount('oauth'), id: 2 } })
+    expect(wrapper.get<HTMLInputElement>(condition5h).element.checked).toBe(true)
+    expect(wrapper.get<HTMLInputElement>(condition7d).element.checked).toBe(true)
+    expect(wrapper.get<HTMLInputElement>(threshold7d).element.value).toBe('100')
+    wrapper.unmount()
+  })
+
+  it.each([buildAccount(), { ...buildOpenAIAccount('oauth'), parent_account_id: 7 }, buildVertexAccount()])(
+    'hides and strips stale reset settings for $name', async (account) => {
+      account.extra = {
+        auto_reset_credit_enabled: true, auto_reset_credit_5h_disabled: true, auto_reset_credit_7d_disabled: true,
+        auto_reset_credit_5h_threshold: 0.8, auto_reset_credit_7d_threshold: 0.9, codex_auto_reset_credit_state: { status: 'available' }
+      }
+      const wrapper = open(account)
+      expect(wrapper.find('[data-testid="auto-reset-credit-settings"]').exists()).toBe(false)
+      const extra = await submit(wrapper)
+      expect(updateAccountMock).toHaveBeenCalledTimes(1)
+      for (const key of Object.keys(account.extra)) expect(extra).not.toHaveProperty(key)
+      wrapper.unmount()
+    }
+  )
+})
+
 describe('EditAccountModal Grok API key', () => {
   it.each([
     { baseUrl: 'https://api.x.ai', legacyKey: 'xai-fixture-existing', editedBaseUrl: undefined, newKey: '  ', expectedBaseUrl: 'https://api.x.ai', expectedKey: undefined },

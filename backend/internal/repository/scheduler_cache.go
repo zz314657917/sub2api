@@ -565,6 +565,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"session_idle_timeout_minutes",
 		"openai_oauth_responses_websockets_v2_enabled",
 		"openai_oauth_responses_websockets_v2_mode",
+		service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey,
 		"openai_apikey_responses_websockets_v2_enabled",
 		"openai_apikey_responses_websockets_v2_mode",
 		"responses_websockets_v2_enabled",
@@ -594,6 +595,12 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"auto_pause_7d_threshold",
 		"auto_pause_5h_disabled",
 		"auto_pause_7d_disabled",
+		service.OpenAIAutoResetCreditEnabledExtraKey,
+		service.OpenAIAutoResetCredit5hThresholdExtraKey,
+		service.OpenAIAutoResetCredit7dThresholdExtraKey,
+		service.OpenAIAutoResetCredit5hDisabledExtraKey,
+		service.OpenAIAutoResetCredit7dDisabledExtraKey,
+		service.OpenAIAutoResetCreditStateExtraKey,
 	}
 	filtered := make(map[string]any)
 	for _, key := range keys {

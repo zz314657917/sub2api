@@ -218,14 +218,16 @@ func (s *OpenAICodexUsageSnapshot) Normalize() *NormalizedCodexLimits {
 
 // OpenAIUsage represents OpenAI API response usage
 type OpenAIUsage struct {
-	observedCache            observedCacheUsage
-	InputTokens              int `json:"input_tokens"`
-	ImageInputTokens         int `json:"image_input_tokens,omitempty"`
-	ImageCacheReadTokens     int `json:"image_cache_read_tokens,omitempty"`
-	OutputTokens             int `json:"output_tokens"`
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
-	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
-	ImageOutputTokens        int `json:"image_output_tokens,omitempty"`
+	observedCache               observedCacheUsage
+	InputTokens                 int `json:"input_tokens"`
+	ImageInputTokens            int `json:"image_input_tokens,omitempty"`
+	ImageCacheReadTokens        int `json:"image_cache_read_tokens,omitempty"`
+	OutputTokens                int `json:"output_tokens"`
+	CacheCreationInputTokens    int `json:"cache_creation_input_tokens,omitempty"`
+	CacheCreation30mInputTokens int `json:"cache_creation_30m_input_tokens,omitempty"`
+	CacheCreation12hInputTokens int `json:"cache_creation_12h_input_tokens,omitempty"`
+	CacheReadInputTokens        int `json:"cache_read_input_tokens,omitempty"`
+	ImageOutputTokens           int `json:"image_output_tokens,omitempty"`
 }
 
 // OpenAIForwardResult represents the result of forwarding
@@ -250,6 +252,7 @@ type OpenAIForwardResult struct {
 	UpstreamModel                 string
 	UpstreamResponseModel         string
 	UpstreamResponseModelConflict bool
+	UpstreamResponseServiceTier   string // Actual tier, reconciled with ServiceTier at usage recording.
 	// UpstreamEndpoint identifies the protocol endpoint used for the request
 	// (for example /v1/messages or /v1/responses) when a gateway path converts
 	// between client and upstream protocols.
@@ -1702,6 +1705,7 @@ func isOpenAIAccountEligibleForRequest(ctx context.Context, account *Account, re
 }
 
 type openAIQuotaAutoPauseDecision struct {
+	reason      string
 	window      string
 	threshold   float64
 	utilization float64
@@ -1759,6 +1763,9 @@ func grokQuotaSnapshotStaleForPause(snapshot *xai.QuotaSnapshot, now time.Time) 
 func shouldAutoPauseOpenAIAccountByQuota(ctx context.Context, account *Account) (bool, openAIQuotaAutoPauseDecision) {
 	if account == nil || !account.IsOpenAI() {
 		return false, openAIQuotaAutoPauseDecision{}
+	}
+	if config := ResolveOpenAIAutoResetCreditConfig(account); config.Enabled {
+		return shouldPauseForOpenAIAutoReset(ctx, account, config, time.Now())
 	}
 	disabled5h := resolveAccountExtraBool(account.Extra, "auto_pause_5h_disabled")
 	disabled7d := resolveAccountExtraBool(account.Extra, "auto_pause_7d_disabled")
@@ -1982,20 +1989,28 @@ func prioritizeOpenAICompactAccounts(accounts []*Account) []*Account {
 // would be sent for a given request, honouring compact-only mappings when the
 // caller is on the /responses/compact path.
 func resolveOpenAIAccountUpstreamModelForRequest(account *Account, requestedModel string, requireCompact bool) string {
-	upstreamModel := requestedModel
-	if !account.IsOpenAIPassthroughModelFilterEnabled() {
-		upstreamModel = resolveOpenAIForwardModel(account, requestedModel, "")
+	rawChat := account != nil && account.Type == AccountTypeAPIKey && !accountUsesResponsesForForward(account)
+	return resolveOpenAIResponsesWireModel(account, requestedModel, requireCompact, rawChat)
+}
+
+func resolveOpenAIResponsesWireModel(account *Account, model string, compact, rawChat bool) string {
+	if !rawChat && account != nil && account.IsOpenAIPassthroughEnabled() {
+		if compact {
+			return resolveOpenAICompactForwardModel(account, model)
+		}
+		return strings.TrimSpace(model)
 	}
-	if upstreamModel == "" {
-		return ""
+	mapped := resolveOpenAITextForwardModel(account, model, "")
+	if compact && !rawChat {
+		if target := resolveOpenAICompactForwardModel(account, mapped); target != "" && target != mapped {
+			return target
+		}
 	}
-	if requireCompact {
-		return resolveOpenAICompactForwardModel(account, upstreamModel)
-	}
-	return upstreamModel
+	return normalizeOpenAIModelForUpstream(account, mapped)
 }
 
 func (s *OpenAIGatewayService) selectAccountForModelWithExclusions(ctx context.Context, groupID *int64, platform string, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, stickyAccountID int64, requiredCapability OpenAIEndpointCapability, requiredAccountCapability AccountCapability) (*Account, error) {
+	ctx = withOpenAISchedulingModel(ctx, requestedModel, requireCompact)
 	platform = normalizeOpenAICompatiblePlatform(platform)
 	if s.checkChannelPricingRestriction(ctx, groupID, requestedModel) {
 		slog.Warn("channel pricing restriction blocked request",
@@ -2239,6 +2254,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwarenessForUser(ctx context
 }
 
 func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Context, groupID *int64, platform string, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, requiredAccountCapability AccountCapability, requiredCapability ...OpenAIEndpointCapability) (*AccountSelectionResult, error) {
+	ctx = withOpenAISchedulingModel(ctx, requestedModel, requireCompact)
 	platform = normalizeOpenAICompatiblePlatform(platform)
 	capability := optionalOpenAIEndpointCapability(requiredCapability)
 	if requiredAccountCapability == "" {
@@ -2888,9 +2904,16 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 	}
 	if account.IsOpenAI() && !account.IsAnthropicProtocol() {
-		finalModel := normalizeOpenAIModelForUpstream(account, resolveOpenAITextForwardModel(account, requestedModel, ""))
-		if isOpenAIResponsesCompactPath(c) {
-			finalModel = resolveOpenAICompactForwardModel(account, finalModel)
+		finalModel := resolveOpenAIResponsesWireModel(account, requestedModel, isOpenAIResponsesCompactPath(c), rawChatFallback)
+		adjusted, _, effortErr := applyOpenAIGroupEffort(ctx, finalModel, body)
+		if effortErr != nil {
+			writeOpenAIReasoningEffortPolicyDeniedResponse(c, effortErr)
+			return nil, effortErr
+		}
+		body = adjusted
+		if err := validateGPT63CompatRequest(body, finalModel); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
+			return nil, err
 		}
 		if err := validateGPT61TerraCompatRequest(body, finalModel); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
@@ -3276,14 +3299,40 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 	}
 
+	if err := validateGPT63CompatRequest(body, upstreamModel); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
+		return nil, err
+	}
 	if err := validateGPT61TerraCompatRequest(body, upstreamModel); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
 		return nil, err
 	}
+	if isOpenAIGPT63AstraModel(upstreamModel) {
+		for _, key := range []string{"temperature", "top_p", "top_logprobs", "logprobs"} {
+			if _, ok := reqBody[key]; ok {
+				delete(reqBody, key)
+				bodyModified = true
+				disablePatch()
+			}
+		}
+		if include, ok := reqBody["include"].([]any); ok {
+			filtered := make([]any, 0, len(include))
+			for _, item := range include {
+				if item != "message.output_text.logprobs" {
+					filtered = append(filtered, item)
+				}
+			}
+			if len(filtered) != len(include) {
+				reqBody["include"] = filtered
+				bodyModified = true
+				disablePatch()
+			}
+		}
+	}
 
 	// 规范化 reasoning.effort 参数（minimal -> none），与上游允许值对齐。
 	if reasoning, ok := reqBody["reasoning"].(map[string]any); ok {
-		if effort, ok := reasoning["effort"].(string); ok && effort == "minimal" {
+		if effort, ok := reasoning["effort"].(string); ok && effort == "minimal" && openai.GPT63ModelID(upstreamModel) == "" {
 			reasoning["effort"] = "none"
 			bodyModified = true
 			markPatchSet("reasoning.effort", "none")
@@ -3957,6 +4006,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			UpstreamModel:                 upstreamModel,
 			UpstreamResponseModel:         observedUpstreamResponseModel(c),
 			UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+			UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 			ServiceTier:                   serviceTier,
 			ReasoningEffort:               reasoningEffort,
 			Stream:                        reqStream,
@@ -4160,7 +4210,12 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	if policyModel == "" {
 		policyModel = reqModel
 	}
-	updatedBody, policyErr := s.applyOpenAIFastPolicyToBody(ctx, account, policyModel, body)
+	normalizedBody, normalizeErr := normalizeGPT63ResponsesRequest(body, policyModel)
+	if normalizeErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": normalizeErr.Error()}})
+		return nil, normalizeErr
+	}
+	updatedBody, policyErr := s.applyOpenAIFastPolicyToBody(ctx, account, policyModel, normalizedBody)
 	if policyErr != nil {
 		var blocked *OpenAIFastBlockedError
 		if errors.As(policyErr, &blocked) {
@@ -4310,7 +4365,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	var streamErr error
 	clientDisconnect := false
 	if reqStream {
-		result, err := s.handleStreamingResponsePassthrough(ctx, resp, c, account, startTime, reqModel, upstreamPassthroughModel)
+		result, err := s.handleStreamingResponsePassthrough(ctx, resp, c, account, startTime, reqModel, policyModel)
 		if err != nil && (result == nil || !openAIStreamHasObservedUsage(result.usage, result.imageCount) || openAIStreamErrorIsFailover(err)) {
 			return nil, err
 		}
@@ -4322,7 +4377,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		imageCount = result.imageCount
 		imageOutputSizes = result.imageOutputSizes
 	} else {
-		result, err := s.handleNonStreamingResponsePassthrough(ctx, resp, c, account, reqModel, upstreamPassthroughModel)
+		result, err := s.handleNonStreamingResponsePassthrough(ctx, resp, c, account, reqModel, policyModel)
 		if err != nil {
 			return nil, err
 		}
@@ -4352,6 +4407,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		UpstreamModel:                 upstreamPassthroughModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
 		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		ServiceTier:                   extractOpenAIServiceTierFromBody(body),
 		ReasoningEffort:               reasoningEffort,
 		Stream:                        reqStream,
@@ -7079,6 +7135,8 @@ func mergeOpenAIUsageNonZero(dst *OpenAIUsage, src OpenAIUsage) {
 	}
 	if src.CacheCreationInputTokens > 0 {
 		dst.CacheCreationInputTokens = src.CacheCreationInputTokens
+		dst.CacheCreation30mInputTokens = src.CacheCreation30mInputTokens
+		dst.CacheCreation12hInputTokens = src.CacheCreation12hInputTokens
 	}
 	if src.CacheReadInputTokens > 0 {
 		dst.CacheReadInputTokens = src.CacheReadInputTokens
@@ -7159,18 +7217,21 @@ func openAIUsageFromGJSON(value gjson.Result) (OpenAIUsage, bool) {
 	outputTokens := firstPositiveBoundedGJSONInt(value.Get("output_tokens"), value.Get("completion_tokens"))
 	cacheReadTokens := openAICacheReadTokensFromUsage(value)
 	cacheCreationTokens := openAICacheCreationTokensFromUsage(value)
+	cache30m, cache12h := apicompat.CacheWriteTTLTokens(value, cacheCreationTokens)
 	imageInputTokens := firstPositiveBoundedGJSONInt(value.Get("input_tokens_details.image_tokens"), value.Get("prompt_tokens_details.image_tokens"))
 	imageCacheReadTokens := firstPositiveBoundedGJSONInt(value.Get("input_tokens_details.image_cache_read_tokens"), value.Get("prompt_tokens_details.image_cache_read_tokens"))
 	imageOutputTokens := firstPositiveBoundedGJSONInt(value.Get("output_tokens_details.image_tokens"), value.Get("completion_tokens_details.image_tokens"))
 	return OpenAIUsage{
-		observedCache:            observedOpenAIUsage(value),
-		InputTokens:              inputTokens,
-		OutputTokens:             outputTokens,
-		CacheCreationInputTokens: cacheCreationTokens,
-		CacheReadInputTokens:     cacheReadTokens,
-		ImageInputTokens:         min(imageInputTokens, inputTokens),
-		ImageCacheReadTokens:     min(imageCacheReadTokens, cacheReadTokens),
-		ImageOutputTokens:        min(imageOutputTokens, outputTokens),
+		observedCache:               observedOpenAIUsage(value),
+		InputTokens:                 inputTokens,
+		OutputTokens:                outputTokens,
+		CacheCreationInputTokens:    cacheCreationTokens,
+		CacheCreation30mInputTokens: cache30m,
+		CacheCreation12hInputTokens: cache12h,
+		CacheReadInputTokens:        cacheReadTokens,
+		ImageInputTokens:            min(imageInputTokens, inputTokens),
+		ImageCacheReadTokens:        min(imageCacheReadTokens, cacheReadTokens),
+		ImageOutputTokens:           min(imageOutputTokens, outputTokens),
 	}, true
 }
 
@@ -8431,7 +8492,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	user := input.User
 	account := input.Account
 	subscription := input.Subscription
-	// Resolve credential identity for subscription policy only. Attribution,
+	// Resolve credential identity for subscription and service tier policy. Attribution,
 	// account gates and settlement must continue to use the selected account.
 	credentialAccount, credentialErr := resolveCredentialAccount(ctx, s.accountRepo, account)
 	if credentialErr != nil {
@@ -8439,6 +8500,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 	modelLongContextExempt := openAISubscriptionLongContextExempt(credentialAccount, result)
 	ApplyOpenAIImageBillingResolution(result)
+	logServiceTierBillingDowngrade("service.openai_gateway", account, result.RequestID, ApplyOpenAIServiceTierBillingResolution(credentialAccount, result))
 
 	// OpenAI input_tokens 是总输入，包含缓存读取和缓存写入明细。
 	// 将三类 token 拆成互斥桶，避免缓存写入同时按普通输入和 cache_write 重复计费。
@@ -8449,13 +8511,15 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 
 	// Calculate cost
 	tokens := UsageTokens{
-		InputTokens:          actualInputTokens,
-		ImageInputTokens:     result.Usage.ImageInputTokens,
-		ImageCacheReadTokens: result.Usage.ImageCacheReadTokens,
-		OutputTokens:         result.Usage.OutputTokens,
-		CacheCreationTokens:  result.Usage.CacheCreationInputTokens,
-		CacheReadTokens:      result.Usage.CacheReadInputTokens,
-		ImageOutputTokens:    result.Usage.ImageOutputTokens,
+		InputTokens:            actualInputTokens,
+		ImageInputTokens:       result.Usage.ImageInputTokens,
+		ImageCacheReadTokens:   result.Usage.ImageCacheReadTokens,
+		OutputTokens:           result.Usage.OutputTokens,
+		CacheCreationTokens:    result.Usage.CacheCreationInputTokens,
+		CacheCreation30mTokens: result.Usage.CacheCreation30mInputTokens,
+		CacheCreation12hTokens: result.Usage.CacheCreation12hInputTokens,
+		CacheReadTokens:        result.Usage.CacheReadInputTokens,
+		ImageOutputTokens:      result.Usage.ImageOutputTokens,
 	}
 
 	var multiplier, perRequestMultiplier, imageMultiplier float64
@@ -9056,7 +9120,7 @@ func openAISubscriptionLongContextExempt(credentialAccount *Account, result *Ope
 	if model == "" {
 		model = result.Model
 	}
-	return openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model)
+	return openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model) || isOpenAIGPT63AstraModel(model)
 }
 
 func openAIAccountLongContextBillingGate(account *Account) *bool {
@@ -9340,6 +9404,7 @@ func (s *OpenAIGatewayService) updateCodexUsageSnapshot(ctx context.Context, acc
 			return
 		}
 		applyOpenAICodex7dTempBlock(updateCtx, s.accountRepo, nil, accountID, updates, time.Now())
+		notifyOpenAIAutoReset(accountID)
 	}()
 }
 
@@ -9927,6 +9992,21 @@ func (s *OpenAIGatewayService) applyOpenAIFastPolicyToWSResponseCreate(
 	if frameType != "response.create" {
 		return frame, nil, nil
 	}
+	if adjusted, _, err := applyOpenAIGroupEffort(ctx, model, frame); err != nil {
+		if IsReasoningEffortPolicyDenied(err) {
+			return frame, &OpenAIFastBlockedError{Message: err.Error()}, nil
+		}
+		return frame, nil, err
+	} else {
+		frame = adjusted
+	}
+	if isOpenAIGPT63AstraModel(model) {
+		normalized, err := normalizeGPT63ResponsesRequest(frame, model)
+		if err != nil {
+			return frame, &OpenAIFastBlockedError{Message: err.Error()}, nil
+		}
+		frame = normalized
+	}
 	switch action, forcedTier := openAIRequestFastOverride(ctx, account, model, gjson.GetBytes(frame, "service_tier").String()); action {
 	case APIKeyOpenAIFastPolicyForce:
 		updated, err := sjson.SetBytes(frame, "service_tier", forcedTier)
@@ -10184,9 +10264,9 @@ func normalizeOpenAIReasoningEffort(raw string) string {
 	switch value {
 	case "none", "minimal":
 		return ""
-	case "low", "medium", "high":
+	case "low", "medium", "high", "max":
 		return value
-	case "xhigh", "extrahigh", "max":
+	case "xhigh", "extrahigh":
 		return "xhigh"
 	default:
 		// Only store known effort levels for now to keep UI consistent.
@@ -10201,8 +10281,33 @@ func normalizeOpenAIReasoningEffortForModel(raw, model string) string {
 			return value
 		}
 	}
-	if strings.EqualFold(strings.TrimSpace(raw), "max") && (isOpenAIGPT6AstraModel(model) || isOpenAIGPT56Model(model) || strings.EqualFold(lastOpenAIModelSegment(model), "minimax-m4")) {
-		return "max"
+	effort := normalizeOpenAIReasoningEffort(raw)
+	if effort == "max" && usesLegacyOpenAIMaxEffort(model) {
+		return "xhigh"
 	}
-	return normalizeOpenAIReasoningEffort(raw)
+	return effort
+}
+
+func usesLegacyOpenAIMaxEffort(model string) bool {
+	id := strings.TrimSuffix(canonicalizeOpenAIModelAliasSpelling(model), "-openai-compact")
+	if i := strings.LastIndexByte(id, '-'); i >= 0 {
+		switch id[i+1:] {
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+			id = id[:i]
+		}
+	}
+	if n := len(id); n > 11 && id[n-11] == '-' && isCodexDateSuffix(id[n-10:]) {
+		id = id[:n-11]
+	}
+	switch id {
+	case "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5-codex", "codex-mini-latest",
+		"gpt-5.1", "gpt-5.1-codex", "gpt-5.1-codex-mini",
+		"gpt-5.2", "gpt-5.2-codex", "gpt-5.2-pro",
+		"gpt-5.3", "gpt-5.3-codex", "gpt-5.3-codex-spark",
+		"gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.4-pro", "gpt-5.4-chat-latest",
+		"gpt-5.5", "gpt-5.5-pro":
+		return true
+	default:
+		return false
+	}
 }

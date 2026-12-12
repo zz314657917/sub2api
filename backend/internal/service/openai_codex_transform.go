@@ -11,6 +11,7 @@ import (
 )
 
 var codexModelMap = map[string]string{
+	"gpt-6.3-astra":              "gpt-6.3-astra",
 	"gpt-6-astra":                "gpt-6-astra",
 	"gpt-5.6-sol":                "gpt-5.6-sol",
 	"gpt-5.6-terra":              "gpt-5.6-terra",
@@ -64,6 +65,7 @@ var codexVersionModelPrefixes = []struct {
 	prefix string
 	target string
 }{
+	{prefix: "gpt-6.3-astra", target: "gpt-6.3-astra"},
 	{prefix: "gpt-5.6-sol", target: "gpt-5.6-sol"},
 	{prefix: "gpt-5.6-terra", target: "gpt-5.6-terra"},
 	{prefix: "gpt-5.6-luna", target: "gpt-5.6-luna"},
@@ -214,6 +216,9 @@ func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuth
 		body, err := json.Marshal(reqBody)
 		if err == nil {
 			err = validateGPT61TerraCompatRequest(body, model)
+		}
+		if err == nil {
+			err = validateGPT63CompatRequest(body, model)
 		}
 		if err != nil {
 			result.Error = err
@@ -661,6 +666,9 @@ func normalizeKnownCodexModel(model string) (string, bool) {
 
 	if normalized := canonicalizeOpenAIModelAliasSpelling(modelID); normalized != "" {
 		modelID = normalized
+	}
+	if id, _ := splitGPT63Model(modelID); id != "" {
+		return id, true
 	}
 	if mapped := normalizeKnownOpenAICodexModel(modelID); mapped != "" {
 		return mapped, true

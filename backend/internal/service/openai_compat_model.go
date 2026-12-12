@@ -7,10 +7,31 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 )
 
+// Only effort and compact aliases collapse to the base ID on the wire.
+// A dated snapshot must stay pinned even though it shares the base price.
+func splitGPT63Model(model string) (string, string) {
+	base := openai.GPT63ModelID(model)
+	if base == "" {
+		return "", ""
+	}
+	canonical := canonicalizeOpenAIModelAliasSpelling(model)
+	suffix, _ := strings.CutPrefix(canonical, base+"-")
+	if canonical == base || suffix == "openai-compact" {
+		return base, ""
+	}
+	if isCodexDateSuffix(suffix) {
+		return canonical, ""
+	}
+	return base, suffix
+}
+
 func NormalizeOpenAICompatRequestedModel(model string) string {
 	trimmed := strings.TrimSpace(model)
 	if trimmed == "" {
 		return ""
+	}
+	if id, _ := splitGPT63Model(trimmed); id != "" {
+		return id
 	}
 	if openai.IsGPT61TerraModelSpelling(trimmed) {
 		return "gpt-6.1-terra"
@@ -28,10 +49,10 @@ func applyOpenAICompatModelNormalization(req *apicompat.AnthropicRequest) {
 		return
 	}
 
-	if openai.IsGPT61TerraModelSpelling(req.Model) {
+	if isOpenAIGPT63AstraModel(req.Model) || openai.IsGPT61TerraModelSpelling(req.Model) {
 		canonical := canonicalizeOpenAIModelAliasSpelling(req.Model)
-		req.Model = "gpt-6.1-terra"
-		if suffix, ok := strings.CutPrefix(canonical, "gpt-6.1-terra-"); ok && suffix != "openai-compact" && (req.OutputConfig == nil || strings.TrimSpace(req.OutputConfig.Effort) == "") {
+		req.Model = NormalizeOpenAICompatRequestedModel(req.Model)
+		if suffix, ok := strings.CutPrefix(canonical, req.Model+"-"); ok && suffix != "openai-compact" && (req.OutputConfig == nil || strings.TrimSpace(req.OutputConfig.Effort) == "") {
 			if req.OutputConfig == nil {
 				req.OutputConfig = &apicompat.AnthropicOutputConfig{}
 			}
@@ -71,6 +92,9 @@ func splitOpenAICompatReasoningModel(model string) (normalizedModel string, reas
 		return "", "", false
 	}
 
+	if id, effort := splitGPT63Model(trimmed); id != "" {
+		return id, effort, effort != ""
+	}
 	modelID := trimmed
 	if strings.Contains(modelID, "/") {
 		parts := strings.Split(modelID, "/")
@@ -119,6 +143,9 @@ func openAIReasoningEffortToClaudeOutputEffort(effort string) string {
 }
 
 func openAICompatAnthropicReasoningEffort(req *apicompat.AnthropicRequest, upstreamModel, convertedEffort string) string {
+	if convertedEffort == "none" {
+		return convertedEffort
+	}
 	if req != nil && openai.IsGPT61TerraModelSpelling(upstreamModel) && req.OutputConfig != nil && (req.Thinking == nil || req.Thinking.Type != "disabled") {
 		effort := strings.ToLower(strings.TrimSpace(req.OutputConfig.Effort))
 		if effort == "none" || effort == "max" {

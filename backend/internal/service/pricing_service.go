@@ -88,6 +88,18 @@ var (
 		Mode:                    "chat",
 		SupportsPromptCaching:   true,
 	}
+	openAIGPT63AstraFallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken: 8e-6, OutputCostPerToken: 40e-6,
+		InputCostPerTokenPriority: 16e-6, OutputCostPerTokenPriority: 80e-6,
+		InputCostPerTokenPriorityExplicit: true, OutputCostPerTokenPriorityExplicit: true,
+		CacheCreationInputTokenCost: 10e-6, CacheCreationInputTokenCostPriority: 20e-6,
+		CacheCreationInputTokenCostExplicit: true, CacheCreationInputTokenCostPriorityExplicit: true,
+		CacheReadInputTokenCost: 0.4e-6, CacheReadInputTokenCostPriority: 0.8e-6,
+		CacheReadInputTokenCostExplicit: true, CacheReadInputTokenCostPriorityExplicit: true,
+		LongContextInputTokenThreshold: 272_000, LongContextInputCostMultiplier: 2,
+		LongContextOutputCostMultiplier: 1.5, LongContextMetadataPresent: true,
+		LiteLLMProvider: "openai", Mode: "chat", SupportsPromptCaching: true, SupportsServiceTier: true,
+	}
 	openAIGPT6AstraFallbackPricing = &LiteLLMModelPricing{
 		LongContextMetadataPresent:          true,
 		InputCostPerToken:                   1e-05,
@@ -975,6 +987,10 @@ func (s *PricingService) buildModelLookupCandidates(modelLower string) []string 
 	// Prefer canonical model name first (this also improves billing compatibility with "models/xxx").
 	normalized := normalizeModelNameForPricing(modelLower)
 	candidates := []string{normalized, modelLower}
+	if base := openai.GPT63ModelID(normalized); base != "" {
+		// Keep exact route and snapshot prices ahead of the base, never legacy Astra.
+		return append(candidates, lastSegment(modelLower), base)
+	}
 	if isOpenAIGPT6AstraPricingModel(normalized) {
 		candidates = append(candidates, "gpt-6-astra")
 	}
@@ -1198,6 +1214,12 @@ func (s *PricingService) matchByModelFamily(model string) *LiteLLMModelPricing {
 // 5. gpt-5.4* -> 业务静态兜底价
 // 6. 最终回退到 DefaultTestModel (gpt-5.1-codex)
 func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
+	if base := openai.GPT63ModelID(model); base != "" {
+		if pricing := s.pricingData[base]; pricing != nil {
+			return pricing
+		}
+		return openAIGPT63AstraFallbackPricing
+	}
 	if openai.IsGPT61TerraModelSpelling(model) {
 		if pricing, ok := s.pricingData["gpt-6.1-terra"]; ok {
 			return pricing

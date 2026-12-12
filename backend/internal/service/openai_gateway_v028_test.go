@@ -144,7 +144,7 @@ func TestOpenAIV028MiniMaxM4BillingPrecedence(t *testing.T) {
 	}
 	for _, model := range []string{"minimax-m40", "minimax-m4-preview", "minimax-m4/other"} {
 		require.Nil(t, svc.getFallbackPricing(model))
-		require.Equal(t, "xhigh", normalizeOpenAIReasoningEffortForModel("max", model))
+		require.Equal(t, "max", normalizeOpenAIReasoningEffortForModel("max", model))
 	}
 	require.Equal(t, "max", normalizeOpenAIReasoningEffortForModel("MAX", "vendor/MiniMax-M4"))
 	svc.pricingService = &PricingService{pricingData: map[string]*LiteLLMModelPricing{

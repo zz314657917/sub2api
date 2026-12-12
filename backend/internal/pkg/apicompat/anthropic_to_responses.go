@@ -14,6 +14,9 @@ import (
 // structured system prompts).
 func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
 	if req.OutputConfig != nil {
+		if err := openai.ValidateGPT63ReasoningEffort(req.Model, req.OutputConfig.Effort); err != nil {
+			return nil, err
+		}
 		if err := openai.ValidateGPT61TerraReasoningEffort(req.Model, req.OutputConfig.Effort); err != nil {
 			return nil, err
 		}
@@ -65,10 +68,13 @@ func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
 	// Explicitly disabled thinking must win over output_config.effort. This is
 	// important for clients that send both fields while opting out of reasoning.
 	effort := anthropicReasoningEffort(req)
-	if openai.IsGPT61TerraModelSpelling(req.Model) && req.OutputConfig != nil && (req.Thinking == nil || req.Thinking.Type != "disabled") {
+	if (openai.IsGPT61TerraModelSpelling(req.Model) || openai.GPT63ModelID(req.Model) != "") && req.OutputConfig != nil && (req.Thinking == nil || req.Thinking.Type != "disabled") {
 		if explicit := strings.ToLower(strings.TrimSpace(req.OutputConfig.Effort)); explicit == "none" || explicit == "max" {
 			effort = explicit
 		}
+	}
+	if err := openai.ValidateGPT63ReasoningEffort(req.Model, effort); err != nil {
+		return nil, err
 	}
 	out.Reasoning = &ResponsesReasoning{
 		Effort: effort,
@@ -469,7 +475,7 @@ func boolPtr(v bool) *bool {
 // All gpt-5.x models are reasoning-only; the Responses API returns
 // "Unsupported parameter: temperature" if these fields are present.
 func isReasoningModel(model string) bool {
-	return strings.HasPrefix(model, "gpt-5")
+	return strings.HasPrefix(model, "gpt-5") || openai.GPT63ModelID(model) != ""
 }
 
 // normalizeToolParameters ensures the tool parameter schema is valid for

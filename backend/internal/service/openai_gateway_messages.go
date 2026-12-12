@@ -70,11 +70,24 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	// 2. Model mapping
 	billingModel := resolveOpenAITextForwardModel(account, normalizedModel, defaultMappedModel)
 	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
+	if err := validateGPT63CompatRequest(body, upstreamModel); err != nil {
+		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
+	}
 	if err := validateGPT61TerraCompatRequest(body, upstreamModel); err != nil {
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
-	if openai.IsGPT61TerraModelSpelling(upstreamModel) {
+	if isOpenAIGPT63AstraModel(anthropicReq.Model) || isOpenAIGPT63AstraModel(upstreamModel) {
+		anthropicReq.Model = upstreamModel
+		if anthropicReq.Thinking != nil && anthropicReq.Thinking.Type == "disabled" {
+			if err := openai.ValidateGPT63ReasoningEffort(upstreamModel, "none"); err != nil {
+				writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+				return nil, err
+			}
+		}
+	}
+	if openai.RequiresResponsesForToolCalls(upstreamModel) {
 		if account.Type == AccountTypeAPIKey && !accountUsesResponsesForForward(account) {
 			if err := rejectTerraChatOnlyTools(body, upstreamModel); err != nil {
 				writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -277,6 +290,23 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 				}
 				responsesBody = updated
 			}
+		}
+	}
+
+	// Cap the converted effort as well, including values derived from model suffixes.
+	if adjusted, changed, err := applyOpenAIGroupEffort(ctx, upstreamModel, responsesBody); err != nil {
+		if IsReasoningEffortPolicyDenied(err) {
+			MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+			MarkResponseCommitted(c)
+			writeAnthropicError(c, http.StatusForbidden, "permission_error", err.Error())
+		}
+		return nil, err
+	} else if changed {
+		responsesBody = adjusted
+		reasoningEffort = extractOpenAIReasoningEffortFromBody(responsesBody, upstreamModel)
+		if err := validateGPT63CompatRequest(responsesBody, upstreamModel); err != nil {
+			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return nil, err
 		}
 	}
 
@@ -595,6 +625,7 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 		UpstreamModel:                 upstreamModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
 		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		Stream:                        false,
 		Duration:                      time.Since(startTime),
 	}, nil
@@ -886,6 +917,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			UpstreamModel:                 upstreamModel,
 			UpstreamResponseModel:         observedUpstreamResponseModel(c),
 			UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+			UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 			Stream:                        true,
 			Duration:                      time.Since(startTime),
 			FirstTokenMs:                  firstTokenMs,
@@ -1247,9 +1279,11 @@ func copyOpenAIUsageFromResponsesUsage(usage *apicompat.ResponsesUsage) OpenAIUs
 		return OpenAIUsage{}
 	}
 	result := OpenAIUsage{
-		InputTokens:              usage.InputTokens,
-		OutputTokens:             usage.OutputTokens,
-		CacheCreationInputTokens: usage.CacheCreationInputTokens,
+		InputTokens:                 usage.InputTokens,
+		OutputTokens:                usage.OutputTokens,
+		CacheCreationInputTokens:    usage.CacheCreationInputTokens,
+		CacheCreation30mInputTokens: usage.CacheCreation30mInputTokens,
+		CacheCreation12hInputTokens: usage.CacheCreation12hInputTokens,
 	}
 	if usage.ObservedCachedTokens != nil {
 		result.observedCache = observedPair(*usage.ObservedCachedTokens, usage.InputTokens)

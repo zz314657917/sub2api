@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 )
 
@@ -94,6 +95,10 @@ type Group struct {
 	DefaultMappedModel          string
 	MessagesDispatchModelConfig OpenAIMessagesDispatchModelConfig
 	ModelsListConfig            GroupModelsListConfig
+
+	// OpenAI 和复合分组的推理强度上限。空值表示不限制，超限时默认降级。
+	MaxReasoningEffort          string
+	MaxReasoningEffortOverLimit string
 
 	// RPMLimit 分组级每分钟请求数上限（0 = 不限制）。
 	// 一旦设置即接管该分组用户的限流（覆盖用户级 rpm_limit），可被 user-group rpm_override 进一步覆盖。
@@ -457,6 +462,44 @@ func usageRateMultiplier(mode string, imageCount int, token, perRequest, image f
 		return perRequest
 	}
 	return token
+}
+
+// applyReasoningEffortConfig preserves omitted fields, except when switching
+// away from an OpenAI-compatible group. Validate explicit input before saving.
+func (g *Group) applyReasoningEffortConfig(ceiling, action *string) error {
+	supported := g.Platform == PlatformOpenAI || g.Platform == PlatformComposite
+	effort, overLimit := g.MaxReasoningEffort, g.MaxReasoningEffortOverLimit
+	if !supported {
+		effort, overLimit = "", ReasoningEffortOverLimitDowngrade
+	}
+	const unsupported = "reasoning effort policy is only supported for openai and composite groups"
+	if ceiling != nil {
+		effort = NormalizeMaxReasoningEffort(*ceiling)
+		if strings.TrimSpace(*ceiling) != "" {
+			if !supported {
+				return infraerrors.BadRequest("INVALID_MAX_REASONING_EFFORT", unsupported)
+			}
+			if effort == "" {
+				return infraerrors.BadRequest("INVALID_MAX_REASONING_EFFORT", "allowed reasoning efforts: minimal, low, medium, high, xhigh, max")
+			}
+		}
+	}
+	if action != nil {
+		// Runtime normalization falls back to downgrade for unknown actions.
+		overLimit = strings.ToLower(strings.TrimSpace(*action))
+		switch overLimit {
+		case "", ReasoningEffortOverLimitDowngrade:
+		case ReasoningEffortOverLimitDeny:
+			if !supported {
+				return infraerrors.BadRequest("INVALID_MAX_REASONING_EFFORT_OVER_LIMIT", unsupported)
+			}
+		default:
+			return infraerrors.BadRequest("INVALID_MAX_REASONING_EFFORT_OVER_LIMIT", "allowed reasoning effort over-limit actions: downgrade, deny")
+		}
+	}
+	g.MaxReasoningEffort = effort
+	g.MaxReasoningEffortOverLimit = NormalizeMaxReasoningEffortOverLimit(overLimit)
+	return nil
 }
 
 // groupSupportsOpenAIFast limits the administrator-owned Fast flag to compatible groups.

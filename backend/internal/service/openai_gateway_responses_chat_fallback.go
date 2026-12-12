@@ -62,6 +62,14 @@ func (s *OpenAIGatewayService) forwardViaChatCompletions(ctx context.Context, c 
 	startTime := time.Now()
 	SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")
 
+	requested := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	billingModel := resolveOpenAITextForwardModel(account, requested, defaultMappedModel)
+	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
+	body, _, effortErr := applyOpenAIGroupEffort(ctx, upstreamModel, body)
+	if effortErr != nil {
+		writeOpenAIReasoningEffortPolicyDeniedResponse(c, effortErr)
+		return nil, effortErr
+	}
 	var responsesReq apicompat.ResponsesRequest
 	if err := json.Unmarshal(body, &responsesReq); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
@@ -109,12 +117,17 @@ func (s *OpenAIGatewayService) forwardViaChatCompletions(ctx context.Context, c 
 		return nil, fmt.Errorf("convert responses to chat completions: %w", err)
 	}
 
-	billingModel := resolveOpenAITextForwardModel(account, originalModel, defaultMappedModel)
-	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
 	// Authorize the same value that is assigned to chatReq.Model below.
 	if err := validateOpenAIPassthroughModel(account, upstreamModel); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
 		return nil, err
+	}
+	if err := validateGPT63CompatRequest(body, upstreamModel); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
+		return nil, err
+	}
+	if isOpenAIGPT63AstraModel(upstreamModel) {
+		chatReq.Temperature, chatReq.TopP = nil, nil
 	}
 	if err := validateGPT61TerraCompatRequest(body, upstreamModel); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
@@ -362,6 +375,7 @@ func (s *OpenAIGatewayService) bufferChatCompletionsAsResponses(
 		UpstreamModel:                 upstreamModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
 		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		ReasoningEffort:               reasoningEffort,
 		ServiceTier:                   serviceTier,
 		Stream:                        false,
@@ -515,6 +529,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 			UpstreamModel:                 upstreamModel,
 			UpstreamResponseModel:         observedUpstreamResponseModel(c),
 			UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+			UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 			ReasoningEffort:               reasoningEffort,
 			ServiceTier:                   serviceTier,
 			Stream:                        true,
@@ -533,6 +548,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 			UpstreamModel:                 upstreamModel,
 			UpstreamResponseModel:         observedUpstreamResponseModel(c),
 			UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+			UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 			ReasoningEffort:               reasoningEffort,
 			ServiceTier:                   serviceTier,
 			Stream:                        true,
@@ -565,6 +581,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 		UpstreamModel:                 upstreamModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
 		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		ReasoningEffort:               reasoningEffort,
 		ServiceTier:                   serviceTier,
 		Stream:                        true,

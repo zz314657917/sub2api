@@ -14,7 +14,7 @@ import (
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 24 // v24: include user and key risk-alert preferences
+const apiKeyAuthSnapshotVersion = 25 // v25: include group reasoning effort ceilings and over-limit actions
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -369,6 +369,8 @@ func apiKeyAuthGroupSnapshotFromGroup(group *Group) *APIKeyAuthGroupSnapshot {
 		SupportedModelScopes:            group.SupportedModelScopes,
 		ForceOpenAIFast:                 group.ForceOpenAIFast,
 		ForceOpenAIUltrafast:            group.ForceOpenAIUltrafast,
+		MaxReasoningEffort:              group.MaxReasoningEffort,
+		MaxReasoningEffortOverLimit:     group.MaxReasoningEffortOverLimit,
 		AllowMessagesDispatch:           group.AllowMessagesDispatch,
 		AllowLive:                       group.AllowLive,
 		DefaultMappedModel:              group.DefaultMappedModel,
@@ -479,6 +481,8 @@ func groupFromAPIKeyAuthSnapshot(snapshot *APIKeyAuthGroupSnapshot) *Group {
 		SupportedModelScopes:            snapshot.SupportedModelScopes,
 		ForceOpenAIFast:                 snapshot.ForceOpenAIFast,
 		ForceOpenAIUltrafast:            snapshot.ForceOpenAIUltrafast,
+		MaxReasoningEffort:              snapshot.MaxReasoningEffort,
+		MaxReasoningEffortOverLimit:     snapshot.MaxReasoningEffortOverLimit,
 		AllowMessagesDispatch:           snapshot.AllowMessagesDispatch,
 		AllowLive:                       snapshot.AllowLive,
 		DefaultMappedModel:              snapshot.DefaultMappedModel,

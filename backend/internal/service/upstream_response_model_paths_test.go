@@ -146,7 +146,7 @@ func runUpstreamResponseModelWSProductionPath(t *testing.T, observedModel string
 
 	captureConn := &openAIWSCaptureConn{events: [][]byte{
 		[]byte(`{"type":"response.created","response":{"id":"resp_audit","model":"` + observedModel + `"}}`),
-		[]byte(`{"type":"response.completed","response":{"id":"resp_audit","model":"` + observedModel + `","usage":{"input_tokens":11,"output_tokens":7}}}`),
+		[]byte(`{"type":"response.completed","response":{"id":"resp_audit","model":"` + observedModel + `","service_tier":"default","usage":{"input_tokens":11,"output_tokens":7}}}`),
 	}}
 	pool := newOpenAIWSConnPool(cfg)
 	t.Cleanup(pool.Close)
@@ -174,7 +174,7 @@ func runUpstreamResponseModelWSProductionPath(t *testing.T, observedModel string
 		toolCorrector:    NewCodexToolCorrector(),
 		openaiWSPool:     pool,
 	}
-	body := []byte(`{"model":"custom-original-model","stream":false,"input":[{"type":"input_text","text":"hello"}]}`)
+	body := []byte(`{"model":"custom-original-model","stream":false,"service_tier":"priority","input":[{"type":"input_text","text":"hello"}]}`)
 	result, err := svc.Forward(context.Background(), c, account, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)

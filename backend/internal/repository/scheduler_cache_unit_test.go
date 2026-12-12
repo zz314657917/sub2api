@@ -91,6 +91,22 @@ func TestBuildSchedulerMetadataAccount_KeepsSlimGroupMembership(t *testing.T) {
 	require.Nil(t, got.Groups)
 }
 
+func TestBuildSchedulerMetadataAccount_KeepsQuotaAutoResetFields(t *testing.T) {
+	extra := map[string]any{
+		service.OpenAIAutoResetCreditEnabledExtraKey:     true,
+		service.OpenAIAutoResetCredit5hThresholdExtraKey: 0.9,
+		service.OpenAIAutoResetCredit7dThresholdExtraKey: 0.95,
+		service.OpenAIAutoResetCredit5hDisabledExtraKey:  true,
+		service.OpenAIAutoResetCredit7dDisabledExtraKey:  false,
+		service.OpenAIAutoResetCreditStateExtraKey:       map[string]any{"status": "available", "available_count": 1},
+		"codex_reset_credit_snapshot":                    map[string]any{"available_count": 1},
+	}
+	got := buildSchedulerMetadataAccount(service.Account{ID: 89, Extra: extra})
+	require.NotContains(t, got.Extra, "codex_reset_credit_snapshot")
+	delete(extra, "codex_reset_credit_snapshot")
+	require.Equal(t, extra, got.Extra)
+}
+
 func TestBuildSchedulerMetadataAccount_KeepsQuotaAutoPauseFields(t *testing.T) {
 	account := service.Account{
 		ID: 88,

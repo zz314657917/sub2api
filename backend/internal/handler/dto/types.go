@@ -143,6 +143,9 @@ type Group struct {
 	RequireOAuthOnly  bool `json:"require_oauth_only"`
 	RequirePrivacySet bool `json:"require_privacy_set"`
 
+	MaxReasoningEffort          string `json:"max_reasoning_effort"`
+	MaxReasoningEffortOverLimit string `json:"max_reasoning_effort_over_limit"`
+
 	// RPMLimit 分组级每分钟请求数上限（0 = 不限制），设置后覆盖用户级 rpm_limit。
 	RPMLimit int `json:"rpm_limit"`
 

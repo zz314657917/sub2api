@@ -1539,6 +1539,27 @@
         </div>
       </div>
 
+      <div v-if="account?.platform === 'openai' && account.type === 'apikey'" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <label class="input-label mb-0" id="edit-tier-downgrade-label">{{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngrade') }}</label>
+            <p class="input-hint">{{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeDesc') }}</p>
+          </div>
+          <Toggle
+            v-model="ignoreDefaultTierDowngrade"
+            :disabled="!isCustomOpenAIBaseUrl(editBaseUrl)"
+            class="disabled:cursor-not-allowed disabled:opacity-50"
+            aria-labelledby="edit-tier-downgrade-label"
+            data-testid="openai-ignore-default-service-tier-downgrade-toggle"
+          />
+        </div>
+        <p
+          v-if="isCustomOpenAIBaseUrl(editBaseUrl) && !ignoreDefaultTierDowngrade"
+          class="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
+          data-testid="openai-ignore-default-service-tier-downgrade-custom-base-url-hint"
+        >{{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeCustomBaseUrlHint') }}</p>
+      </div>
+
       <!-- OpenAI Codex 图片生成桥接账号级覆盖 -->
       <div
         v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'apikey')"
@@ -2087,6 +2108,49 @@
               </label>
             </div>
           </div>
+        </div>
+
+        <div v-if="canAutoResetCredit" class="space-y-3" data-testid="auto-reset-credit-settings">
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              <label id="auto-reset-credit-label" class="input-label mb-0">{{ t('admin.accounts.autoResetCredit.title') }}</label>
+              <p class="input-hint">{{ t('admin.accounts.autoResetCredit.hint') }}</p>
+            </div>
+            <Toggle
+              v-model="autoResetCreditEnabled"
+              aria-labelledby="auto-reset-credit-label"
+              data-testid="auto-reset-credit-enabled"
+            />
+          </div>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div v-for="window in autoResetWindows" :key="window.id">
+              <label class="mb-2 flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <input
+                  v-model="window.selected"
+                  type="checkbox"
+                  class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                  :disabled="!autoResetCreditEnabled"
+                  :data-testid="`auto-reset-credit-${window.id}-condition`"
+                />
+                {{ t(`admin.accounts.autoResetCredit.condition${window.id}`) }}
+              </label>
+              <label class="input-label text-xs" :for="`auto-reset-credit-${window.id}-threshold`">
+                {{ t(`admin.accounts.autoResetCredit.threshold${window.id}`) }}
+              </label>
+              <input
+                :id="`auto-reset-credit-${window.id}-threshold`"
+                v-model.number="window.threshold"
+                type="number"
+                min="0.1"
+                max="100"
+                step="0.1"
+                class="input"
+                :disabled="!autoResetCreditEnabled || !window.selected"
+                :data-testid="`auto-reset-credit-${window.id}-threshold`"
+              />
+            </div>
+          </div>
+          <p class="input-hint">{{ t('admin.accounts.autoResetCredit.thresholdHint') }}</p>
         </div>
 
         <div class="flex items-center justify-between">
@@ -2710,6 +2774,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
+import { isCustomOpenAIBaseUrl, OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY } from './openaiServiceTierBilling'
 import Icon from '@/components/icons/Icon.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
@@ -2922,6 +2987,10 @@ const openaiPassthroughEnabled = ref(false)
 const openaiPassthroughModelFilterEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([])
 const openAILongContextBillingEnabled = ref(false)
+const ignoreDefaultTierDowngrade = ref(false)
+watch(editBaseUrl, () => {
+  ignoreDefaultTierDowngrade.value = false
+}, { flush: 'sync' })
 const globalAIOPCV2Enabled = ref(false)
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
@@ -3170,9 +3239,42 @@ const codexFingerprintModeOptions = computed(() => [
   { value: 'session' as CodexFingerprintMode, label: t('admin.accounts.openai.codexFingerprintSession') },
   { value: 'full' as CodexFingerprintMode, label: t('admin.accounts.openai.codexFingerprintFull') },
 ])
-const isSparkShadow = computed(() =>
-  (props.account as (Account & { parent_account_id?: number | null }) | null)?.parent_account_id != null
+const isSparkShadow = computed(() => props.account?.parent_account_id != null)
+const canAutoResetCredit = computed(() =>
+  props.account?.platform === 'openai' && props.account.type === 'oauth' && !isSparkShadow.value
 )
+const autoResetCreditEnabled = ref(false)
+const autoResetWindows = reactive([
+  { id: '5h', selected: true, threshold: 100 },
+  { id: '7d', selected: true, threshold: 100 }
+])
+const isValidResetThreshold = (value: number) => Number.isFinite(value) && value >= 0.1 && value <= 100
+
+function writeAutoResetCredit(extra: Record<string, unknown>) {
+  // Runtime state belongs to the server; never replay a snapshot from the edit dialog.
+  delete extra.codex_auto_reset_credit_state
+  if (canAutoResetCredit.value) extra.auto_reset_credit_enabled = autoResetCreditEnabled.value
+  else delete extra.auto_reset_credit_enabled
+
+  for (const { id, selected, threshold } of autoResetWindows) {
+    const disabledKey = `auto_reset_credit_${id}_disabled`
+    const thresholdKey = `auto_reset_credit_${id}_threshold`
+    if (!canAutoResetCredit.value) {
+      delete extra[disabledKey]
+      delete extra[thresholdKey]
+      continue
+    }
+    extra[disabledKey] = !selected
+    const saved = props.account?.extra?.[thresholdKey]
+    if (isValidResetThreshold(threshold)) {
+      extra[thresholdKey] = threshold / 100
+    } else if (typeof saved === 'number' && isValidResetThreshold(saved * 100)) {
+      extra[thresholdKey] = saved
+    } else {
+      delete extra[thresholdKey]
+    }
+  }
+}
 const openaiResponsesWebSocketV2Mode = computed({
   get: () => {
     if (props.account?.type === 'apikey') {
@@ -3837,6 +3939,14 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     selectedErrorCodes.value = []
   }
   editApiKey.value = ''
+  ignoreDefaultTierDowngrade.value = newAccount.platform === 'openai' && newAccount.type === 'apikey' &&
+    isCustomOpenAIBaseUrl(editBaseUrl.value) && extra?.[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] === true
+  autoResetCreditEnabled.value = extra?.auto_reset_credit_enabled === true
+  for (const window of autoResetWindows) {
+    window.selected = extra?.[`auto_reset_credit_${window.id}_disabled`] !== true
+    const saved = extra?.[`auto_reset_credit_${window.id}_threshold`]
+    window.threshold = typeof saved === 'number' ? saved * 100 : 100
+  }
 }
 
 async function loadTLSProfiles() {
@@ -4319,6 +4429,18 @@ const handleSubmit = async () => {
   if (form.status !== 'active' && form.status !== 'inactive' && form.status !== 'error') {
     appStore.showError(t('admin.accounts.pleaseSelectStatus'))
     return
+  }
+
+  if (canAutoResetCredit.value && autoResetCreditEnabled.value) {
+    const selected = autoResetWindows.filter(window => window.selected)
+    if (!selected.length) {
+      appStore.showError(t('admin.accounts.autoResetCredit.conditionRequired'))
+      return
+    }
+    if (selected.some(window => !isValidResetThreshold(window.threshold))) {
+      appStore.showError(t('admin.accounts.autoResetCredit.thresholdInvalid'))
+      return
+    }
   }
 
   const updatePayload: Record<string, unknown> = { ...form }
@@ -4971,6 +5093,14 @@ const handleSubmit = async () => {
     }
 
     applySupportedCapabilitiesToExtra(updatePayload)
+    const extra = updatePayload.extra as Record<string, unknown>
+    writeAutoResetCredit(extra)
+    if (props.account.platform === 'openai' && props.account.type === 'apikey' &&
+        isCustomOpenAIBaseUrl(editBaseUrl.value) && ignoreDefaultTierDowngrade.value) {
+      extra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] = true
+    } else {
+      delete extra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY]
+    }
 
     const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {
       await submitUpdateAccount(accountID, updatePayload)

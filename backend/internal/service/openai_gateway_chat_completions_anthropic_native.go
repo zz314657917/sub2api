@@ -42,6 +42,10 @@ func (s *OpenAIGatewayService) forwardChatCompletionsViaNativeAnthropic(
 ) (*OpenAIForwardResult, error) {
 	startTime := time.Now()
 
+	body, effortErr := applyAnthropicBridgeGroupEffort(ctx, c, account, body, defaultMappedModel, true, false)
+	if effortErr != nil {
+		return nil, effortErr
+	}
 	// 1. Parse Chat Completions request
 	var ccReq apicompat.ChatCompletionsRequest
 	if err := json.Unmarshal(body, &ccReq); err != nil {

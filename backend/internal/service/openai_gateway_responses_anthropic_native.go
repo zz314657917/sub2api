@@ -44,8 +44,10 @@ func (s *OpenAIGatewayService) forwardResponsesViaNativeAnthropic(
 	startTime := time.Now()
 
 	// 1. Lower Codex client-side tools to function tools understood by Anthropic.
-	adaptedBody := body
-	var err error
+	adaptedBody, err := applyAnthropicBridgeGroupEffort(ctx, c, account, body, defaultMappedModel, true, false)
+	if err != nil {
+		return nil, err
+	}
 
 	// 2. Parse Responses request
 	var responsesReq apicompat.ResponsesRequest

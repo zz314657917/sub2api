@@ -195,6 +195,9 @@ func canonicalOpenAIAccountSchedulingModel(account *Account, requestedModel stri
 	if account == nil || model == "" {
 		return model
 	}
+	if account.IsOpenAI() {
+		return resolveOpenAIAccountUpstreamModelForRequest(account, model, false)
+	}
 	if mapped := strings.TrimSpace(account.GetMappedModel(model)); mapped != "" {
 		return mapped
 	}

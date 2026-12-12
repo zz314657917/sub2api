@@ -69,6 +69,7 @@ type ModelPricing struct {
 	StrictPriorityTier                 bool    // 新模型不能混用不完整 priority 价格与普通 tier 价格
 	CacheReadPricePerToken             float64 // 缓存读取每token价格 (USD)
 	CacheReadPricePerTokenPriority     float64 // priority service tier 下缓存读取每token价格 (USD)
+	CacheCreation12hMultiplier         float64 // OpenAI 12h 相对普通缓存写入的倍率，0 表示沿用统一价
 	CacheCreation5mPrice               float64 // 5分钟缓存创建每token价格 (USD)
 	CacheCreation1hPrice               float64 // 1小时缓存创建每token价格 (USD)
 	SupportsCacheBreakdown             bool    // 是否支持详细的缓存分类
@@ -133,15 +134,17 @@ func serviceTierCostMultiplier(serviceTier string) float64 {
 
 // UsageTokens 使用的token数量
 type UsageTokens struct {
-	InputTokens           int
-	ImageInputTokens      int
-	ImageCacheReadTokens  int
-	OutputTokens          int
-	CacheCreationTokens   int
-	CacheReadTokens       int
-	CacheCreation5mTokens int
-	CacheCreation1hTokens int
-	ImageOutputTokens     int
+	InputTokens            int
+	ImageInputTokens       int
+	ImageCacheReadTokens   int
+	OutputTokens           int
+	CacheCreationTokens    int
+	CacheReadTokens        int
+	CacheCreation5mTokens  int
+	CacheCreation1hTokens  int
+	CacheCreation30mTokens int
+	CacheCreation12hTokens int
+	ImageOutputTokens      int
 }
 
 // CostBreakdown 费用明细
@@ -338,6 +341,7 @@ func (s *BillingService) initFallbackPricing() {
 		LongContextInputThreshold: 200000, LongContextThresholdInclusive: true,
 		LongContextInputMultiplier: 2, LongContextOutputMultiplier: 2, LongContextMetadataPresent: true,
 	}
+	s.fallbackPrices["gpt-6.3-astra"] = s.modelPricingFromLiteLLM("gpt-6.3-astra", openAIGPT63AstraFallbackPricing)
 	s.fallbackPrices["gpt-6-astra"] = &ModelPricing{
 		LongContextMetadataPresent:         true,
 		InputPricePerToken:                 10e-6,
@@ -717,6 +721,9 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	}
 
 	// OpenAI 仅匹配已知 GPT-5/Codex 族，避免未知 OpenAI 型号误计价。
+	if isOpenAIGPT63AstraModel(modelLower) {
+		return s.fallbackPrices["gpt-6.3-astra"]
+	}
 	if isOpenAIGPT6AstraPricingModel(modelLower) {
 		return s.fallbackPrices["gpt-6-astra"]
 	}
@@ -892,10 +899,17 @@ func (s *BillingService) modelPricingFromLiteLLM(model string, litellmPricing *L
 	if isOpus55 && !litellmPricing.CacheReadInputTokenCostExplicit {
 		cacheRead = litellmPricing.InputCostPerToken * 0.05
 	}
+	isGPT63 := isOpenAIGPT63AstraModel(model)
+	keepPriorityExplicit := key != "" || knownGemini || isGPT63
+	var cache12hMultiplier float64
+	if isGPT63 && (!litellmPricing.CacheCreationInputTokenCostExplicit || litellmPricing.CacheCreationInputTokenCost == openAIGPT63AstraFallbackPricing.CacheCreationInputTokenCost) {
+		cache12hMultiplier = 2
+	}
 	return s.applyModelSpecificPricingPolicy(model, &ModelPricing{
-		InputPricePriorityExplicit:         (key != "" || knownGemini) && litellmPricing.InputCostPerTokenPriorityExplicit,
-		OutputPricePriorityExplicit:        (key != "" || knownGemini) && litellmPricing.OutputCostPerTokenPriorityExplicit,
-		CacheReadPricePriorityExplicit:     (key != "" || knownGemini) && litellmPricing.CacheReadInputTokenCostPriorityExplicit,
+		CacheCreation12hMultiplier:         cache12hMultiplier,
+		InputPricePriorityExplicit:         keepPriorityExplicit && litellmPricing.InputCostPerTokenPriorityExplicit,
+		OutputPricePriorityExplicit:        keepPriorityExplicit && litellmPricing.OutputCostPerTokenPriorityExplicit,
+		CacheReadPricePriorityExplicit:     keepPriorityExplicit && litellmPricing.CacheReadInputTokenCostPriorityExplicit,
 		InputPricePerToken:                 litellmPricing.InputCostPerToken,
 		InputPricePerTokenPriority:         litellmPricing.InputCostPerTokenPriority,
 		OutputPricePerToken:                litellmPricing.OutputCostPerToken,
@@ -904,7 +918,7 @@ func (s *BillingService) modelPricingFromLiteLLM(model string, litellmPricing *L
 		CacheCreationPricePerTokenPriority: litellmPricing.CacheCreationInputTokenCostPriority,
 		CacheCreationPriceExplicit:         litellmPricing.CacheCreationInputTokenCostExplicit,
 		CacheCreationPricePriorityExplicit: litellmPricing.CacheCreationInputTokenCostPriorityExplicit,
-		StrictPriorityTier:                 isOpus55 || openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model),
+		StrictPriorityTier:                 isOpus55 || isGPT63 || openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model),
 		CacheReadPricePerToken:             cacheRead,
 		CacheReadPricePerTokenPriority:     litellmPricing.CacheReadInputTokenCostPriority,
 		CacheCreation5mPrice:               price5m,
@@ -952,6 +966,7 @@ func (s *BillingService) GetModelPricingWithChannel(model string, channelPricing
 		pricing.CacheCreationPricePerTokenPriority = *channelPricing.CacheWritePrice
 		pricing.CacheCreationPriceExplicit = true
 		pricing.CacheCreationPricePriorityExplicit = true
+		pricing.CacheCreation12hMultiplier = 0
 		pricing.CacheCreation5mPrice = *channelPricing.CacheWritePrice
 		pricing.CacheCreation1hPrice = *channelPricing.CacheWritePrice
 	}
@@ -1207,6 +1222,10 @@ func (s *BillingService) computeTokenBreakdown(
 // computeCacheCreationCost 计算缓存创建费用（支持 5m/1h 分类或标准计费）。
 // multiplier 用于长上下文等场景下的整体价格缩放（普通调用传 1.0 即可）。
 func (s *BillingService) computeCacheCreationCost(pricing *ModelPricing, tokens UsageTokens, flatPrice, multiplier float64) float64 {
+	short, long := tokens.CacheCreation30mTokens, tokens.CacheCreation12hTokens
+	if pricing.CacheCreation12hMultiplier > 0 && tokens.CacheCreationTokens > 0 && short >= 0 && long >= 0 && short <= tokens.CacheCreationTokens && long == tokens.CacheCreationTokens-short {
+		return (float64(short) + float64(long)*pricing.CacheCreation12hMultiplier) * flatPrice * multiplier
+	}
 	if pricing.SupportsCacheBreakdown && (pricing.CacheCreation5mPrice > 0 || pricing.CacheCreation1hPrice > 0) {
 		cacheCreation5mTokens, cacheCreation1hTokens := normalizeCacheCreationBreakdown(tokens)
 		if cacheCreation5mTokens == 0 && cacheCreation1hTokens == 0 && tokens.CacheCreationTokens > 0 {
@@ -1344,7 +1363,8 @@ func (s *BillingService) applyModelSpecificPricingPolicy(model string, pricing *
 	}
 	normalized := normalizeKnownOpenAICodexModel(model)
 	isGPT56 := normalized == "gpt-5.6-sol" || normalized == "gpt-5.6-terra" || normalized == "gpt-5.6-luna"
-	isGPT6 := openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model)
+	isGPT63 := isOpenAIGPT63AstraModel(model)
+	isGPT6 := openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model) || isGPT63
 	isAstra := isOpenAIGPT6AstraPricingModel(model)
 	usesLongContextPricing := isOpenAIGPT54Model(model) || isGPT6 || isAstra
 	if !isGPT56 && !isGPT6 && !usesLongContextPricing {
@@ -1355,7 +1375,7 @@ func (s *BillingService) applyModelSpecificPricingPolicy(model string, pricing *
 	needsCacheCreationPolicy := (isGPT56 || isGPT6) && !pricing.CacheCreationPriceExplicit &&
 		(pricing.CacheCreationPricePerToken <= 0 ||
 			(pricing.InputPricePerTokenPriority > 0 && pricing.CacheCreationPricePerTokenPriority <= 0))
-	usesUltrafast := isAstra || openAIModelSupportsUltrafast(model)
+	usesUltrafast := !isGPT63 && (isAstra || openAIModelSupportsUltrafast(model))
 	if !needsLongContextPolicy && !needsCacheCreationPolicy && !usesUltrafast {
 		return pricing
 	}
@@ -1497,14 +1517,16 @@ func (s *BillingService) CalculateCostWithLongContext(model string, tokens Usage
 
 	// 范围内部分：正常计费
 	inRangeTokens := UsageTokens{
-		InputTokens:           inRangeInputTokens,
-		ImageInputTokens:      inRangeImageInputTokens,
-		OutputTokens:          tokens.OutputTokens, // 输出只算一次
-		CacheCreationTokens:   tokens.CacheCreationTokens,
-		CacheReadTokens:       inRangeCacheTokens,
-		CacheCreation5mTokens: tokens.CacheCreation5mTokens,
-		CacheCreation1hTokens: tokens.CacheCreation1hTokens,
-		ImageOutputTokens:     tokens.ImageOutputTokens,
+		InputTokens:            inRangeInputTokens,
+		ImageInputTokens:       inRangeImageInputTokens,
+		OutputTokens:           tokens.OutputTokens, // 输出只算一次
+		CacheCreationTokens:    tokens.CacheCreationTokens,
+		CacheReadTokens:        inRangeCacheTokens,
+		CacheCreation5mTokens:  tokens.CacheCreation5mTokens,
+		CacheCreation1hTokens:  tokens.CacheCreation1hTokens,
+		CacheCreation30mTokens: tokens.CacheCreation30mTokens,
+		CacheCreation12hTokens: tokens.CacheCreation12hTokens,
+		ImageOutputTokens:      tokens.ImageOutputTokens,
 	}
 	inRangeCost, err := calculate(inRangeTokens, rateMultiplier)
 	if err != nil {

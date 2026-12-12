@@ -382,6 +382,31 @@ func TestParseUsageAndAccumulateAcceptsChatUsageAliases(t *testing.T) {
 	require.Equal(t, got, state.usage)
 }
 
+func TestParseUsageAndAccumulateCacheWriteTTL(t *testing.T) {
+	t.Parallel()
+
+	state := &relayState{}
+	parse := func(payload string) Usage {
+		return parseUsageAndAccumulate(state, []byte(payload), "response.completed", func(_, raw string) {
+			t.Fatalf("unexpected usage parse failure: %s", raw)
+		})
+	}
+	first := parse(`{"response":{"usage":{"input_tokens":20,"output_tokens":2,"input_tokens_details":{"cache_write_tokens":7,"cache_write_tokens_details":{"ttl_30m_tokens":2,"ttl_12h_tokens":5}}}}}`)
+	require.Equal(t, 2, first.CacheCreation30mInputTokens)
+	require.Equal(t, 5, first.CacheCreation12hInputTokens)
+	second := parse(`{"usage":{"prompt_tokens":12,"completion_tokens":1,"prompt_tokens_details":{"cache_write_tokens":4,"cache_write_tokens_details":{"ttl_30m_tokens":4,"ttl_12h_tokens":0}}}}`)
+	require.Equal(t, 4, second.CacheCreation30mInputTokens)
+	require.Equal(t, 11, state.usage.CacheCreationInputTokens)
+	require.Equal(t, 6, state.usage.CacheCreation30mInputTokens)
+	require.Equal(t, 5, state.usage.CacheCreation12hInputTokens)
+
+	bad := parse(`{"usage":{"input_tokens":9,"output_tokens":3,"input_tokens_details":{"cache_write_tokens":4,"cache_write_tokens_details":{"ttl_30m_tokens":1.5,"ttl_12h_tokens":3}}}}`)
+	require.Equal(t, Usage{InputTokens: 9, OutputTokens: 3, CacheCreationInputTokens: 4}, bad)
+	require.Equal(t, 15, state.usage.CacheCreationInputTokens)
+	require.Zero(t, state.usage.CacheCreation30mInputTokens)
+	require.Zero(t, state.usage.CacheCreation12hInputTokens)
+}
+
 func TestOpenAICacheCreationTokensFromUsageNestedZeroWins(t *testing.T) {
 	t.Parallel()
 

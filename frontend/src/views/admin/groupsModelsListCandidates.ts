@@ -1,11 +1,11 @@
-import type { GroupPlatform } from "@/types";
+import type { AdminGroupPlatform } from "@/types";
 
 export type ModelsListCandidatesMode = "create" | "edit";
 
 export interface ModelsListCandidatesRequest {
   mode: ModelsListCandidatesMode;
   groupID: number;
-  platform: GroupPlatform;
+  platform: AdminGroupPlatform;
 }
 
 export interface ModelsListCandidatesTracker {

@@ -29,13 +29,19 @@ func TestGroupFast20261103RepositoryWritesAndProjection(t *testing.T) {
 				value, exists := mutation.Field("force_openai_fast")
 				require.True(t, exists, "both false and true must be explicitly persisted")
 				require.Equal(t, enabled, value)
+				for field, want := range map[string]string{"max_reasoning_effort": "medium", "max_reasoning_effort_over_limit": "deny"} {
+					got, exists := mutation.Field(field)
+					require.True(t, exists, field)
+					require.Equal(t, want, got, field)
+				}
 				calls++
 				return nil, stopped
 			})
 		})
 		repo := newGroupRepositoryWithSQL(client, db)
 		group := &service.Group{ID: 7, Name: "test", Platform: service.PlatformOpenAI,
-			Status: service.StatusActive, ForceOpenAIFast: enabled}
+			Status: service.StatusActive, ForceOpenAIFast: enabled,
+			MaxReasoningEffort: "medium", MaxReasoningEffortOverLimit: "deny"}
 		require.ErrorIs(t, createGroupRecord(context.Background(), client, group), stopped)
 		mock.ExpectQuery(`SELECT .* FROM "groups" WHERE`).
 			WithArgs(int64(7)).
@@ -62,9 +68,9 @@ func TestGroupFast20261103RepositoryAuthProjection(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "group_id", "status"}).AddRow(1, 0, 7, "active"))
 	mock.ExpectQuery(`SELECT .* FROM "users" WHERE`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
-	mock.ExpectQuery(`SELECT .*"groups"\."force_openai_fast".* FROM "groups" WHERE`).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "platform", "status", "force_openai_fast"}).
-			AddRow(7, service.PlatformOpenAI, service.StatusActive, true))
+	mock.ExpectQuery(`SELECT .*"groups"\."force_openai_fast".*"max_reasoning_effort".*"max_reasoning_effort_over_limit".* FROM "groups" WHERE`).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "platform", "status", "force_openai_fast", "max_reasoning_effort", "max_reasoning_effort_over_limit"}).
+			AddRow(7, service.PlatformOpenAI, service.StatusActive, true, "medium", "deny"))
 	mock.ExpectQuery(`SELECT .* FROM "api_key_account_bindings" WHERE`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectQuery(`SELECT multi_group_routes`).
@@ -75,6 +81,8 @@ func TestGroupFast20261103RepositoryAuthProjection(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, key.Group)
 	require.True(t, key.Group.ForceOpenAIFast)
+	require.Equal(t, "medium", key.Group.MaxReasoningEffort)
+	require.Equal(t, "deny", key.Group.MaxReasoningEffortOverLimit)
 	require.True(t, key.Group.Hydrated)
 	require.NoError(t, mock.ExpectationsWereMet())
 

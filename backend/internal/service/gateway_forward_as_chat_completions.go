@@ -36,6 +36,10 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	beginUpstreamResponseModelObservation(c)
 	startTime := time.Now()
 
+	body, effortErr := applyAnthropicBridgeGroupEffort(ctx, c, account, body, "", false, false)
+	if effortErr != nil {
+		return nil, effortErr
+	}
 	// 1. Parse Chat Completions request
 	var ccReq apicompat.ChatCompletionsRequest
 	if err := json.Unmarshal(body, &ccReq); err != nil {

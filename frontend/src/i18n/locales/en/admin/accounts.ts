@@ -583,6 +583,11 @@ export default {
         longContextBilling: 'API long-context pricing',
         longContextBillingDesc:
           'Disabled by default. Enable only when this account\'s upstream charges OpenAI API long-context rates above the model threshold.',
+        ignoreDefaultServiceTierDowngrade: 'Ignore upstream default service tier downgrade',
+        ignoreDefaultServiceTierDowngradeDesc:
+          'Off by default. For custom Codex relays that always return service_tier=default, keep the outbound Fast / Ultrafast billing tier. Explicit flex downgrades still apply. This never promotes a tier or overrides direct OpenAI API billing.',
+        ignoreDefaultServiceTierDowngradeCustomBaseUrlHint:
+          'Custom Base URL detected. If this relay uses a self-hosted or third-party Codex pool, enable this option to prevent Fast / Ultrafast requests from being billed as Standard.',
         responsesWebsocketsV2: 'Responses WebSocket v2',
         responsesWebsocketsV2Desc:
           'Disabled by default. Enable to allow responses_websockets_v2 capability (still gated by global and account-type switches).',
@@ -768,6 +773,17 @@ export default {
         'When enabled, warmup requests like title generation will return mock responses without consuming upstream tokens',
       autoPauseOnExpired: 'Auto Pause On Expired',
       autoPauseOnExpiredDesc: 'When enabled, the account will auto pause scheduling after it expires',
+      autoResetCredit: {
+        title: 'Automatically use reset credits',
+        hint: 'Uses the earliest-expiring available credit only when actual usage reaches a threshold. Off by default; the account remains paused if no credit is available or reset fails.',
+        condition5h: 'Trigger on 5h',
+        condition7d: 'Trigger on 7d',
+        conditionRequired: 'Select at least one automatic reset condition.',
+        threshold5h: '5h auto-reset threshold (%)',
+        threshold7d: '7d auto-reset threshold (%)',
+        thresholdHint: 'Selected windows are evaluated independently. Enter 0.1–100; both default to 100.',
+        thresholdInvalid: 'Automatic reset-credit thresholds must be between 0.1% and 100%.'
+      },
       // Quota control (Anthropic OAuth/SetupToken only)
       quotaControl: {
         title: 'Quota Control',

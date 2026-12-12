@@ -20,6 +20,22 @@ func (s *openAIQuotaResetExtraWriterStub) UpdateExtra(_ context.Context, _ int64
 	return nil
 }
 
+func TestOpenAIQuotaServiceCachePostResetSnapshot(t *testing.T) {
+	repo := &openAIQuotaResetExtraWriterStub{}
+	svc := newOpenAIQuotaService(repo, nil, nil, nil)
+	usage := &OpenAIQuotaUsage{
+		RateLimit: &OpenAIRateLimit{
+			PrimaryWindow:   &OpenAIRateLimitWindow{LimitWindowSeconds: 7 * 86400, UsedPercent: 2},
+			SecondaryWindow: &OpenAIRateLimitWindow{LimitWindowSeconds: 5 * 3600, UsedPercent: 1},
+		},
+		RateLimitResetCredits: &OpenAIRateLimitResetCredits{},
+	}
+	require.NoError(t, svc.CachePostResetSnapshot(context.Background(), 42, usage))
+	require.Equal(t, 1.0, repo.updates["codex_5h_used_percent"])
+	require.Equal(t, 2.0, repo.updates["codex_7d_used_percent"])
+	require.Equal(t, usage.RateLimitResetCredits, repo.updates[openAIQuotaResetCreditsKey])
+}
+
 func TestOpenAIQuotaServiceCacheResetCreditsSnapshot(t *testing.T) {
 	t.Run("persists complete positive snapshot", func(t *testing.T) {
 		repo := &openAIQuotaResetExtraWriterStub{}

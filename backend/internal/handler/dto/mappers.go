@@ -234,6 +234,8 @@ func groupFromServiceBase(g *service.Group) Group {
 		FallbackGroupIDOnInvalidRequest: g.FallbackGroupIDOnInvalidRequest,
 		ForceOpenAIFast:                 g.ForceOpenAIFast,
 		ForceOpenAIUltrafast:            g.ForceOpenAIUltrafast,
+		MaxReasoningEffort:              g.MaxReasoningEffort,
+		MaxReasoningEffortOverLimit:     service.NormalizeMaxReasoningEffortOverLimit(g.MaxReasoningEffortOverLimit),
 		AllowMessagesDispatch:           g.AllowMessagesDispatch,
 		AllowLive:                       g.AllowLive,
 		RequireOAuthOnly:                g.RequireOAuthOnly,

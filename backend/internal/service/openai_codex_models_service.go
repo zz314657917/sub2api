@@ -121,6 +121,7 @@ type codexModelsManifestRequest struct {
 	credentialAccount  *Account
 	accountConcurrency int
 	useAPIKeyUpstream  bool
+	modelMapping       map[string]string
 }
 
 type codexModelsManifestCacheEntry struct {
@@ -222,12 +223,12 @@ func (s *OpenAIGatewayService) FetchCodexModelsManifest(ctx context.Context, acc
 		}
 	case credAccount.IsOpenAIApiKey():
 		baseURL := strings.TrimSpace(credAccount.GetCredential("base_url"))
-		if baseURL == "" || isOfficialOpenAIModelsBaseURL(baseURL) {
-			return nil, infraerrors.New(http.StatusBadGateway, "OPENAI_CODEX_MODELS_API_KEY_UPSTREAM_UNSUPPORTED", "Codex models manifest requires a custom API key upstream base URL")
-		}
 		authToken = strings.TrimSpace(credAccount.GetOpenAIApiKey())
 		if authToken == "" {
 			return nil, infraerrors.New(http.StatusBadGateway, "OPENAI_CODEX_MODELS_API_KEY_MISSING", "account has no API key for the Codex models upstream")
+		}
+		if baseURL == "" || isOfficialOpenAIModelsBaseURL(baseURL) {
+			return officialAPIKeyCodexManifest(account, ifNoneMatch)
 		}
 		endpoint, err = s.validateUpstreamBaseURL(baseURL)
 		if err != nil {
@@ -277,6 +278,10 @@ func (s *OpenAIGatewayService) FetchCodexModelsManifest(ctx context.Context, acc
 	// Project after the upstream cache so a changed allowlist cannot reuse an
 	// older projected body or ETag. OAuth remains verbatim when unrestricted.
 	filterModels := account.IsOpenAIPassthroughModelFilterEnabled() && len(account.GetModelMapping()) != 0
+	if apiKeyUpstream && !filterModels {
+		// Cache refreshes can outlive this request. Snapshot rewrites, not passthrough allowlists.
+		request.modelMapping = stringMappingFromRaw(account.Credentials["model_mapping"])
+	}
 	upstreamIfNoneMatch := ifNoneMatch
 	if filterModels {
 		upstreamIfNoneMatch = ""
@@ -491,7 +496,7 @@ func (s *OpenAIGatewayService) fetchCodexModelsManifestUpstream(ctx context.Cont
 		}
 	}
 	if request.useAPIKeyUpstream {
-		body, err = adjustAPIKeyCodexModelsManifest(body)
+		body, err = adjustAPIKeyCodexModelsManifestForMapping(body, request.modelMapping)
 		if err != nil {
 			return nil, &codexModelsManifestUpstreamError{
 				err:       infraerrors.Newf(http.StatusBadGateway, "OPENAI_CODEX_MODELS_UPSTREAM_INVALID_MANIFEST", "Codex models manifest upstream could not be adjusted: %v", err),
@@ -516,14 +521,60 @@ func codexModelsManifestBodyETag(body []byte) string {
 }
 
 var apiKeyCodexModelsWithoutResponsesLite = map[string]struct{}{
+	"gpt-6.3-astra": {},
 	"gpt-6.1-terra": {},
 	"gpt-6-astra":   {},
 	"gpt-5.6-sol":   {}, "gpt-5.6-terra": {}, "gpt-5.6-luna": {},
 }
 
-// adjustAPIKeyCodexModelsManifest applies API-key capability adjustments and
-// fills only missing/null GPT-6.1 Sol context defaults. Explicit metadata wins.
+// Official API keys do not expose the subscription-only Codex catalog.
+// Project the account's configured text models instead of querying ChatGPT.
+func officialAPIKeyCodexManifest(account *Account, ifNoneMatch string) (*CodexModelsManifest, error) {
+	mapping := account.GetModelMapping()
+	ids := openai.DefaultModelIDs()
+	for source := range mapping {
+		if source != "" && !strings.Contains(source, "*") {
+			ids = append(ids, source)
+		}
+	}
+	sort.Strings(ids)
+	models := make([]map[string]any, 0, len(ids))
+	for i, id := range ids {
+		if (i > 0 && ids[i-1] == id) || !account.IsModelSupported(id) {
+			continue
+		}
+		target := id
+		if !account.IsOpenAIPassthroughEnabled() {
+			target = account.GetMappedModel(id)
+		}
+		if isOpenAIImageGenerationModel(target) || target == openai.CodexUsageProbeModel {
+			continue
+		}
+		entry := map[string]any{"slug": id, "use_responses_lite": false}
+		if isOpenAIGPT63AstraModel(target) && accountUsesResponsesForForward(account) {
+			entry["input_modalities"] = []string{"text", "image", "audio"}
+		}
+		models = append(models, entry)
+	}
+	if account.IsOpenAIPassthroughEnabled() {
+		mapping = nil
+	}
+	body, err := json.Marshal(map[string]any{"models": models})
+	if err != nil {
+		return nil, err
+	}
+	body, err = adjustAPIKeyCodexModelsManifestForMapping(body, mapping)
+	if err != nil {
+		return nil, err
+	}
+	return codexModelsManifestForClient(&CodexModelsManifest{Body: body, ETag: codexModelsManifestBodyETag(body)}, ifNoneMatch), nil
+}
+
 func adjustAPIKeyCodexModelsManifest(body []byte) ([]byte, error) {
+	return adjustAPIKeyCodexModelsManifestForMapping(body, nil)
+}
+
+func adjustAPIKeyCodexModelsManifestForMapping(body []byte, mapping map[string]string) ([]byte, error) {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return nil, fmt.Errorf("decode JSON object: %w", err)
@@ -532,6 +583,7 @@ func adjustAPIKeyCodexModelsManifest(body []byte) ([]byte, error) {
 	if err := json.Unmarshal(envelope["models"], &models); err != nil {
 		return nil, fmt.Errorf("decode top-level models array: %w", err)
 	}
+	var astraDefaults map[string]json.RawMessage
 	changed := false
 	for i, rawModel := range models {
 		var model map[string]json.RawMessage
@@ -543,7 +595,28 @@ func adjustAPIKeyCodexModelsManifest(body []byte) ([]byte, error) {
 			continue
 		}
 		modelChanged := false
-		if openai.IsGPT61TerraModelSpelling(slug) {
+		// Only Astra completion follows aliases; keep the public slug and the
+		// existing slug-based defaults for unrelated models.
+		target, _ := resolveRequestedModelInMapping(mapping, slug)
+		liteModel := slug
+		astra := openai.GPT63ModelID(target)
+		if astra != "" {
+			liteModel = astra
+			if astraDefaults == nil {
+				if err := json.Unmarshal(openai.CodexGPT63AstraMetadata, &astraDefaults); err != nil {
+					return nil, fmt.Errorf("decode Astra descriptor: %w", err)
+				}
+				// A subscription descriptor cannot establish audio support for a relay.
+				astraDefaults["input_modalities"] = json.RawMessage(`["text","image"]`)
+			}
+			var err error
+			modelChanged, err = mergeGPT63ManifestDefaults(model, astraDefaults)
+			if err != nil {
+				return nil, fmt.Errorf("complete Astra model %q: %w", slug, err)
+			}
+		} else if openai.GPT63ModelID(slug) != "" {
+			liteModel = target
+		} else if openai.IsGPT61TerraModelSpelling(slug) {
 			var defaults map[string]json.RawMessage
 			if err := json.Unmarshal(openai.CodexGPT61TerraMetadata, &defaults); err != nil {
 				return nil, fmt.Errorf("decode Terra descriptor: %w", err)
@@ -554,16 +627,15 @@ func adjustAPIKeyCodexModelsManifest(body []byte) ([]byte, error) {
 					modelChanged = true
 				}
 			}
-		}
-		if openai.IsGPT61SolModelSpelling(slug) {
+		} else if openai.IsGPT61SolModelSpelling(slug) {
 			if contextWindow, present := model["context_window"]; !present || bytes.Equal(bytes.TrimSpace(contextWindow), []byte("null")) {
 				model["context_window"] = json.RawMessage("500000")
 				modelChanged = true
 			}
 		}
-		if _, targeted := apiKeyCodexModelsWithoutResponsesLite[slug]; targeted {
-			var useResponsesLite bool
-			if json.Unmarshal(model["use_responses_lite"], &useResponsesLite) == nil && useResponsesLite {
+		if _, targeted := apiKeyCodexModelsWithoutResponsesLite[liteModel]; targeted {
+			rawLite := model["use_responses_lite"]
+			if string(rawLite) == "true" || (astra != "" && string(rawLite) != "false") {
 				model["use_responses_lite"] = json.RawMessage("false")
 				modelChanged = true
 			}
@@ -590,6 +662,54 @@ func adjustAPIKeyCodexModelsManifest(body []byte) ([]byte, error) {
 		return nil, fmt.Errorf("encode JSON object: %w", err)
 	}
 	return adjusted, nil
+}
+
+// mergeGPT63ManifestDefaults fills partial descriptors without replacing relay
+// overrides. Only the exact old fallback prompt is known to be stale.
+func mergeGPT63ManifestDefaults(model, defaults map[string]json.RawMessage) (bool, error) {
+	changed := false
+	for key, fallback := range defaults {
+		value, present := model[key]
+		if present {
+			switch key {
+			case "service_tiers", "supports_search_tool", "apply_patch_tool_type", "comp_hash", "tool_mode", "multi_agent_reasoning_effort", "multi_agent_version":
+				// An explicit null disables a workflow or tool capability.
+				continue
+			case "instructions_template":
+				var template string
+				if json.Unmarshal(value, &template) == nil && (template == "" || template == openai.CodexBaseInstructionsForModel("gpt-5.5")) {
+					present = false
+				}
+			}
+		}
+		if !present || (string(value) == "null" && string(fallback) != "null") {
+			model[key] = fallback
+			changed = true
+			continue
+		}
+		if len(fallback) == 0 || fallback[0] != '{' || len(value) == 0 || value[0] != '{' {
+			continue
+		}
+		var current, nested map[string]json.RawMessage
+		if err := json.Unmarshal(value, &current); err != nil {
+			return false, err
+		}
+		if err := json.Unmarshal(fallback, &nested); err != nil {
+			return false, err
+		}
+		merged, err := mergeGPT63ManifestDefaults(current, nested)
+		if err != nil {
+			return false, err
+		}
+		if merged {
+			model[key], err = json.Marshal(current)
+			if err != nil {
+				return false, err
+			}
+			changed = true
+		}
+	}
+	return changed, nil
 }
 
 func convertOpenAIModelListToCodexManifest(body []byte) []byte {
@@ -654,6 +774,10 @@ func validateCodexModelsManifestEnvelope(body []byte) error {
 func buildCodexModelsManifestCacheKey(request codexModelsManifestRequest) string {
 	hasher := sha256.New()
 	_, _ = fmt.Fprintf(hasher, "%d\n%s\n%s\n", request.accountID, request.proxyURL, request.url)
+	if len(request.modelMapping) != 0 {
+		// The cached descriptor depends on the alias target, even when the upstream ETag is unchanged.
+		_ = json.NewEncoder(hasher).Encode(request.modelMapping)
+	}
 	headerNames := make([]string, 0, len(request.headers))
 	for name := range request.headers {
 		headerNames = append(headerNames, strings.ToLower(name))

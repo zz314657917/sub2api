@@ -85,6 +85,15 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletions(
 	// 2. Resolve model mapping (same as ForwardAsChatCompletions)
 	billingModel := resolveOpenAITextForwardModel(account, originalModel, defaultMappedModel)
 	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
+	body, _, policyErr := applyOpenAIGroupEffort(ctx, upstreamModel, body)
+	if policyErr != nil {
+		writeOpenAIReasoningEffortPolicyDeniedResponse(c, policyErr)
+		return nil, policyErr
+	}
+	if err := validateGPT63CompatRequest(body, upstreamModel); err != nil {
+		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
+	}
 	if err := validateGPT61TerraCompatRequest(body, upstreamModel); err != nil {
 		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
@@ -97,9 +106,12 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletions(
 	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, body, upstreamModel)
 
 	// 3. Rewrite model in body (no protocol conversion)
-	upstreamBody := body
+	upstreamBody, _, err := normalizeGPT6ResponsesSampling(body, upstreamModel)
+	if err != nil {
+		return nil, err
+	}
 	if upstreamModel != originalModel {
-		upstreamBody = ReplaceModelInBody(body, upstreamModel)
+		upstreamBody = ReplaceModelInBody(upstreamBody, upstreamModel)
 	}
 	if normalizedBody, normalized := NormalizeGLMOpenAIReasoningEffort(upstreamBody, upstreamModel); normalized {
 		upstreamBody = normalizedBody
@@ -458,6 +470,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		UpstreamModel:                 upstreamModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
 		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		ReasoningEffort:               reasoningEffort,
 		ServiceTier:                   serviceTier,
 		Stream:                        true,
@@ -553,6 +566,7 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 		UpstreamModel:                 upstreamModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
 		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		ReasoningEffort:               reasoningEffort,
 		ServiceTier:                   serviceTier,
 		Stream:                        false,

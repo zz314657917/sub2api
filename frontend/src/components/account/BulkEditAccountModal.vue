@@ -148,6 +148,33 @@
         </p>
       </div>
 
+      <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="mb-3 flex items-center justify-between gap-4">
+          <div>
+            <label
+              id="bulk-tier-downgrade-label"
+              class="input-label mb-0"
+              for="bulk-edit-openai-ignore-default-service-tier-downgrade-enabled"
+            >{{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngrade') }}</label>
+            <p class="input-hint">{{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeDesc') }}</p>
+          </div>
+          <input
+            id="bulk-edit-openai-ignore-default-service-tier-downgrade-enabled"
+            v-model="enableTierDowngradeEdit"
+            data-testid="bulk-edit-openai-ignore-default-service-tier-downgrade-enabled"
+            type="checkbox"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <Toggle
+          v-model="ignoreDefaultTierDowngrade"
+          :disabled="!enableTierDowngradeEdit || !canIgnoreTierDowngrade"
+          class="disabled:cursor-not-allowed disabled:opacity-50"
+          aria-labelledby="bulk-tier-downgrade-label"
+          data-testid="bulk-edit-openai-ignore-default-service-tier-downgrade-toggle"
+        />
+      </div>
+
       <!-- Model restriction -->
       <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
@@ -1345,6 +1372,8 @@ import ProxySelector from '@/components/common/ProxySelector.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import AccountCapabilitySelector from '@/components/account/AccountCapabilitySelector.vue'
+import Toggle from '@/components/common/Toggle.vue'
+import { isCustomOpenAIBaseUrl, OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY } from './openaiServiceTierBilling'
 import OpenAIImageSizeTiersField from './OpenAIImageSizeTiersField.vue'
 import { writeOpenAIImageSizeTiers, type OpenAIImageSizeTier } from './openaiImageSizeTiers'
 import Icon from '@/components/icons/Icon.vue'
@@ -1503,6 +1532,14 @@ const showMixedChannelWarning = ref(false)
 const mixedChannelWarningMessage = ref('')
 const pendingUpdatesForConfirm = ref<Record<string, unknown> | null>(null)
 const baseUrl = ref('')
+const enableTierDowngradeEdit = ref(false)
+const ignoreDefaultTierDowngrade = ref(false)
+const applyTierDowngradeEdit = computed(() => allOpenAIAPIKey.value && enableTierDowngradeEdit.value)
+// Without a URL override, the server checks each target's effective URL.
+const canIgnoreTierDowngrade = computed(() => !enableBaseUrl.value || isCustomOpenAIBaseUrl(baseUrl.value))
+watch([enableBaseUrl, baseUrl, applyTierDowngradeEdit], () => {
+  ignoreDefaultTierDowngrade.value = false
+}, { flush: 'sync' })
 const modelRestrictionMode = ref<'whitelist' | 'mapping'>('whitelist')
 const allowedModels = ref<string[]>([])
 const modelMappings = ref<ModelMapping[]>([])
@@ -1704,6 +1741,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     const selected = normalizeOpenAIEndpointCapabilities(openAIEndpoints.value)
     credentials.openai_capabilities = isDefaultOpenAIEndpoints(selected) ? null : selected
     credentialsChanged = true
+  }
+  if (applyTierDowngradeEdit.value) {
+    ensureExtra()[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] =
+      canIgnoreTierDowngrade.value && ignoreDefaultTierDowngrade.value
   }
   if (enableOpenAIImageSizeTiers.value && allOpenAIImageSizeCapable.value) {
     writeOpenAIImageSizeTiers(ensureExtra(), openAIImageSizeTiers.value)
@@ -1936,6 +1977,7 @@ const handleSubmit = async () => {
 
   const hasAnyFieldEnabled =
     applyOpenAIEndpoints.value ||
+    applyTierDowngradeEdit.value ||
     (enableOpenAIImageSizeTiers.value && allOpenAIImageSizeCapable.value) ||
     enableBaseUrl.value ||
     enableOpenAIPassthrough.value ||
@@ -2053,6 +2095,8 @@ watch(
       enableOpenAIImageSizeTiers.value = false
       openAIImageSizeTiers.value = []
       enableBaseUrl.value = false
+      enableTierDowngradeEdit.value = false
+      ignoreDefaultTierDowngrade.value = false
       enableModelRestriction.value = false
       enableCustomErrorCodes.value = false
       enableInterceptWarmup.value = false

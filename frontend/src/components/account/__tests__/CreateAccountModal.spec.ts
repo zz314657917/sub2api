@@ -60,7 +60,7 @@ function mountModal() {
     props: { show: true, proxies: [], groups: [] },
     global: {
       stubs: {
-        BaseDialog: BaseDialogStub, OAuthAuthorizationFlow: OAuthAuthorizationFlowStub, Toggle: true, ConfirmDialog: true, Select: SelectStub, PlatformIcon: true, Icon: true,
+        BaseDialog: BaseDialogStub, OAuthAuthorizationFlow: OAuthAuthorizationFlowStub, ConfirmDialog: true, Select: SelectStub, PlatformIcon: true, Icon: true,
         ProxySelector: true, GroupSelector: GroupSelectorStub, ModelWhitelistSelector: true, AccountCapabilitySelector: true,
         QuotaLimitCard: true, ShareDisplayCard: true,
       },
@@ -154,6 +154,36 @@ describe('CreateAccountModal OpenAI billing default', () => {
     await wrapper.get('#create-account-form').trigger('submit.prevent')
     await flushPromises()
   }
+
+  it.each([true, false])('requires a fresh opt-in for each custom OpenAI relay (opt-in: %s)', async (optIn) => {
+    const wrapper = mountModal()
+    await selectOpenAI(wrapper)
+    const selector = '[data-testid="openai-ignore-default-service-tier-downgrade-toggle"]'
+    const hint = '[data-testid="openai-ignore-default-service-tier-downgrade-custom-base-url-hint"]'
+    expect(wrapper.find(selector).exists()).toBe(false)
+    await wrapper.findAll('[data-tour="account-form-type"] button')[1].trigger('click')
+    const toggle = wrapper.get(selector)
+    expect(toggle.attributes('disabled')).toBeDefined()
+    expect(wrapper.find(hint).exists()).toBe(false)
+    const url = wrapper.get('input[placeholder="https://api.openai.com"]')
+    await url.setValue('https://relay.example/v1')
+    expect(wrapper.find(hint).exists()).toBe(true)
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    expect(wrapper.find(hint).exists()).toBe(false)
+    await url.setValue('https://other.example/v1')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    if (optIn) await toggle.trigger('click')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('Relay')
+    await wrapper.get('input[type="password"]').setValue('sk-test')
+    await wrapper.get('#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccount).toHaveBeenCalledTimes(1)
+    const extra = createAccount.mock.calls[0][0].extra
+    if (optIn) expect(extra.openai_ignore_default_service_tier_downgrade).toBe(true)
+    else expect(extra).not.toHaveProperty('openai_ignore_default_service_tier_downgrade')
+    wrapper.unmount()
+  })
 
   it('writes an explicit disabled long-context billing flag for a new OpenAI API key', async () => {
     const wrapper = mountModal()

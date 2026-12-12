@@ -228,11 +228,11 @@ func TestExtractOpenAIReasoningEffortFromBody(t *testing.T) {
 			wantValue: "xhigh",
 		},
 		{
-			name:      "兼容 DeepSeek max reasoning_effort",
+			name:      "未指定模型时原样保留 max reasoning_effort",
 			body:      []byte(`{"reasoning_effort":"max"}`),
 			model:     "",
 			wantNil:   false,
-			wantValue: "xhigh",
+			wantValue: "max",
 		},
 		{
 			name:    "minimal 归一化为空",

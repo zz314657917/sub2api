@@ -70,6 +70,34 @@ func TestUsageConversionsPreserveTopLevelCacheWriteAlias(t *testing.T) {
 	require.Equal(t, 200, roundTrip.CacheCreationInputTokens)
 }
 
+func TestResponsesUsageCacheWriteTTL(t *testing.T) {
+	for _, tt := range []struct {
+		name, field, details string
+		short, long          int
+	}{
+		{"mixed", "input_tokens_details", `{"ttl_30m_tokens":2,"ttl_12h_tokens":5}`, 2, 5},
+		{"prompt alias", "prompt_tokens_details", `{"ttl_30m_tokens":0.0,"ttl_12h_tokens":7e0}`, 0, 7},
+		{"missing", "input_tokens_details", `{"ttl_30m_tokens":7}`, 0, 0},
+		{"null", "prompt_tokens_details", `{"ttl_30m_tokens":null,"ttl_12h_tokens":7}`, 0, 0},
+		{"negative", "input_tokens_details", `{"ttl_30m_tokens":-1,"ttl_12h_tokens":8}`, 0, 0},
+		{"fraction", "input_tokens_details", `{"ttl_30m_tokens":2.00000000000000001,"ttl_12h_tokens":5}`, 0, 0},
+		{"string", "prompt_tokens_details", `{"ttl_30m_tokens":2,"ttl_12h_tokens":"5"}`, 0, 0},
+		{"mismatch", "input_tokens_details", `{"ttl_30m_tokens":2,"ttl_12h_tokens":6}`, 0, 0},
+		{"wrong shape", "input_tokens_details", `false`, 0, 0},
+		{"overflow", "input_tokens_details", `{"ttl_30m_tokens":18446744073709551618,"ttl_12h_tokens":5}`, 0, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var usage ResponsesUsage
+			payload := `{"input_tokens":20,"output_tokens":2,"cache_creation_input_tokens":19,"` + tt.field + `":{"cache_write_tokens":7,"cache_write_tokens_details":` + tt.details + `}}`
+			require.NoError(t, json.Unmarshal([]byte(payload), &usage))
+			require.Equal(t, 22, usage.TotalTokens)
+			require.Equal(t, 7, usage.CacheCreationInputTokens)
+			require.Equal(t, tt.short, usage.CacheCreation30mInputTokens)
+			require.Equal(t, tt.long, usage.CacheCreation12hInputTokens)
+		})
+	}
+}
+
 func TestResponsesUsageNestedCacheWritePresenceOverridesTopLevelAlias(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -746,6 +774,31 @@ func TestChatCompletionsToResponses_TemperatureStrippedForReasoningModel(t *test
 	require.NoError(t, err)
 	assert.NotContains(t, string(b), `"temperature"`)
 	assert.NotContains(t, string(b), `"top_p"`)
+}
+
+func TestGPT63ChatAndAnthropicConversion(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	sampling := 0.7
+	for _, effort := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"} {
+		chat, chatErr := ChatCompletionsToResponses(&ChatCompletionsRequest{
+			Model: model, ReasoningEffort: effort, Temperature: &sampling, TopP: &sampling,
+		})
+		messages, messagesErr := AnthropicToResponses(&AnthropicRequest{
+			Model: model, OutputConfig: &AnthropicOutputConfig{Effort: effort}, Temperature: &sampling, TopP: &sampling,
+		})
+		if effort == "none" || effort == "minimal" {
+			require.Error(t, chatErr)
+			require.Error(t, messagesErr)
+			continue
+		}
+		require.NoError(t, chatErr)
+		require.NoError(t, messagesErr)
+		for _, converted := range []*ResponsesRequest{chat, messages} {
+			require.Equal(t, effort, converted.Reasoning.Effort)
+			require.Nil(t, converted.Temperature)
+			require.Nil(t, converted.TopP)
+		}
+	}
 }
 
 func TestChatCompletionsToResponses_TemperaturePreservedForNonReasoningModel(t *testing.T) {

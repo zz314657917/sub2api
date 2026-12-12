@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	coderws "github.com/coder/websocket"
 	"github.com/tidwall/gjson"
 )
@@ -21,18 +22,21 @@ type FrameConn interface {
 }
 
 type Usage struct {
-	InputTokens              int
-	ImageInputTokens         int
-	OutputTokens             int
-	CacheCreationInputTokens int
-	CacheReadInputTokens     int
-	ImageOutputTokens        int
+	InputTokens                 int
+	ImageInputTokens            int
+	OutputTokens                int
+	CacheCreationInputTokens    int
+	CacheCreation30mInputTokens int
+	CacheCreation12hInputTokens int
+	CacheReadInputTokens        int
+	ImageOutputTokens           int
 }
 
 type RelayResult struct {
 	RequestModel            string
 	ResponseModel           string
 	ResponseModelConflict   bool
+	ResponseServiceTier     string
 	Usage                   Usage
 	RequestID               string
 	TerminalEventType       string
@@ -47,6 +51,7 @@ type RelayTurnResult struct {
 	RequestModel          string
 	ResponseModel         string
 	ResponseModelConflict bool
+	ResponseServiceTier   string
 	Usage                 Usage
 	RequestID             string
 	TerminalEventType     string
@@ -99,6 +104,7 @@ type relayState struct {
 	// lastResponseModelResponseID is deliberately separate from lastResponseID:
 	// an id-less terminal has no safe billing/request correlation.
 	lastResponseModelResponseID string
+	lastResponseServiceTier     string
 	completedResponseIDs        map[string]struct{}
 }
 
@@ -118,6 +124,8 @@ type observedUpstreamEvent struct {
 	firstToken       *int
 	responseModel    string
 	responseConflict bool
+
+	responseServiceTier string
 }
 
 type relayTurnTiming struct {
@@ -706,6 +714,9 @@ func observeUpstreamMessage(
 		return observed
 	}
 	observed.terminal = true
+	// Only a correlated terminal declares the processing tier. Never reuse
+	// an earlier turn's tier for a missing or ID-less declaration.
+	state.lastResponseServiceTier = ""
 	state.terminalEventType = eventType
 	if responseID == "" {
 		if state.auditActiveTurn != nil {
@@ -731,6 +742,8 @@ func observeUpstreamMessage(
 		if turnTiming, ok := openAIWSRelayDeleteTurnTiming(state, responseID); ok {
 			observed.responseModel = relayTurnResponseModel(&turnTiming)
 			observed.responseConflict = turnTiming.responseModelConflict
+			observed.responseServiceTier = firstRelayResponseServiceTier(message)
+			state.lastResponseServiceTier = observed.responseServiceTier
 			state.lastResponseModel = observed.responseModel
 			state.responseConflict = observed.responseConflict
 			state.lastResponseModelResponseID = responseID
@@ -765,12 +778,24 @@ func emitTurnComplete(
 		RequestModel:          requestModel,
 		ResponseModel:         observed.responseModel,
 		ResponseModelConflict: observed.responseConflict,
+		ResponseServiceTier:   observed.responseServiceTier,
 		Usage:                 observed.usage,
 		RequestID:             responseID,
 		TerminalEventType:     observed.eventType,
 		Duration:              observed.duration,
 		FirstTokenMs:          openAIWSRelayCloneIntPtr(observed.firstToken),
 	})
+}
+
+func firstRelayResponseServiceTier(message []byte) string {
+	for _, value := range gjson.GetManyBytes(message, "response.service_tier", "service_tier") {
+		if value.Type == gjson.String {
+			if tier := strings.TrimSpace(value.String()); tier != "" && gjson.ValidBytes(message) {
+				return tier
+			}
+		}
+	}
+	return ""
 }
 
 func firstRelayResponseModel(message []byte) string {
@@ -946,10 +971,19 @@ func parseUsageAndAccumulate(
 		ImageOutputTokens:        max(int(imageTokens), 0),
 	}
 
+	parsedUsage.CacheCreation30mInputTokens, parsedUsage.CacheCreation12hInputTokens = apicompat.CacheWriteTTLTokens(usageResult, parsedUsage.CacheCreationInputTokens)
+
 	state.usage.InputTokens += parsedUsage.InputTokens
 	state.usage.ImageInputTokens += parsedUsage.ImageInputTokens
 	state.usage.OutputTokens += parsedUsage.OutputTokens
 	state.usage.CacheCreationInputTokens += parsedUsage.CacheCreationInputTokens
+	state.usage.CacheCreation30mInputTokens += parsedUsage.CacheCreation30mInputTokens
+	state.usage.CacheCreation12hInputTokens += parsedUsage.CacheCreation12hInputTokens
+	// Never report a partial split if any turn only supplied aggregate writes.
+	if state.usage.CacheCreation12hInputTokens != state.usage.CacheCreationInputTokens-state.usage.CacheCreation30mInputTokens {
+		state.usage.CacheCreation30mInputTokens = 0
+		state.usage.CacheCreation12hInputTokens = 0
+	}
 	state.usage.CacheReadInputTokens += parsedUsage.CacheReadInputTokens
 	state.usage.ImageOutputTokens += parsedUsage.ImageOutputTokens
 	return parsedUsage
@@ -1008,6 +1042,7 @@ func enrichResult(result *RelayResult, state *relayState, duration time.Duration
 	if state.lastResponseModelResponseID == result.RequestID {
 		result.ResponseModel = state.lastResponseModel
 		result.ResponseModelConflict = state.responseConflict
+		result.ResponseServiceTier = state.lastResponseServiceTier
 	}
 }
 

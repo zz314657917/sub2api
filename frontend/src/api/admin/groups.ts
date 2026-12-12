@@ -6,6 +6,7 @@
 import { apiClient } from '../client'
 import type {
   AdminGroup,
+  AdminGroupPlatform,
   Account,
   GroupPlatform,
   CreateGroupRequest,
@@ -94,7 +95,7 @@ export async function getById(id: number): Promise<AdminGroup> {
  */
 export async function getModelsListCandidates(
   id: number,
-  platform?: GroupPlatform
+  platform?: AdminGroupPlatform
 ): Promise<string[]> {
   const { data } = await apiClient.get<{ models: string[] }>(
     `/admin/groups/${id}/models-list-candidates`,

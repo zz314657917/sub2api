@@ -58,6 +58,12 @@ func normalizeKnownOpenAICodexModel(model string) string {
 	if normalized == "" {
 		return ""
 	}
+	if modelID := openai.GPT63ModelID(normalized); modelID != "" {
+		return modelID
+	}
+	if strings.HasPrefix(normalized, "gpt-6.3-astra-") {
+		return ""
+	}
 	if openai.IsGPT61TerraModelSpelling(normalized) {
 		return "gpt-6.1-terra"
 	}
@@ -120,12 +126,17 @@ func isOpenAIGPT6AstraModel(model string) bool {
 	return normalized == "gpt-6" || normalized == "gpt-6-astra"
 }
 
+func isOpenAIGPT63AstraModel(model string) bool {
+	return openai.GPT63ModelID(model) != ""
+}
+
 // Keep pricing aliases separate from request capability/model validation.
 func isOpenAIGPT6AstraPricingModel(model string) bool {
 	if isOpenAIGPT6AstraModel(model) {
 		return true
 	}
-	suffix, ok := strings.CutPrefix(canonicalizeOpenAIModelAliasSpelling(model), "gpt-6-astra-")
+	canonical := canonicalizeOpenAIModelAliasSpelling(model)
+	suffix, ok := strings.CutPrefix(canonical, "gpt-6-astra-")
 	if !ok {
 		return false
 	}

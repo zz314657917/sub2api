@@ -270,6 +270,8 @@ type CreateGroupInput struct {
 	// OpenAI Messages 调度配置（仅 openai 平台使用）
 	ForceOpenAIFast             bool
 	ForceOpenAIUltrafast        bool
+	MaxReasoningEffort          string
+	MaxReasoningEffortOverLimit string
 	AllowMessagesDispatch       bool
 	AllowLive                   bool
 	DefaultMappedModel          string
@@ -325,6 +327,8 @@ type UpdateGroupInput struct {
 	// OpenAI Messages 调度配置（仅 openai 平台使用）
 	ForceOpenAIFast             *bool
 	ForceOpenAIUltrafast        *bool
+	MaxReasoningEffort          *string
+	MaxReasoningEffortOverLimit *string
 	AllowMessagesDispatch       *bool
 	AllowLive                   *bool
 	DefaultMappedModel          *string
@@ -2351,6 +2355,9 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 	}
 	sanitizeGroupMessagesDispatchFields(group)
 	sanitizeGroupOpenAIFast(group)
+	if err := group.applyReasoningEffortConfig(&input.MaxReasoningEffort, &input.MaxReasoningEffortOverLimit); err != nil {
+		return nil, err
+	}
 	if err := s.groupRepo.Create(ctx, group); err != nil {
 		return nil, err
 	}
@@ -2707,6 +2714,9 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	}
 	sanitizeGroupMessagesDispatchFields(group)
 	sanitizeGroupOpenAIFast(group)
+	if err := group.applyReasoningEffortConfig(input.MaxReasoningEffort, input.MaxReasoningEffortOverLimit); err != nil {
+		return nil, err
+	}
 
 	if err := s.groupRepo.Update(ctx, group); err != nil {
 		return nil, err
@@ -3667,6 +3677,19 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err != nil {
 		return nil, err
 	}
+	accountExtra, err = normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(input.Platform, input.Type, accountExtra)
+	if err != nil {
+		return nil, err
+	}
+	if input.Platform == PlatformOpenAI && accountExtra[OpenAIIgnoreDefaultServiceTierDowngradeExtraKey] == true {
+		if err := validateOpenAITierEndpoint(input.Credentials); err != nil {
+			return nil, err
+		}
+	}
+	accountExtra, err = normalizeOpenAIAutoResetCreditExtra(input.Platform, input.Type, false, accountExtra)
+	if err != nil {
+		return nil, err
+	}
 	delete(accountExtra, UpstreamBillingProbeEnabledExtraKey)
 	delete(accountExtra, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(accountExtra, UpstreamBillingProbeExtraKey)
@@ -3892,6 +3915,18 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		if err != nil {
 			return nil, err
 		}
+		effectiveType := account.Type
+		if input.Type != "" {
+			effectiveType = input.Type
+		}
+		input.Extra, err = normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(account.Platform, effectiveType, input.Extra)
+		if err != nil {
+			return nil, err
+		}
+		input.Extra, err = normalizeOpenAIAutoResetCreditExtra(account.Platform, effectiveType, account.IsShadow(), input.Extra)
+		if err != nil {
+			return nil, err
+		}
 		// Ordinary editors may omit this API-managed account binding. An
 		// explicit empty object still clears it without clearing unrelated Extra.
 		if _, configured := input.Extra[seedanceEndpointModelsExtraKey]; !configured {
@@ -3901,6 +3936,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 	}
 	wasOveragesEnabled := account.IsOveragesEnabled()
+	previousTierEndpoint := account.GetCredential("base_url")
 	previousProbeIdentity := upstreamBillingProbeIdentity(account)
 
 	if input.Name != "" {
@@ -3938,6 +3974,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			"quota_used", "quota_daily_used", "quota_daily_start",
 			"quota_weekly_used", "quota_weekly_start",
 			"quota_monthly_used", "quota_monthly_start",
+			OpenAIAutoResetCreditStateExtraKey,
 			UpstreamBillingProbeEnabledExtraKey, UpstreamBillingRateSyncEnabledExtraKey, UpstreamBillingProbeExtraKey,
 		} {
 			if v, ok := account.Extra[key]; ok {
@@ -3991,6 +4028,19 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 	if err := normalizeAPIMartVideoMultiplier(account); err != nil {
 		return nil, err
+	}
+	if account.Platform == PlatformOpenAI && account.Extra[OpenAIIgnoreDefaultServiceTierDowngradeExtraKey] == true {
+		if !account.IsOpenAIApiKey() || (input.Extra == nil && previousTierEndpoint != account.GetCredential("base_url")) {
+			delete(account.Extra, OpenAIIgnoreDefaultServiceTierDowngradeExtraKey)
+		} else if err := validateOpenAITierEndpoint(account.Credentials); err != nil {
+			if input.Extra != nil {
+				return nil, err
+			}
+			delete(account.Extra, OpenAIIgnoreDefaultServiceTierDowngradeExtraKey)
+		}
+	}
+	if !isOpenAIAutoResetCreditAccount(account) {
+		stripOpenAIAutoResetCreditManagedExtra(account.Extra, true)
 	}
 	if !reflect.DeepEqual(previousProbeIdentity, upstreamBillingProbeIdentity(account)) && account.Extra != nil {
 		delete(account.Extra, UpstreamBillingProbeExtraKey)
@@ -4130,6 +4180,7 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 		return nil
 	}
 	updates = validatedV2PricingExtra(updates)
+	stripOpenAIAutoResetCreditManagedExtra(updates, true)
 	delete(updates, UpstreamBillingProbeEnabledExtraKey)
 	delete(updates, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(updates, UpstreamBillingProbeExtraKey)
@@ -4146,6 +4197,14 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	if err := ValidateOpenAILongContextBillingExtra(account.Platform, updates); err != nil {
 		return err
 	}
+	if err := ValidateOpenAIIgnoreDefaultServiceTierDowngradeAccountExtra(account.Platform, account.Type, updates); err != nil {
+		return err
+	}
+	if account.IsOpenAIApiKey() && updates[OpenAIIgnoreDefaultServiceTierDowngradeExtraKey] == true {
+		if err := validateOpenAITierEndpoint(account.Credentials); err != nil {
+			return err
+		}
+	}
 	if err := ValidateAccountAvailabilityConfig(mergeMap(account.Extra, updates)); err != nil {
 		return err
 	}
@@ -4161,6 +4220,7 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	delete(input.Extra, UpstreamBillingProbeEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingProbeExtraKey)
+	stripOpenAIAutoResetCreditManagedExtra(input.Extra, true)
 	if len(input.AccountIDs) == 0 && input.Filters != nil {
 		accountIDs, err := s.resolveBulkUpdateTargetIDs(ctx, input.Filters)
 		if err != nil {
@@ -4195,7 +4255,11 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	_, hasLongContextBillingUpdate := input.Extra[openAILongContextBillingEnabledKey]
 	_, supportsSparkShadowLookup := s.accountRepo.(sparkShadowLookup)
 	needShadowLifecycleCheck := supportsSparkShadowLookup && (len(input.Credentials) > 0 || input.ProxyID != nil)
-	needAccountPreload := needMixedChannelCheck || input.ProbeEnabled != nil || input.RateMultiplier != nil || hasAvailabilityUpdate || hasLongContextBillingUpdate || needShadowLifecycleCheck
+	_, hasTierUpdate := input.Extra[OpenAIIgnoreDefaultServiceTierDowngradeExtraKey]
+	if err := ValidateOpenAIIgnoreDefaultServiceTierDowngradeExtra(PlatformOpenAI, input.Extra); err != nil {
+		return nil, err
+	}
+	needAccountPreload := needMixedChannelCheck || input.ProbeEnabled != nil || input.RateMultiplier != nil || hasAvailabilityUpdate || hasLongContextBillingUpdate || hasTierUpdate || needShadowLifecycleCheck
 
 	// 预加载账号平台信息，以便在写入前完成混合渠道和探测资格校验。
 	accountsByID := make(map[int64]*Account, len(input.AccountIDs))
@@ -4241,6 +4305,11 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 			if err := ValidateAccountAvailabilityConfig(mergeMap(account.Extra, input.Extra)); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if hasTierUpdate {
+		if err := validateBulkOpenAITierTargets(input, accountsByID); err != nil {
+			return nil, err
 		}
 	}
 	if hasLongContextBillingUpdate {

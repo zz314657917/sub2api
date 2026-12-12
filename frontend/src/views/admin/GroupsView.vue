@@ -1339,6 +1339,13 @@
           </div>
         </div>
 
+        <ReasoningEffortPolicyFields
+          v-if="supportsGroupOpenAIFast(createForm.platform)"
+          v-model:max-effort="createForm.max_reasoning_effort"
+          v-model:over-limit="createForm.max_reasoning_effort_over_limit"
+          mode="create"
+        />
+
         <div
           v-if="supportsGroupOpenAIFast(createForm.platform)"
           class="border-t border-gray-200 dark:border-dark-400 pt-4 mt-4"
@@ -2945,6 +2952,13 @@
           </div>
         </div>
 
+        <ReasoningEffortPolicyFields
+          v-if="supportsGroupOpenAIFast(editForm.platform)"
+          v-model:max-effort="editForm.max_reasoning_effort"
+          v-model:over-limit="editForm.max_reasoning_effort_over_limit"
+          mode="edit"
+        />
+
         <div
           v-if="supportsGroupOpenAIFast(editForm.platform)"
           class="border-t border-gray-200 dark:border-dark-400 pt-4 mt-4"
@@ -3845,6 +3859,7 @@ import type {
 } from "@/api/admin/channels";
 import type {
   AdminGroup,
+  AdminGroupPlatform,
   GroupAccessMode,
   GroupPlatform,
   GroupRoutingScope,
@@ -3888,6 +3903,8 @@ import {
   normalizeGroupOpenAIFast,
   supportsGroupOpenAIFast,
 } from "./groupsOpenAIFast";
+import ReasoningEffortPolicyFields from "@/components/admin/group/ReasoningEffortPolicyFields.vue";
+import { normalizeGroupReasoningEffort } from "./groupsReasoningEffort";
 import {
   buildModelsListConfig,
   createModelsListState as createInitialModelsListState,
@@ -3972,6 +3989,7 @@ const platformOptions = computed(() => [
   { value: "zhipu", label: "Zhipu GLM" },
   { value: "deepseek", label: "DeepSeek" },
   { value: "minimax", label: "MiniMax" },
+  { value: "composite", label: t("admin.groups.platforms.composite") },
 ]);
 
 const platformFilterOptions = computed(() => [
@@ -4211,7 +4229,7 @@ const editModelsListSelectedCount = computed(
 const createForm = reactive({
   name: "",
   description: "",
-  platform: "anthropic" as GroupPlatform,
+  platform: "anthropic" as AdminGroupPlatform,
   routing_scope: "inference" as GroupRoutingScope,
   rate_multiplier: 1.0,
   is_exclusive: false,
@@ -4224,6 +4242,7 @@ const createForm = reactive({
   long_context_pricing_enabled: true,
   force_openai_fast: false,
   force_openai_ultrafast: false,
+  ...normalizeGroupReasoningEffort(),
   model_pricing: [] as PricingFormEntry[],
   // 图片生成计费配置
   allow_image_generation: false,
@@ -4473,7 +4492,7 @@ const resetModelsListState = (
 const loadModelsListCandidates = async (
   mode: "create" | "edit",
   groupID: number,
-  platform: GroupPlatform,
+  platform: AdminGroupPlatform,
 ) => {
   const request = { mode, groupID, platform };
   const requestID = modelsListCandidatesTracker.next(request);
@@ -4555,7 +4574,7 @@ const convertApiFormatToRoutingRules = async (
 const editForm = reactive({
   name: "",
   description: "",
-  platform: "anthropic" as GroupPlatform,
+  platform: "anthropic" as AdminGroupPlatform,
   routing_scope: "inference" as GroupRoutingScope,
   rate_multiplier: 1.0,
   is_exclusive: false,
@@ -4569,6 +4588,7 @@ const editForm = reactive({
   long_context_pricing_enabled: true,
   force_openai_fast: false,
   force_openai_ultrafast: false,
+  ...normalizeGroupReasoningEffort(),
   model_pricing: [] as PricingFormEntry[],
   // 图片生成计费配置
   allow_image_generation: false,
@@ -5226,6 +5246,7 @@ const closeCreateModal = () => {
   createForm.long_context_pricing_enabled = true;
   createForm.force_openai_fast = false;
   createForm.force_openai_ultrafast = false;
+  Object.assign(createForm, normalizeGroupReasoningEffort());
   createForm.model_pricing = [];
   createForm.allow_image_generation = false;
   createForm.image_rate_independent = false;
@@ -5365,6 +5386,7 @@ const handleCreateGroup = async () => {
     // 构建请求数据，包含模型路由配置
     const requestData = {
       ...createForm,
+      ...normalizeGroupReasoningEffort(createForm),
       force_openai_fast: normalizeGroupOpenAIFast(
         createForm.platform,
         createForm.force_openai_fast,
@@ -5471,6 +5493,7 @@ const handleEdit = async (group: AdminGroup) => {
     group.platform,
     group.force_openai_ultrafast,
   );
+  Object.assign(editForm, normalizeGroupReasoningEffort(group));
   editForm.model_pricing = groupPricingFromAPI(group.model_pricing);
   editForm.allow_image_generation = group.allow_image_generation ?? false;
   editForm.image_rate_independent = group.image_rate_independent ?? false;
@@ -5539,6 +5562,7 @@ const closeEditModal = () => {
   editForm.long_context_pricing_enabled = true;
   editForm.force_openai_fast = false;
   editForm.force_openai_ultrafast = false;
+  Object.assign(editForm, normalizeGroupReasoningEffort());
   editForm.model_pricing = [];
   resetMessagesDispatchFormState(editForm);
   resetModelsListState(editModelsListState);
@@ -5563,6 +5587,7 @@ const handleUpdateGroup = async () => {
     // 转换 fallback_group_id: null -> 0 (后端使用 0 表示清除)
     const payload = {
       ...editForm,
+      ...normalizeGroupReasoningEffort(editForm),
       force_openai_fast: normalizeGroupOpenAIFast(
         editForm.platform,
         editForm.force_openai_fast,
@@ -5749,6 +5774,7 @@ watch(
 watch(
   () => createForm.platform,
   (newVal) => {
+    Object.assign(createForm, normalizeGroupReasoningEffort(createForm));
     createForm.force_openai_fast = normalizeGroupOpenAIFast(newVal, createForm.force_openai_fast);
     createForm.force_openai_ultrafast = normalizeGroupOpenAIFast(newVal, createForm.force_openai_ultrafast);
     if (!["anthropic", "antigravity"].includes(newVal)) {
@@ -5770,6 +5796,7 @@ watch(
 watch(
   () => editForm.platform,
   (newVal) => {
+    Object.assign(editForm, normalizeGroupReasoningEffort(editForm));
     editForm.force_openai_fast = normalizeGroupOpenAIFast(newVal, editForm.force_openai_fast);
     editForm.force_openai_ultrafast = normalizeGroupOpenAIFast(newVal, editForm.force_openai_ultrafast);
     if (!["anthropic", "antigravity"].includes(newVal)) {

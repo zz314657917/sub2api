@@ -147,11 +147,22 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	// derive a stable seed from the final upstream model family.
 	billingModel := resolveOpenAITextForwardModel(account, originalModel, defaultMappedModel)
 	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
+	if adjusted, changed, err := applyOpenAIGroupEffort(ctx, upstreamModel, body); err != nil {
+		writeOpenAIReasoningEffortPolicyDeniedResponse(c, err)
+		return nil, err
+	} else if changed {
+		body = adjusted
+		chatReq.ReasoningEffort = gjson.GetBytes(body, "reasoning_effort").String()
+	}
+	if err := validateGPT63CompatRequest(body, upstreamModel); err != nil {
+		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
+	}
 	if err := validateGPT61TerraCompatRequest(body, upstreamModel); err != nil {
 		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
-	if openai.IsGPT61TerraModelSpelling(upstreamModel) {
+	if openai.IsGPT61TerraModelSpelling(upstreamModel) || isOpenAIGPT63AstraModel(upstreamModel) || isOpenAIGPT63AstraModel(originalModel) {
 		chatReq.Model = upstreamModel
 	}
 	isResponsesShape := !gjson.GetBytes(body, "messages").Exists() && gjson.GetBytes(body, "input").Exists()
@@ -185,7 +196,11 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		err           error
 	)
 	if isResponsesShape {
-		responsesBody, err = sjson.SetBytes(body, "model", upstreamModel)
+		responsesBody, _, err = normalizeGPT6ResponsesSampling(body, upstreamModel)
+		if err != nil {
+			return nil, fmt.Errorf("normalize GPT-6.3 sampling parameters: %w", err)
+		}
+		responsesBody, err = sjson.SetBytes(responsesBody, "model", upstreamModel)
 		if err != nil {
 			return nil, fmt.Errorf("rewrite model in responses-shape body: %w", err)
 		}
@@ -569,6 +584,7 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 		UpstreamModel:                 upstreamModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
 		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		Stream:                        false,
 		Duration:                      time.Since(startTime),
 	}, nil
@@ -655,6 +671,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 			UpstreamModel:                 upstreamModel,
 			UpstreamResponseModel:         observedUpstreamResponseModel(c),
 			UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+			UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 			Stream:                        true,
 			Duration:                      time.Since(startTime),
 			FirstTokenMs:                  firstTokenMs,

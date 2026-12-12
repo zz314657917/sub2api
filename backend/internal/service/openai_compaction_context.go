@@ -21,6 +21,17 @@ func WithOpenAIForwardModel(ctx context.Context, forwardModel string, useCompact
 	})
 }
 
+// Scheduler callers without an HTTP channel mapping still need the compact
+// target for cooldown checks, even during the initial capability-neutral pass.
+func withOpenAISchedulingModel(ctx context.Context, model string, compact bool) context.Context {
+	if compact {
+		if _, ok := openAIForwardModelFromContext(ctx); !ok {
+			return WithOpenAIForwardModel(ctx, model, true)
+		}
+	}
+	return ctx
+}
+
 func openAIForwardModelFromContext(ctx context.Context) (openAIForwardModel, bool) {
 	if ctx == nil {
 		return openAIForwardModel{}, false

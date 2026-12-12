@@ -124,7 +124,7 @@ func TestApplyOpenAICompatModelNormalization(t *testing.T) {
 	})
 }
 
-func TestOpenAICompatAnthropicReasoningEffortPreservesMaxOnlyForGPT56(t *testing.T) {
+func TestOpenAICompatAnthropicReasoningEffortPreservesMaxExceptLegacy(t *testing.T) {
 	requestWithMax := &apicompat.AnthropicRequest{OutputConfig: &apicompat.AnthropicOutputConfig{Effort: "max"}}
 	requestWithHigh := &apicompat.AnthropicRequest{OutputConfig: &apicompat.AnthropicOutputConfig{Effort: "high"}}
 
@@ -135,6 +135,8 @@ func TestOpenAICompatAnthropicReasoningEffortPreservesMaxOnlyForGPT56(t *testing
 		converted string
 		want      string
 	}{
+		{name: "custom model keeps max", request: requestWithMax, model: "vendor/custom", converted: "xhigh", want: "max"},
+		{name: "disabled thinking wins", request: requestWithMax, model: "vendor/custom", converted: "none", want: "none"},
 		{name: "GPT-5.6 Sol keeps max", request: requestWithMax, model: "gpt-5.6-sol", converted: "xhigh", want: "max"},
 		{name: "GPT-5.6 Terra keeps max", request: requestWithMax, model: "gpt-5.6-terra", converted: "xhigh", want: "max"},
 		{name: "GPT-5.4 keeps converted xhigh", request: requestWithMax, model: "gpt-5.4", converted: "xhigh", want: "xhigh"},

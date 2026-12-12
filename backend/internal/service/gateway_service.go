@@ -4651,6 +4651,17 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		return nil, fmt.Errorf("parse request: empty request")
 	}
 
+	if reasoningEffortGroup(ctx) != nil {
+		adjusted, err := applyAnthropicBridgeGroupEffort(ctx, c, account, parsed.Body, "", false, true)
+		if err != nil {
+			return nil, err
+		}
+		// Keep the original body for retries against other mapped accounts.
+		request := *parsed
+		request.Body = adjusted
+		parsed = &request
+	}
+
 	// Web Search 模拟：纯 web_search 请求时，直接调用搜索 API 构造响应
 	if account != nil && s.shouldEmulateWebSearch(ctx, account, parsed.GroupID, parsed.Body) {
 		return s.handleWebSearchEmulation(ctx, c, account, parsed)

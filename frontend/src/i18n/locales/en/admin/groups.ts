@@ -60,6 +60,13 @@ export default {
         exclusive: 'Exclusive Group',
         hideDashboardGroupStatus: 'Hide from dashboard group status',
         hideDashboardGroupStatusHint: 'Only affects the group status list on the right side of the dashboard. Probes and API key creation and use are unchanged.',
+        maxReasoningEffort: 'Max reasoning effort',
+        maxReasoningEffortUnlimited: 'Unlimited (follow request)',
+        maxReasoningEffortHint: 'Limits only explicit OpenAI reasoning effort. In Composite groups, this applies only to requests routed to OpenAI.',
+        maxReasoningEffortOverLimit: 'When the limit is exceeded',
+        maxReasoningEffortOverLimitDowngrade: 'Downgrade to the limit',
+        maxReasoningEffortOverLimitDeny: 'Deny the request',
+        maxReasoningEffortOverLimitHint: 'Set a limit to choose whether to lower the requested effort or reject the request.',
         rpmLimit: 'Requests Per Minute (RPM)',
         rpmLimitPlaceholder: '0 = unlimited',
         rpmLimitHint: 'Max requests per minute for each user in this group; 0 = unlimited. Once set, it takes over per-user rate limiting in this group (overrides the user-level rpm_limit fallback).'

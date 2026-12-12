@@ -93,6 +93,58 @@ describe('BulkEditAccountModal', () => {
     } as any)
   })
 
+  const tierEdit = '#bulk-edit-openai-ignore-default-service-tier-downgrade-enabled'
+  const tierToggle = '[data-testid="bulk-edit-openai-ignore-default-service-tier-downgrade-toggle"]'
+
+  it.each([true, false])('bulk edits the billing flag independently for OpenAI API keys: %s', async (enabled) => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'] })
+    expect(wrapper.find(tierEdit).exists()).toBe(false)
+    await wrapper.setProps({ selectedTypes: ['apikey'] })
+    expect(wrapper.get(tierToggle).attributes('disabled')).toBeDefined()
+    await wrapper.get(tierEdit).setValue(true)
+    if (enabled) await wrapper.get(tierToggle).trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_ignore_default_service_tier_downgrade: enabled }
+    })
+    wrapper.unmount()
+  })
+
+  it('resets billing when overriding the relay, reopening or opting out of a filtered bulk edit', async () => {
+    const filters = { platform: 'openai', type: 'apikey' }
+    const wrapper = mountModal({
+      accountIds: [],
+      target: { mode: 'filtered', previewCount: 5, filters, selectedPlatforms: ['openai'], selectedTypes: ['apikey'] }
+    })
+    await wrapper.get(tierEdit).setValue(true)
+    await wrapper.get(tierToggle).trigger('click')
+    await wrapper.get('#bulk-edit-base-url-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-base-url').setValue('https://api.openai.com/v1')
+    expect(wrapper.get(tierToggle).attributes('disabled')).toBeDefined()
+    await wrapper.get('#bulk-edit-base-url').setValue('https://relay.example/v1')
+    expect(wrapper.get(tierToggle).attributes('aria-checked')).toBe('false')
+    await wrapper.get(tierToggle).trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith({
+      filters, credentials: { base_url: 'https://relay.example/v1' },
+      extra: { openai_ignore_default_service_tier_downgrade: true }
+    })
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    expect(wrapper.get<HTMLInputElement>(tierEdit).element.checked).toBe(false)
+    expect(wrapper.get(tierToggle).attributes('aria-checked')).toBe('false')
+    await wrapper.get(tierEdit).setValue(true)
+    await wrapper.get(tierToggle).trigger('click')
+    await wrapper.get(tierEdit).setValue(false)
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith({ filters, status: 'active' })
+    wrapper.unmount()
+  })
+
   it('批量修改倍率时提示自动同步账号需要先关闭同步', async () => {
     const wrapper = mountModal()
 

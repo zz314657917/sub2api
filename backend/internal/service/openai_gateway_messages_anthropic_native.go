@@ -40,6 +40,10 @@ func (s *OpenAIGatewayService) forwardAnthropicViaNativeAnthropicEndpoint(
 	defaultMappedModel string,
 ) (*OpenAIForwardResult, error) {
 	startTime := time.Now()
+	body, effortErr := applyAnthropicBridgeGroupEffort(ctx, c, account, body, defaultMappedModel, true, true)
+	if effortErr != nil {
+		return nil, effortErr
+	}
 
 	originalModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	if originalModel == "" {

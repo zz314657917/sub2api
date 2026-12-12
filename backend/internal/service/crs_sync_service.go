@@ -143,6 +143,7 @@ type crsOpenAIResponsesAccount struct {
 	Status      string         `json:"status"`
 	Proxy       *crsProxy      `json:"proxy"`
 	Credentials map[string]any `json:"credentials"`
+	Extra       map[string]any `json:"extra"`
 }
 
 type crsOpenAIOAuthAccount struct {
@@ -607,10 +608,10 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 			credentials = mergeMap(existing.Credentials, credentials)
 		}
 		reconcileCRSUpstreamBillingProbeExtra(existing, PlatformOpenAI, AccountTypeOAuth, credentials, extra)
-		extra, err = mergeCRSOpenAILongContextBillingExtra(existing, extra)
+		extra, err = mergeCRSOpenAIExtra(AccountTypeOAuth, existing, credentials, extra, false)
 		if err != nil {
 			item.Action = "failed"
-			item.Error = "invalid long-context billing setting: " + err.Error()
+			item.Error = "invalid OpenAI billing setting: " + err.Error()
 			result.Failed++
 			result.Items = append(result.Items, item)
 			continue
@@ -746,11 +747,15 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 			extra = mergeMap(existing.Extra, extra)
 			credentials = mergeMap(existing.Credentials, credentials)
 		}
+		tier, explicitTier := src.Extra[OpenAIIgnoreDefaultServiceTierDowngradeExtraKey]
+		if explicitTier {
+			extra[OpenAIIgnoreDefaultServiceTierDowngradeExtraKey] = tier
+		}
 		reconcileCRSUpstreamBillingProbeExtra(existing, PlatformOpenAI, AccountTypeAPIKey, credentials, extra)
-		extra, err = mergeCRSOpenAILongContextBillingExtra(existing, extra)
+		extra, err = mergeCRSOpenAIExtra(AccountTypeAPIKey, existing, credentials, extra, explicitTier)
 		if err != nil {
 			item.Action = "failed"
-			item.Error = "invalid long-context billing setting: " + err.Error()
+			item.Error = "invalid OpenAI billing setting: " + err.Error()
 			result.Failed++
 			result.Items = append(result.Items, item)
 			continue
@@ -1070,6 +1075,22 @@ func mergeMap(existing map[string]any, updates map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+func mergeCRSOpenAIExtra(accountType string, existing *Account, credentials, updates map[string]any, explicitTier bool) (map[string]any, error) {
+	merged, err := mergeCRSOpenAILongContextBillingExtra(existing, updates)
+	if err != nil {
+		return nil, err
+	}
+	merged, err = normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(PlatformOpenAI, accountType, merged)
+	if err != nil {
+		return nil, err
+	}
+	baseURL, _ := credentials["base_url"].(string)
+	if !isCustomOpenAITierEndpoint(baseURL) || (!explicitTier && existing != nil && existing.GetCredential("base_url") != baseURL) {
+		delete(merged, OpenAIIgnoreDefaultServiceTierDowngradeExtraKey)
+	}
+	return merged, nil
 }
 
 // mergeCRSOpenAILongContextBillingExtra preserves a prior explicit setting on

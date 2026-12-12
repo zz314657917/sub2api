@@ -38,6 +38,10 @@ func (s *GatewayService) ForwardAsResponses(
 	beginUpstreamResponseModelObservation(c)
 	startTime := time.Now()
 
+	body, effortErr := applyAnthropicBridgeGroupEffort(ctx, c, account, body, "", false, false)
+	if effortErr != nil {
+		return nil, effortErr
+	}
 	// 1. Parse Responses request
 	var responsesReq apicompat.ResponsesRequest
 	if err := json.Unmarshal(body, &responsesReq); err != nil {

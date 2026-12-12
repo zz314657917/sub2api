@@ -13,7 +13,7 @@ func TestAPIKeyService_RejectsLegacySnapshotsAndAcceptsCurrentScopedSnapshot(t *
 	groupID := int64(9)
 	snapshot := &APIKeyAuthSnapshot{GroupID: &groupID, OpenAIFastPolicy: "filter",
 		Group: &APIKeyAuthGroupSnapshot{ID: groupID, ForceOpenAIUltrafast: true}}
-	for _, version := range []int{22, 23} {
+	for _, version := range []int{22, 23, 24} {
 		snapshot.Version = version
 		key, hit, err := svc.applyAuthCacheEntry("local", &APIKeyAuthCacheEntry{Snapshot: snapshot})
 		require.NoError(t, err)
@@ -122,6 +122,29 @@ func TestAPIKeyService_PinnedSnapshotRoundTripAndRouteStaysOnBoundGroup(t *testi
 	if got := svc.ResolveForModelRequest(nil, roundTrip, "/v1/responses", "", "gpt-5", false); got != nil {
 		t.Fatalf("pinned key must reject a model route that would require another platform: %#v", got)
 	}
+}
+
+func TestAPIKeyService_GroupReasoningEffortSnapshot(t *testing.T) {
+	svc := &APIKeyService{}
+	key := &APIKey{
+		ID: 1, User: &User{ID: 2},
+		Group: &Group{ID: 7, Platform: PlatformOpenAI, MaxReasoningEffort: "high", MaxReasoningEffortOverLimit: "deny"},
+		MultiGroupRouteGroups: []*Group{
+			{ID: 8, Platform: PlatformComposite, MaxReasoningEffort: "low", MaxReasoningEffortOverLimit: "downgrade"},
+		},
+	}
+	wire, err := json.Marshal(svc.snapshotFromAPIKey(nil, key))
+	require.NoError(t, err)
+	var snapshot APIKeyAuthSnapshot
+	require.NoError(t, json.Unmarshal(wire, &snapshot))
+	restored, hit, err := svc.applyAuthCacheEntry("test", &APIKeyAuthCacheEntry{Snapshot: &snapshot})
+	require.NoError(t, err)
+	require.True(t, hit)
+	require.Equal(t, "high", restored.Group.MaxReasoningEffort)
+	require.Equal(t, "deny", restored.Group.MaxReasoningEffortOverLimit)
+	require.Len(t, restored.MultiGroupRouteGroups, 1)
+	require.Equal(t, "low", restored.MultiGroupRouteGroups[0].MaxReasoningEffort)
+	require.Equal(t, "downgrade", restored.MultiGroupRouteGroups[0].MaxReasoningEffortOverLimit)
 }
 
 func TestAPIKeyService_SnapshotRoundTripPreservesLongContextPricingEnabled(t *testing.T) {

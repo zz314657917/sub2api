@@ -22,6 +22,9 @@ func TestDefaultModelsIncludeGPT6Astra(t *testing.T) {
 	if !containsModelID(DefaultModelIDs(), "gpt-6-astra") {
 		t.Fatal("DefaultModels missing gpt-6-astra")
 	}
+	if !containsModelID(DefaultModelIDs(), "gpt-6.3-astra") {
+		t.Fatal("DefaultModels missing gpt-6.3-astra")
+	}
 	if !containsModelID(DefaultModelIDs(), "gpt-6") {
 		t.Fatal("DefaultModels missing gpt-6")
 	}
@@ -57,6 +60,33 @@ func TestDefaultModelsIncludeGPTImage25(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("DefaultModels does not contain %q", want)
+		}
+	}
+}
+
+func TestGPT63AstraModelIdentityAndEffort(t *testing.T) {
+	prompt := CodexBaseInstructionsForModel("gpt-6.3-astra")
+	if prompt == "" || prompt == CodexBaseInstructionsForModel("gpt-6-astra") || prompt != CodexBaseInstructionsForModel("OpenAI/GPT-6.3-ASTRA-max") {
+		t.Fatal("GPT-6.3 Astra must use its own descriptor instructions for all spellings")
+	}
+	for _, model := range []string{"gpt-6.3-astra", "gpt-6.3-astra-2026-12-11", "openai/gpt_6.3_astra-max", "gpt-6.3-astra-openai-compact"} {
+		if GPT63ModelID(model) != "gpt-6.3-astra" {
+			t.Errorf("GPT63ModelID(%q) = %q", model, GPT63ModelID(model))
+		}
+	}
+	for _, model := range []string{"gpt-6.3-astra-ultra", "gpt-6.3-astra-persistent", "gpt-6.3-astra-preview"} {
+		if GPT63ModelID(model) != "" {
+			t.Errorf("GPT63ModelID(%q) unexpectedly matched", model)
+		}
+	}
+	for _, effort := range []string{"low", "medium", "high", "xhigh", "max"} {
+		if err := ValidateGPT63ReasoningEffort("gpt-6.3-astra", effort); err != nil {
+			t.Errorf("effort %q rejected: %v", effort, err)
+		}
+	}
+	for _, effort := range []string{"none", "minimal"} {
+		if err := ValidateGPT63ReasoningEffort("gpt-6.3-astra", effort); err == nil {
+			t.Errorf("effort %q unexpectedly accepted", effort)
 		}
 	}
 }

@@ -746,7 +746,14 @@ export interface Group {
   updated_at: string
 }
 
-export interface AdminGroup extends Group {
+export type AdminGroupPlatform = GroupPlatform | 'composite'
+
+export interface GroupReasoningEffortPolicy {
+  max_reasoning_effort?: '' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  max_reasoning_effort_over_limit?: 'downgrade' | 'deny'
+}
+
+export interface AdminGroup extends Group, GroupReasoningEffortPolicy {
   hide_from_dashboard_group_status?: boolean
   // Older group responses omit this flag; forms default to false.
   force_openai_fast?: boolean
@@ -877,12 +884,12 @@ export interface UpdateApiKeyRequest {
   reset_rate_limit_usage?: boolean
 }
 
-export interface CreateGroupRequest {
+export interface CreateGroupRequest extends GroupReasoningEffortPolicy {
   force_openai_fast?: boolean
   force_openai_ultrafast?: boolean
   name: string
   description?: string | null
-  platform?: GroupPlatform
+  platform?: AdminGroupPlatform
   rate_multiplier?: number
   is_exclusive?: boolean
   hide_from_dashboard_group_status?: boolean
@@ -924,12 +931,12 @@ export interface CreateGroupRequest {
   copy_accounts_from_group_ids?: number[]
 }
 
-export interface UpdateGroupRequest {
+export interface UpdateGroupRequest extends GroupReasoningEffortPolicy {
   force_openai_fast?: boolean
   force_openai_ultrafast?: boolean
   name?: string
   description?: string | null
-  platform?: GroupPlatform
+  platform?: AdminGroupPlatform
   rate_multiplier?: number
   is_exclusive?: boolean
   hide_from_dashboard_group_status?: boolean
@@ -1182,6 +1189,7 @@ export interface UpstreamBillingProbeResult {
 
 export interface Account {
   id: number
+  parent_account_id?: number | null
   name: string
   notes?: string | null
   platform: AccountPlatform
@@ -1195,6 +1203,20 @@ export interface Account {
   // Extra fields including Codex usage, OpenAI compact capability, and model-level rate limits.
   extra?: (CodexUsageSnapshot & OpenAICompactState & {
     supported_capabilities?: AccountCapability[]
+    openai_ignore_default_service_tier_downgrade?: boolean
+    auto_reset_credit_enabled?: boolean
+    auto_reset_credit_5h_disabled?: boolean
+    auto_reset_credit_7d_disabled?: boolean
+    auto_reset_credit_5h_threshold?: number
+    auto_reset_credit_7d_threshold?: number
+    codex_auto_reset_credit_state?: {
+      status?: 'checking' | 'available' | 'resetting' | 'success' | 'no_credit' | 'failed'
+      trigger_window?: string
+      available_count?: number
+      checked_at?: string
+      last_result_at?: string
+      error_code?: string
+    }
     model_rate_limits?: Record<string, { rate_limited_at: string; rate_limit_reset_at: string }>
     antigravity_credits_overages?: Record<string, { activated_at: string; active_until: string }>
     upstream_billing_probe_enabled?: boolean

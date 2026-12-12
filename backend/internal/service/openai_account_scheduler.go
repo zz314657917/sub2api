@@ -271,6 +271,7 @@ func (s *defaultOpenAIAccountScheduler) Select(
 	ctx context.Context,
 	req OpenAIAccountScheduleRequest,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+	ctx = withOpenAISchedulingModel(ctx, req.RequestedModel, req.RequireCompact)
 	ctx = withOpenAIImageSizeStickyAccount(ctx, req.StickyAccountID)
 	decision := OpenAIAccountScheduleDecision{}
 	start := time.Now()
@@ -1315,6 +1316,7 @@ func (s *OpenAIGatewayService) selectAccountWithScheduler(
 	requireCompact bool,
 	platform string,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+	ctx = withOpenAISchedulingModel(ctx, requestedModel, requireCompact)
 	if pinnedID, ok := pinnedAccountIDFromContext(ctx); ok {
 		selection, err := s.selectPinnedOpenAIAccount(ctx, pinnedID, groupID, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requiredAccountCapability, requireCompact, platform)
 		decision := OpenAIAccountScheduleDecision{Layer: "pinned", SelectedAccountID: pinnedID}

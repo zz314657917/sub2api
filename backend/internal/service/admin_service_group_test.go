@@ -159,6 +159,72 @@ func TestAdminService_ListGroups_PassesSortParams(t *testing.T) {
 	}, repo.listWithFiltersParams)
 }
 
+func TestAdminService_GroupReasoningEffort(t *testing.T) {
+	for _, platform := range []string{PlatformOpenAI, PlatformComposite} {
+		t.Run(platform, func(t *testing.T) {
+			repo := &groupRepoStubForAdmin{}
+			invalidator := &authCacheInvalidatorStub{}
+			svc := &adminServiceImpl{groupRepo: repo, authCacheInvalidator: invalidator}
+			ctx := context.Background()
+			input := &CreateGroupInput{Platform: platform, RateMultiplier: 1, ModelMatchPatterns: []string{"*"}}
+			group, err := svc.CreateGroup(ctx, input)
+			require.NoError(t, err)
+			require.Empty(t, group.MaxReasoningEffort)
+			require.Equal(t, "downgrade", group.MaxReasoningEffortOverLimit)
+
+			input.MaxReasoningEffort, input.MaxReasoningEffortOverLimit = " Extra-High ", " DENY "
+			group, err = svc.CreateGroup(ctx, input)
+			require.NoError(t, err)
+			require.Equal(t, "xhigh", repo.created.MaxReasoningEffort)
+			require.Equal(t, "deny", repo.created.MaxReasoningEffortOverLimit)
+			group.ID = 7
+			repo.getByID = group
+			update := func(patch UpdateGroupInput, effort, action string) {
+				t.Helper()
+				updated, err := svc.UpdateGroup(ctx, 7, &patch)
+				require.NoError(t, err)
+				require.Equal(t, effort, updated.MaxReasoningEffort)
+				require.Equal(t, action, updated.MaxReasoningEffortOverLimit)
+				repo.getByID = updated
+			}
+			update(UpdateGroupInput{}, "xhigh", "deny")
+			update(UpdateGroupInput{MaxReasoningEffort: ptrString("max")}, "max", "deny")
+			update(UpdateGroupInput{MaxReasoningEffortOverLimit: ptrString("")}, "max", "downgrade")
+			update(UpdateGroupInput{MaxReasoningEffort: ptrString("")}, "", "downgrade")
+			update(UpdateGroupInput{MaxReasoningEffort: ptrString("minimal"), MaxReasoningEffortOverLimit: ptrString("deny")}, "minimal", "deny")
+			update(UpdateGroupInput{Platform: PlatformGemini}, "", "downgrade")
+			require.Equal(t, []int64{7, 7, 7, 7, 7, 7}, invalidator.groupIDs)
+		})
+	}
+}
+
+func TestAdminService_GroupReasoningEffortInvalid(t *testing.T) {
+	for _, tc := range []struct{ platform, effort, action, reason string }{
+		{PlatformOpenAI, "none", "", "INVALID_MAX_REASONING_EFFORT"},
+		{PlatformComposite, "medium", "drop", "INVALID_MAX_REASONING_EFFORT_OVER_LIMIT"},
+		{PlatformAnthropic, "high", "", "INVALID_MAX_REASONING_EFFORT"},
+		{PlatformGemini, "", "deny", "INVALID_MAX_REASONING_EFFORT_OVER_LIMIT"},
+	} {
+		t.Run(tc.platform, func(t *testing.T) {
+			repo := &groupRepoStubForAdmin{getByID: &Group{ID: 7, Platform: tc.platform}}
+			svc := &adminServiceImpl{groupRepo: repo}
+			_, err := svc.CreateGroup(context.Background(), &CreateGroupInput{
+				Platform: tc.platform, RateMultiplier: 1, ModelMatchPatterns: []string{"*"},
+				MaxReasoningEffort: tc.effort, MaxReasoningEffortOverLimit: tc.action,
+			})
+			require.Equal(t, 400, infraerrors.Code(err))
+			require.Equal(t, tc.reason, infraerrors.Reason(err))
+			require.Nil(t, repo.created)
+			_, err = svc.UpdateGroup(context.Background(), 7, &UpdateGroupInput{
+				MaxReasoningEffort: &tc.effort, MaxReasoningEffortOverLimit: &tc.action,
+			})
+			require.Equal(t, 400, infraerrors.Code(err))
+			require.Equal(t, tc.reason, infraerrors.Reason(err))
+			require.Nil(t, repo.updated)
+		})
+	}
+}
+
 // TestAdminService_CreateGroup_WithImagePricing 测试创建分组时 ImagePrice 字段正确传递
 func TestAdminService_CreateGroup_WithImagePricing(t *testing.T) {
 	repo := &groupRepoStubForAdmin{}

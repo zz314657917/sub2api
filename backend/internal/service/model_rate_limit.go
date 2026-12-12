@@ -88,6 +88,18 @@ func (a *Account) modelRateLimitKeysForRequest(ctx context.Context, requestedMod
 		return antigravityModelRateLimitKeys(a, modelKey)
 	}
 	keys := []string{modelKey}
+	if a.Platform == PlatformOpenAI {
+		// Responses records cooldowns under the wire model. Keep legacy mapped keys too.
+		if limits, _ := a.Extra[modelRateLimitsKey].(map[string]any); len(limits) > 0 {
+			model, compact := requestedModel, false
+			if forward, ok := openAIForwardModelFromContext(ctx); ok {
+				model, compact = forward.model, forward.useCompactModelMapping
+			}
+			if actual := resolveOpenAIAccountUpstreamModelForRequest(a, model, compact); actual != "" && actual != modelKey {
+				keys = append(keys, actual)
+			}
+		}
+	}
 	if a.Platform == PlatformAnthropic && isAnthropicFableModel(modelKey) && modelKey != anthropicFableRateLimitKey {
 		keys = append(keys, anthropicFableRateLimitKey)
 	}

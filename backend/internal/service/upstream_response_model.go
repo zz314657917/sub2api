@@ -15,6 +15,10 @@ const (
 type upstreamResponseModelObserver struct {
 	first, terminal string
 	conflict        bool
+
+	firstTier         string
+	firstTierConflict bool
+	terminalTier      string
 }
 
 func (o *upstreamResponseModelObserver) Observe(model string, terminal bool) {
@@ -45,8 +49,57 @@ func normalizeObservedUpstreamResponseModel(model string) string {
 	return model
 }
 func (o *upstreamResponseModelObserver) ObserveOpenAI(payload []byte, eventType string) {
-	o.Observe(firstValidTrimmedGJSONModel(payload, "response.model", "model"), isUpstreamResponseModelTerminalEvent(eventType))
+	model := firstValidTrimmedGJSONModel(payload, "response.model", "model")
+	terminal := isUpstreamResponseModelTerminalEvent(eventType)
+	o.Observe(model, terminal)
+	// Nonterminal Responses events echo the request. Untyped Chat chunks
+	// are usable only when their declarations agree.
+	if model == "" || (!terminal && strings.TrimSpace(eventType) != "") {
+		return
+	}
+	tier := firstValidTrimmedGJSONModel(payload, "response.service_tier", "service_tier")
+	o.ObserveServiceTier(normalizeObservedOpenAIServiceTier(tier), terminal)
 }
+
+func normalizeObservedOpenAIServiceTier(raw string) string {
+	switch tier := normalizeBillingServiceTier(raw); tier {
+	case "priority", "fast":
+		return OpenAIFastTierPriority
+	case "default", "flex", "scale":
+		return tier
+	default:
+		return ""
+	}
+}
+
+func (o *upstreamResponseModelObserver) ObserveServiceTier(tier string, terminal bool) {
+	if o == nil || tier == "" {
+		return
+	}
+	switch {
+	case terminal:
+		o.terminalTier = tier
+	case o.firstTier == "":
+		o.firstTier = tier
+	case o.firstTier != tier:
+		o.firstTierConflict = true
+	}
+}
+
+func (o *upstreamResponseModelObserver) ServiceTier() string {
+	if o == nil {
+		return ""
+	}
+	if o.terminalTier != "" || o.firstTierConflict {
+		return o.terminalTier
+	}
+	return o.firstTier
+}
+
+func observedUpstreamResponseServiceTier(c *gin.Context) string {
+	return upstreamResponseModelObserverFromContext(c).ServiceTier()
+}
+
 func (o *upstreamResponseModelObserver) ObserveAnthropic(payload []byte) {
 	o.Observe(firstValidTrimmedGJSONModel(payload, "message.model", "model"), false)
 }

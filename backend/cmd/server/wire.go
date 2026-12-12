@@ -54,6 +54,8 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		provideServiceBuildInfo,
 
 		service.NewGlobalAIOPCV2Poller,
+		repository.NewLeaderLockCache,
+		service.ProvideOpenAIQuotaAutoResetService,
 		// Cleanup function provider
 		provideCleanup,
 
@@ -116,8 +118,10 @@ func provideCleanup(
 	billingSettlement *service.UsageBillingSettlementService,
 	geminiCachedContent *service.GeminiCachedContentService,
 	v2Poller *service.GlobalAIOPCV2Poller,
+	openAIAutoReset *service.OpenAIQuotaAutoResetService,
 ) func() {
 	return func() {
+		openAIAutoReset.Stop()
 		v2Poller.Stop()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

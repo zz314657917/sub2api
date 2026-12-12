@@ -2861,6 +2861,27 @@
         </div>
       </div>
 
+      <div v-if="form.platform === 'openai' && accountCategory === 'apikey'" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <label class="input-label mb-0" id="create-tier-downgrade-label">{{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngrade') }}</label>
+            <p class="input-hint">{{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeDesc') }}</p>
+          </div>
+          <Toggle
+            v-model="ignoreDefaultTierDowngrade"
+            :disabled="!isCustomOpenAIBaseUrl(apiKeyBaseUrl)"
+            class="disabled:cursor-not-allowed disabled:opacity-50"
+            aria-labelledby="create-tier-downgrade-label"
+            data-testid="openai-ignore-default-service-tier-downgrade-toggle"
+          />
+        </div>
+        <p
+          v-if="isCustomOpenAIBaseUrl(apiKeyBaseUrl) && !ignoreDefaultTierDowngrade"
+          class="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
+          data-testid="openai-ignore-default-service-tier-downgrade-custom-base-url-hint"
+        >{{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeCustomBaseUrlHint') }}</p>
+      </div>
+
       <div v-if="form.platform === 'openai' && accountCategory === 'oauth-based'" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="flex items-center justify-between gap-4">
           <div class="min-w-0">
@@ -3591,6 +3612,7 @@ import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.
 import AccountCapabilitySelector from '@/components/account/AccountCapabilitySelector.vue'
 import OpenAIImageSizeTiersField from './OpenAIImageSizeTiersField.vue'
 import { writeOpenAIImageSizeTiers, type OpenAIImageSizeTier } from './openaiImageSizeTiers'
+import { isCustomOpenAIBaseUrl, OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY } from './openaiServiceTierBilling'
 import AccountTimeAvailabilityWindow from '@/components/account/AccountTimeAvailabilityWindow.vue'
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import ShareDisplayCard from '@/components/account/ShareDisplayCard.vue'
@@ -3874,6 +3896,10 @@ const openaiPassthroughEnabled = ref(false)
 const openaiPassthroughModelFilterEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([])
 const openAILongContextBillingEnabled = ref(false)
+const ignoreDefaultTierDowngrade = ref(false)
+watch(apiKeyBaseUrl, () => {
+  ignoreDefaultTierDowngrade.value = false
+}, { flush: 'sync' })
 const globalAIOPCV2Enabled = ref(false)
 const openAILongContextBillingTouched = ref(false)
 const openAICompactMode = ref<OpenAICompactMode>('auto')
@@ -4364,6 +4390,9 @@ watch(
     if (platform === 'openai' && category !== 'oauth-based') {
       codexCLIOnlyEnabled.value = false
     }
+    if (platform !== 'openai' || category !== 'apikey') {
+      ignoreDefaultTierDowngrade.value = false
+    }
     if (platform !== 'anthropic' || category !== 'apikey') {
       anthropicPassthroughEnabled.value = false
       anthropicAPIKeyAuthScheme.value = 'x_api_key'
@@ -4768,6 +4797,7 @@ const resetForm = () => {
   openaiPassthroughEnabled.value = false
   openaiPassthroughModelFilterEnabled.value = false
   openAILongContextBillingEnabled.value = false
+  ignoreDefaultTierDowngrade.value = false
   globalAIOPCV2Enabled.value = false
   openAILongContextBillingTouched.value = false
   codexFingerprintMode.value = 'off'
@@ -4840,6 +4870,11 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
   const extra: Record<string, unknown> = { ...(base || {}) }
   writeOpenAIImageSizeTiers(extra, openAIImageSizeTiers.value)
   extra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
+  if (accountCategory.value === 'apikey' && ignoreDefaultTierDowngrade.value && isCustomOpenAIBaseUrl(apiKeyBaseUrl.value)) {
+    extra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] = true
+  } else {
+    delete extra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY]
+  }
   if (accountCategory.value === 'oauth-based') {
     extra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value
     extra.openai_oauth_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value)
