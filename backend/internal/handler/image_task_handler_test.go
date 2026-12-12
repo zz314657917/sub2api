@@ -184,7 +184,7 @@ func TestFeature20261108ImageSizeAsyncActualExecution(t *testing.T) {
 						return err == nil && task.Status == status
 					}, time.Second, 10*time.Millisecond)
 					if !supported {
-						require.Contains(t, string(task.Error), "2K tier")
+						require.Contains(t, string(task.Error), "2K 档")
 						require.Empty(t, up.ids)
 					} else {
 						require.Equal(t, []int64{1}, up.ids)

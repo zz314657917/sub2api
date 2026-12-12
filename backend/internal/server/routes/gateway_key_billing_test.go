@@ -169,7 +169,7 @@ func TestGatewayRoutesKeyBillingInfoEndToEnd(t *testing.T) {
 			"type": "error",
 			"error": {
 				"type": "not_found_error",
-				"message": "Billing information is not supported in simple mode"
+				"message": "简易模式不支持查询计费信息，请联系管理员"
 			}
 		}`, w.Body.String())
 		require.Zero(t, rateRepo.lookupCalls)
@@ -230,7 +230,7 @@ func TestGatewayRoutesKeyBillingInfoRejectsMultiGroupRateAmbiguityDeterministica
 			"type": "error",
 			"error": {
 				"type": "conflict_error",
-				"message": "Billing information is unavailable for API keys with multiple routing groups"
+				"message": "该密钥关联多个分组，请使用单分组密钥查询计费信息"
 			}
 		}`, w.Body.String())
 	}

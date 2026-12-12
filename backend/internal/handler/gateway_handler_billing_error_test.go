@@ -1,12 +1,44 @@
 package handler
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestBillingResponseOnlyBalanceHasPurchaseLink(t *testing.T) {
+	for _, tc := range []struct {
+		err error
+		status int
+		want string
+	}{
+		{service.ErrInsufficientBalance, 403, "账户余额不足，充值请前往：https://ai.3zapi.com/purchase"},
+		{service.ErrBillingServiceUnavailable, 503, "计费服务暂不可用"},
+		{service.ErrSubscriptionInvalid, 403, "订阅无效"},
+		{service.ErrDailyLimitExceeded, 403, "订阅每日额度"},
+		{service.ErrAPIKeyQuotaExhausted, 403, "密钥额度"},
+		{service.ErrGroupRPMExceeded, 429, "分组每分钟请求数"},
+		{errors.New("insufficient account balance"), 403, "计费校验失败"},
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		status, code, message, _ := billingErrorDetails(fmt.Errorf("internal: %w", tc.err))
+		new(OpenAIGatewayHandler).errorResponse(c, status, code, message)
+		require.Equal(t, tc.status, w.Code)
+		require.Contains(t, w.Body.String(), tc.want)
+		require.NotContains(t, w.Body.String(), "internal")
+		if tc.err != service.ErrInsufficientBalance {
+			require.NotContains(t, w.Body.String(), "充值")
+			require.NotContains(t, w.Body.String(), "/purchase")
+		}
+	}
+}
 
 func TestBillingErrorDetails_MapsGroupRPMExceededToTooManyRequests(t *testing.T) {
 	status, code, msg, retryAfter := billingErrorDetails(service.ErrGroupRPMExceeded)
@@ -69,5 +101,5 @@ func TestBillingErrorDetails_InsufficientBalanceIncludesRechargeURL(t *testing.T
 	status, code, msg, _ := billingErrorDetails(service.ErrInsufficientBalance)
 	require.Equal(t, http.StatusForbidden, status)
 	require.Equal(t, "billing_error", code)
-	require.Equal(t, "账户余额不足，充值请前往：https://ai.3zapi.com", msg)
+	require.Equal(t, "账户余额不足，充值请前往：https://ai.3zapi.com/purchase", msg)
 }

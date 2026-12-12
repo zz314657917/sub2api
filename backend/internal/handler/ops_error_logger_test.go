@@ -17,6 +17,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOpsLocalizedGatewayErrors(t *testing.T) {
+	repo := &contentModerationHandlerSettingRepo{values: map[string]string{
+		service.SettingKeyOpsAdvancedSettings: `{"ignore_context_canceled":true,"ignore_invalid_api_key_errors":true,"ignore_no_available_accounts":true,"ignore_insufficient_balance_errors":true}`,
+	}}
+	ops := service.NewOpsService(nil, repo, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	for _, msg := range []string{middleware2.InsufficientBalanceMessage, "Insufficient account balance", middleware2.InvalidAPIKeyMessage, "Invalid API key", "缺少 API 密钥", noAccountMessage, "No available accounts", "请求已取消", "context canceled"} {
+		require.True(t, shouldSkipOpsErrorLog(context.Background(), ops, msg, "", ""), msg)
+		require.True(t, shouldSkipOpsErrorLog(context.Background(), ops, "", msg, ""), msg)
+	}
+	require.False(t, shouldSkipOpsErrorLog(context.Background(), ops, middleware2.APIKeyQuotaMessage, "", ""))
+	require.Equal(t, "auth", classifyOpsPhase("api_error", middleware2.InvalidAPIKeyMessage, "401"))
+	require.Equal(t, "request", classifyOpsPhase("api_error", middleware2.InsufficientBalanceMessage, "403"))
+	require.Equal(t, "routing", classifyOpsPhase("api_error", noAccountMessage, ""))
+	require.Equal(t, "request", classifyOpsPhase("rate_limit_error", queueFullMessage, ""))
+	require.Equal(t, "upstream", classifyOpsPhase("rate_limit_error", upstreamRateMessage, ""))
+}
+
 func resetOpsErrorLoggerStateForTest(t *testing.T) {
 	t.Helper()
 

@@ -267,7 +267,7 @@ func TestOpenAIPreOutputRetryInvalidTargetNoFreeSwitch(t *testing.T) {
 	}
 	rec := f.run(t, context.Background())
 	require.Equal(t, []int64{1}, f.up.ids)
-	require.Contains(t, rec.Body.String(), "Upstream")
+	require.Contains(t, rec.Body.String(), "上游服务暂不可用")
 }
 
 func TestOpenAIPreOutputRetryPoolDispatch(t *testing.T) {

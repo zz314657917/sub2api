@@ -357,7 +357,7 @@ func TestAPIKeyAuthCafeManagedKeyWithoutPinFailsClosed(t *testing.T) {
 	router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusForbidden, w.Code)
-	requireAPIKeyAuthError(t, w, "CAFE_ACCOUNT_UNAVAILABLE", "the cafe account is temporarily unavailable")
+	requireAPIKeyAuthError(t, w, "CAFE_ACCOUNT_UNAVAILABLE", "网咖账号暂不可用，请稍后重试或联系管理员")
 }
 
 func TestAPIKeyAuthRejectsExclusiveGroupWhenUserNoLongerAllowed(t *testing.T) {
@@ -633,7 +633,7 @@ func TestRequireGroupAssignmentMarksUngroupedKeyBusinessLimited(t *testing.T) {
 	router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusForbidden, w.Code)
-	require.Contains(t, w.Body.String(), "not assigned to any group")
+	require.Contains(t, w.Body.String(), "API 密钥未分配分组，请联系管理员分配分组")
 	require.True(t, markedBusinessLimited)
 	require.Equal(t, service.OpsClientBusinessLimitedReasonAPIKeyGroupUnassigned, businessLimitedReason)
 }
@@ -763,7 +763,7 @@ func TestAPIKeyAuthIPRestrictionDoesNotTrustSpoofedForwardHeaders(t *testing.T) 
 	router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusForbidden, w.Code)
-	requireAPIKeyAuthError(t, w, "ACCESS_DENIED", "Access denied. Your IP is 9.9.9.9")
+	requireAPIKeyAuthError(t, w, "ACCESS_DENIED", "当前 IP（9.9.9.9）无权访问，请检查密钥的 IP 限制")
 	require.True(t, markedBusinessLimited)
 	require.Equal(t, service.OpsClientBusinessLimitedReasonIPRestriction, businessLimitedReason)
 }
@@ -813,7 +813,7 @@ func TestAPIKeyAuthIPRestrictionIncludesClientIPForBlacklistDenial(t *testing.T)
 	router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusForbidden, w.Code)
-	requireAPIKeyAuthError(t, w, "ACCESS_DENIED", "Access denied. Your IP is 9.9.9.9")
+	requireAPIKeyAuthError(t, w, "ACCESS_DENIED", "当前 IP（9.9.9.9）无权访问，请检查密钥的 IP 限制")
 }
 
 func TestAPIKeyAuthIPRestrictionUsesForwardedClientIPWhenProxyTrusted(t *testing.T) {
@@ -862,7 +862,7 @@ func TestAPIKeyAuthIPRestrictionUsesForwardedClientIPWhenProxyTrusted(t *testing
 	router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusForbidden, w.Code)
-	requireAPIKeyAuthError(t, w, "ACCESS_DENIED", "Access denied. Your IP is 1.2.3.4")
+	requireAPIKeyAuthError(t, w, "ACCESS_DENIED", "当前 IP（1.2.3.4）无权访问，请检查密钥的 IP 限制")
 }
 
 func TestAPIKeyAuthIPRestrictionUsesExplicitConfiguredForwardedHeader(t *testing.T) {
@@ -1207,6 +1207,22 @@ func TestShouldCooldownAPIKeyRoute(t *testing.T) {
 			require.Equal(t, tc.want, shouldCooldownAPIKeyRoute(tc.code))
 		})
 	}
+}
+
+func TestResponsesInsufficientBalanceBeforeHandler(t *testing.T) {
+	cfg := &config.Config{RunMode: config.RunModeStandard}
+	repo := &stubApiKeyRepo{getByKey: func(_ context.Context, key string) (*service.APIKey, error) {
+		return &service.APIKey{ID: 1, UserID: 7, Key: key, Status: service.StatusActive,
+			User: &service.User{ID: 7, Status: service.StatusActive, Balance: 0}}, nil
+	}}
+	router := newAuthTestRouter(service.NewAPIKeyService(repo, nil, nil, nil, nil, nil, cfg), nil, cfg)
+	router.POST("/v1/responses", func(*gin.Context) { t.Fatal("余额不足时不应进入处理器") })
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	req.Header.Set("Authorization", "Bearer test-key")
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusForbidden, w.Code)
+	requireAPIKeyAuthError(t, w, "INSUFFICIENT_BALANCE", "账户余额不足，充值请前往：https://ai.3zapi.com/purchase")
 }
 
 func newAuthTestRouter(apiKeyService *service.APIKeyService, subscriptionService *service.SubscriptionService, cfg *config.Config) *gin.Engine {

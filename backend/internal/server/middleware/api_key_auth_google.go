@@ -25,38 +25,38 @@ func APIKeyAuthGoogle(apiKeyService *service.APIKeyService, cfg *config.Config) 
 func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subscriptionService *service.SubscriptionService, cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if v := strings.TrimSpace(c.Query("api_key")); v != "" {
-			abortWithGoogleError(c, 400, "Query parameter api_key is deprecated. Use Authorization header or key instead.")
+			abortWithGoogleError(c, 400, "不再支持查询参数 api_key，请改用 Authorization 请求头或 key 参数")
 			return
 		}
 		apiKeyString := extractAPIKeyForGoogle(c)
 		if apiKeyString == "" {
-			abortWithGoogleError(c, 401, "API key is required")
+			abortWithGoogleError(c, 401, "缺少 API 密钥，请在 x-goog-api-key 请求头中提供密钥")
 			return
 		}
 
 		apiKey, err := apiKeyService.GetByKey(c.Request.Context(), apiKeyString)
 		if err != nil {
 			if errors.Is(err, service.ErrAPIKeyNotFound) {
-				abortWithGoogleError(c, 401, "Invalid API key")
+				abortWithGoogleError(c, 401, InvalidAPIKeyMessage)
 				return
 			}
 			if abortIfAPIKeyLookupClientGone(c) {
 				return
 			}
-			abortWithGoogleError(c, 500, "Failed to validate API key")
+			abortWithGoogleError(c, 500, "暂时无法验证 API 密钥，请稍后重试")
 			return
 		}
 
 		if !apiKey.IsActive() {
-			abortWithGoogleError(c, 401, "API key is disabled")
+			abortWithGoogleError(c, 401, "API 密钥已停用，请启用或更换密钥")
 			return
 		}
 		if apiKey.User == nil {
-			abortWithGoogleError(c, 401, "User associated with API key not found")
+			abortWithGoogleError(c, 401, "找不到 API 密钥对应的账户，请更换密钥或联系管理员")
 			return
 		}
 		if !apiKey.User.IsActive() {
-			abortWithGoogleError(c, 401, "User account is not active")
+			abortWithGoogleError(c, 401, "账户未启用，请联系管理员")
 			return
 		}
 		// Keep Gemini native API-key authentication aligned with the primary
@@ -67,10 +67,10 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			allowed, _ := ip.CheckIPRestrictionWithCompiledRules(clientIP, apiKey.CompiledIPWhitelist, apiKey.CompiledIPBlacklist)
 			if !allowed {
 				if clientIP == "" {
-					clientIP = "unknown"
+					clientIP = "未知"
 				}
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonIPRestriction)
-				abortWithGoogleError(c, 403, fmt.Sprintf("Access denied. Your IP is %s", clientIP))
+				abortWithGoogleError(c, 403, fmt.Sprintf("当前 IP（%s）无权访问，请检查密钥的 IP 限制", clientIP))
 				return
 			}
 		}
@@ -110,7 +110,7 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 				apiKey.Group.ID,
 			)
 			if err != nil {
-				abortWithGoogleError(c, 403, "No active subscription found for this group")
+				abortWithGoogleError(c, 403, noSubscriptionMessage)
 				return
 			}
 
@@ -122,7 +122,7 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 					errors.Is(err, service.ErrMonthlyLimitExceeded) {
 					status = 429
 				}
-				abortWithGoogleError(c, status, err.Error())
+				abortWithGoogleError(c, status, SubscriptionErrorMessage(err))
 				return
 			}
 
@@ -137,7 +137,7 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			}
 		} else if !deferGroupBilling {
 			if apiKey.User.Balance <= 0 {
-				abortWithGoogleError(c, 403, "Insufficient account balance")
+				abortWithGoogleError(c, 403, InsufficientBalanceMessage)
 				return
 			}
 		}

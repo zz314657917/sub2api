@@ -17,13 +17,13 @@ import (
 func (h *OpenAIGatewayHandler) CountTokens(c *gin.Context) {
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
-		h.anthropicErrorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
+		h.anthropicErrorResponse(c, http.StatusUnauthorized, "authentication_error", middleware2.InvalidAPIKeyMessage)
 		return
 	}
 
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
 	if !ok {
-		h.anthropicErrorResponse(c, http.StatusInternalServerError, "api_error", "User context not found")
+		h.anthropicErrorResponse(c, http.StatusInternalServerError, "api_error", userContextMissingMessage)
 		return
 	}
 	reqLog := requestLogger(
@@ -36,7 +36,7 @@ func (h *OpenAIGatewayHandler) CountTokens(c *gin.Context) {
 
 	if !allowOpenAICompatibleMessagesDispatch(apiKey) {
 		h.anthropicErrorResponse(c, http.StatusForbidden, "permission_error",
-			"This group does not allow /v1/messages dispatch")
+			messagesDisabledMessage)
 		return
 	}
 
@@ -50,22 +50,22 @@ func (h *OpenAIGatewayHandler) CountTokens(c *gin.Context) {
 			h.anthropicErrorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", buildBodyTooLargeMessage(maxErr.Limit))
 			return
 		}
-		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body")
+		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", bodyReadErrorMessage)
 		return
 	}
 	if len(body) == 0 {
-		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
+		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", emptyBodyMessage)
 		return
 	}
 
 	parsedReq, body, err := parseAnthropicGatewayRequestBody(body)
 	if err != nil {
 		logRequestBodyParseFailure(reqLog, body, err)
-		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
+		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", invalidBodyMessage)
 		return
 	}
 	if parsedReq.Model == "" {
-		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "model is required")
+		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", missingModelMessage)
 		return
 	}
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -29,7 +30,7 @@ func classifyNoAccountError(
 	fallback := noAccountErrorClassification{
 		Status:  http.StatusServiceUnavailable,
 		ErrType: "api_error",
-		Message: "Service temporarily unavailable",
+		Message: noAccountMessage,
 	}
 
 	routingModel = strings.TrimSpace(routingModel)
@@ -43,7 +44,7 @@ func classifyNoAccountError(
 			return noAccountErrorClassification{
 				Status:        http.StatusNotFound,
 				ErrType:       "model_not_found",
-				Message:       fmt.Sprintf("Model %q is not supported by any configured account in this group", displayModel),
+				Message:       fmt.Sprintf("当前分组不支持模型 %q，请检查模型名称或切换分组", displayModel),
 				ModelNotFound: true,
 			}
 		}
@@ -52,7 +53,7 @@ func classifyNoAccountError(
 		return noAccountErrorClassification{
 			Status:  http.StatusForbidden,
 			ErrType: "CAFE_ACCOUNT_UNAVAILABLE",
-			Message: "the cafe account is temporarily unavailable",
+			Message: middleware2.CafeUnavailableMessage,
 		}
 	}
 	return fallback

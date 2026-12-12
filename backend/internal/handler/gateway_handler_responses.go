@@ -27,13 +27,13 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
-		h.responsesErrorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
+		h.responsesErrorResponse(c, http.StatusUnauthorized, "authentication_error", middleware2.InvalidAPIKeyMessage)
 		return
 	}
 
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
 	if !ok {
-		h.responsesErrorResponse(c, http.StatusInternalServerError, "api_error", "User context not found")
+		h.responsesErrorResponse(c, http.StatusInternalServerError, "api_error", userContextMissingMessage)
 		return
 	}
 	reqLog := requestLogger(
@@ -51,12 +51,12 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			h.responsesErrorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", buildBodyTooLargeMessage(maxErr.Limit))
 			return
 		}
-		h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body")
+		h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", bodyReadErrorMessage)
 		return
 	}
 
 	if len(body) == 0 {
-		h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
+		h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", emptyBodyMessage)
 		return
 	}
 
@@ -65,14 +65,14 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 	// Validate JSON
 	if !gjson.ValidBytes(body) {
 		logRequestBodyParseFailure(reqLog, body, nil)
-		h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
+		h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", invalidBodyMessage)
 		return
 	}
 
 	// Extract model and stream using gjson (like OpenAI handler)
 	modelResult := gjson.GetBytes(body, "model")
 	if !modelResult.Exists() || modelResult.Type != gjson.String || modelResult.String() == "" {
-		h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "model is required")
+		h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", missingModelMessage)
 		return
 	}
 	reqModel := modelResult.String()
@@ -106,7 +106,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 	// Here we just reject at handler level since /v1/responses clients can't be Claude Code.
 	if apiKey.Group != nil && apiKey.Group.ClaudeCodeOnly {
 		h.responsesErrorResponse(c, http.StatusForbidden, "permission_error",
-			"This group is restricted to Claude Code clients (/v1/messages only)")
+			claudeOnlyMessage)
 		return
 	}
 
@@ -131,7 +131,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 	if err != nil {
 		reqLog.Warn("gateway.responses.user_wait_counter_increment_failed", zap.Error(err))
 	} else if !canWait {
-		h.responsesErrorResponse(c, http.StatusTooManyRequests, "rate_limit_error", "Too many pending requests, please retry later")
+		h.responsesErrorResponse(c, http.StatusTooManyRequests, "rate_limit_error", queueFullMessage)
 		return
 	}
 	if err == nil && canWait {
@@ -199,11 +199,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				if !cls.ModelNotFound {
 					markOpsRoutingCapacityLimitedIfNoAvailable(c, err)
 				}
-				message := cls.Message
-				if !cls.ModelNotFound {
-					message = "No available accounts: " + err.Error()
-				}
-				h.responsesErrorResponse(c, cls.Status, cls.ErrType, message)
+				h.responsesErrorResponse(c, cls.Status, cls.ErrType, cls.Message)
 				return
 			}
 			action := fs.HandleSelectionExhausted(c.Request.Context())
@@ -216,7 +212,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				if fs.LastFailoverErr != nil {
 					h.handleResponsesFailoverExhausted(c, fs.LastFailoverErr, streamStarted)
 				} else {
-					h.responsesErrorResponse(c, http.StatusBadGateway, "server_error", "All available accounts exhausted")
+					h.responsesErrorResponse(c, http.StatusBadGateway, "server_error", accountsExhaustedMessage)
 				}
 				return
 			}
@@ -229,7 +225,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		if !selection.Acquired {
 			if selection.WaitPlan == nil {
 				markOpsRoutingCapacityLimited(c)
-				h.responsesErrorResponse(c, http.StatusServiceUnavailable, "api_error", "No available accounts")
+				h.responsesErrorResponse(c, http.StatusServiceUnavailable, "api_error", noAccountMessage)
 				return
 			}
 			accountReleaseFunc, err = h.concurrencyHelper.AcquireAccountSlotWithWaitTimeout(
@@ -368,8 +364,8 @@ func (h *GatewayHandler) handleResponsesFailoverExhausted(c *gin.Context, lastEr
 	}
 	if lastErr != nil && service.IsOpenAISilentRefusalErrorBody(lastErr.ResponseBody) {
 		service.SetOpsUpstreamError(c, statusCode, service.OpenAISilentRefusalClientMessage(), "")
-		h.responsesErrorResponse(c, http.StatusBadGateway, "upstream_error", service.OpenAISilentRefusalClientMessage())
+		h.responsesErrorResponse(c, http.StatusBadGateway, "upstream_error", upstreamEmptyCompletionMessage)
 		return
 	}
-	h.responsesErrorResponse(c, statusCode, "server_error", "All available accounts exhausted")
+	h.responsesErrorResponse(c, statusCode, "server_error", accountsExhaustedMessage)
 }

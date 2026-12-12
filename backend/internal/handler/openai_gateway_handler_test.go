@@ -216,7 +216,7 @@ func TestOpenAIEnsureForwardErrorResponse_WritesFallbackWhenNotWritten(t *testin
 	errorObj, ok := parsed["error"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "upstream_error", errorObj["type"])
-	assert.Equal(t, "Upstream request failed", errorObj["message"])
+	assert.Equal(t, "上游请求失败，请稍后重试或更换模型", errorObj["message"])
 }
 
 // Writer 已写后 ensureForwardErrorResponse 必须仍然把错误信息以 SSE
@@ -260,7 +260,7 @@ func TestOpenAIEnsureForwardErrorResponse_ResponsesRouteAfterWrittenEmitsRespons
 	assert.Contains(t, body, "event: response.failed\n", "appended a Responses terminal event")
 	assert.Contains(t, body, `"type":"response.failed"`)
 	assert.Contains(t, body, `"code":"upstream_error"`)
-	assert.Contains(t, body, "Upstream request failed")
+	assert.Contains(t, body, "上游请求失败，请稍后重试或更换模型")
 }
 
 func TestOpenAIEnsureForwardErrorResponse_CompactKeepaliveOnlyWritesResponseFailed(t *testing.T) {
@@ -338,7 +338,7 @@ func TestOpenAIRecoverResponsesPanic_WritesFallbackResponse(t *testing.T) {
 	errorObj, ok := parsed["error"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "upstream_error", errorObj["type"])
-	assert.Equal(t, "Upstream request failed", errorObj["message"])
+	assert.Equal(t, "上游请求失败，请稍后重试或更换模型", errorObj["message"])
 }
 
 func TestOpenAIRecoverResponsesPanic_NoPanicNoWrite(t *testing.T) {
@@ -430,7 +430,7 @@ func TestOpenAIEnsureResponsesDependencies(t *testing.T) {
 		errorObj, exists := parsed["error"].(map[string]any)
 		require.True(t, exists)
 		assert.Equal(t, "api_error", errorObj["type"])
-		assert.Equal(t, "Service temporarily unavailable", errorObj["message"])
+		assert.Equal(t, "服务暂不可用，请稍后重试", errorObj["message"])
 	})
 
 	t.Run("already_written_response_not_overridden", func(t *testing.T) {
@@ -577,7 +577,7 @@ func TestOpenAIResponses_MissingDependencies_ReturnsServiceUnavailable(t *testin
 	errorObj, ok := parsed["error"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "api_error", errorObj["type"])
-	assert.Equal(t, "Service temporarily unavailable", errorObj["message"])
+	assert.Equal(t, "服务暂不可用，请稍后重试", errorObj["message"])
 }
 
 func TestOpenAIResponses_SetsClientTransportHTTP(t *testing.T) {
@@ -609,7 +609,7 @@ func TestOpenAIResponses_RejectsWhitespaceOnlyModelBeforeUpstream(t *testing.T) 
 
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 	require.Equal(t, "invalid_request_error", gjson.GetBytes(w.Body.Bytes(), "error.type").String())
-	require.Equal(t, "model is required", gjson.GetBytes(w.Body.Bytes(), "error.message").String())
+	require.Equal(t, "缺少有效的 model 字段，请填写模型名称", gjson.GetBytes(w.Body.Bytes(), "error.message").String())
 	require.Empty(t, f.up.ids, "the invalid request must not reach upstream transport")
 }
 
@@ -638,7 +638,7 @@ func TestOpenAIResponses_RejectsMessageIDAsPreviousResponseID(t *testing.T) {
 	h.Responses(c)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	require.Contains(t, w.Body.String(), "previous_response_id must be a response.id")
+	require.Contains(t, w.Body.String(), "previous_response_id 请填写 response.id")
 }
 
 func TestOpenAIResponses_RejectsHTTPContinuationPreviousResponseID(t *testing.T) {
@@ -839,6 +839,53 @@ func TestOpenAIResponsesWebSocket_OpenAIPassiveImageNamespacePreservesLegacyPerm
 	require.Contains(t, closeErr.Reason, service.ImageGenerationPermissionMessage())
 }
 
+type emptyWSBillingCache struct{ service.BillingCache }
+
+func (emptyWSBillingCache) GetUserBalance(context.Context, int64) (float64, error) {
+	return 0, nil
+}
+
+func TestOpenAIResponsesWebSocket_InsufficientBalance(t *testing.T) {
+	h := newOpenAIHandlerForPreviousResponseIDValidation(t, nil)
+	h.billingCacheService = service.NewBillingCacheService(emptyWSBillingCache{}, nil, nil, nil, nil, nil, &config.Config{RunMode: config.RunModeStandard})
+	defer h.billingCacheService.Stop()
+	server := newOpenAIWSHandlerTestServer(t, h, middleware.AuthSubject{UserID: 1, Concurrency: 1})
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/openai/v1/responses", nil)
+	require.NoError(t, err)
+	defer conn.CloseNow()
+	require.NoError(t, conn.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.1"}`)))
+	_, _, err = conn.Read(ctx)
+	var closed coderws.CloseError
+	require.ErrorAs(t, err, &closed)
+	require.Equal(t, coderws.StatusPolicyViolation, closed.Code)
+	require.Equal(t, "账户余额不足，充值请前往：https://ai.3zapi.com/purchase", closed.Reason)
+}
+
+func TestCloseOpenAIClientWSTruncatesAtRuneBoundary(t *testing.T) {
+	prefix := strings.Repeat("中", 39) + "ab"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := coderws.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		closeOpenAIClientWS(conn, coderws.StatusPolicyViolation, prefix+"文")
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	require.NoError(t, err)
+	defer conn.CloseNow()
+	_, _, err = conn.Read(ctx)
+	var closed coderws.CloseError
+	require.ErrorAs(t, err, &closed)
+	require.Equal(t, prefix, closed.Reason)
+}
+
 func TestOpenAIResponsesWebSocket_PreviousResponseIDKindLoggedBeforeAcquireFailure(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -873,7 +920,7 @@ func TestOpenAIResponsesWebSocket_PreviousResponseIDKindLoggedBeforeAcquireFailu
 	var closeErr coderws.CloseError
 	require.ErrorAs(t, err, &closeErr)
 	require.Equal(t, coderws.StatusInternalError, closeErr.Code)
-	require.Contains(t, strings.ToLower(closeErr.Reason), "failed to acquire user concurrency slot")
+	require.Contains(t, strings.ToLower(closeErr.Reason), "无法获取用户并发名额，请稍后重试")
 }
 
 type contentModerationHandlerSettingRepo struct {

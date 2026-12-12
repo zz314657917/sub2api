@@ -26,30 +26,30 @@ const geminiCachedContentCreateMaxAttempts = 3
 // geminiCachedContentPersistTimeout 是上游操作完成后落库的超时；落库与客户端连接脱钩。
 const geminiCachedContentPersistTimeout = 15 * time.Second
 
-const geminiCachedContentUnavailableMessage = "The account holding this cached content is temporarily unavailable"
+const geminiCachedContentUnavailableMessage = "保存该缓存的账号暂不可用，请稍后重试或重新创建缓存"
 
 // geminiCachedContentsPreamble 校验显式缓存管理接口的公共前置条件：gemini 分组、非 composite 分组、功能已装配。
 func (h *GatewayHandler) geminiCachedContentsPreamble(c *gin.Context, component string) (*service.APIKey, middleware.AuthSubject, *zap.Logger, bool) {
 	apiKey, ok := middleware.GetAPIKeyFromContext(c)
 	if !ok || apiKey == nil {
-		googleError(c, http.StatusUnauthorized, "Invalid API key")
+		googleError(c, http.StatusUnauthorized, middleware.InvalidAPIKeyMessage)
 		return nil, middleware.AuthSubject{}, nil, false
 	}
 	authSubject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok {
-		googleError(c, http.StatusInternalServerError, "User context not found")
+		googleError(c, http.StatusInternalServerError, userContextMissingMessage)
 		return nil, middleware.AuthSubject{}, nil, false
 	}
 	if h.geminiCachedContentService == nil {
-		googlePlatformError(c, http.StatusNotFound, "Explicit context caching is not enabled")
+		googlePlatformError(c, http.StatusNotFound, "未开启显式上下文缓存，请联系管理员")
 		return nil, middleware.AuthSubject{}, nil, false
 	}
 	if apiKey.Group == nil || apiKey.GroupID == nil || apiKey.Group.Platform == service.PlatformComposite {
-		googleError(c, http.StatusBadRequest, "Explicit context caching is not supported for this API key group")
+		googleError(c, http.StatusBadRequest, "当前分组不支持显式上下文缓存，请切换分组")
 		return nil, middleware.AuthSubject{}, nil, false
 	}
 	if apiKey.Group.Platform != service.PlatformGemini {
-		googleError(c, http.StatusBadRequest, "API key group platform is not gemini")
+		googleError(c, http.StatusBadRequest, geminiGroupMessage)
 		return nil, middleware.AuthSubject{}, nil, false
 	}
 	reqLog := requestLogger(
@@ -72,11 +72,11 @@ func readGeminiCachedContentBody(c *gin.Context) ([]byte, bool) {
 			googleErrorWithType(c, http.StatusRequestEntityTooLarge, "invalid_request_error", "", buildBodyTooLargeMessage(maxErr.Limit))
 			return nil, false
 		}
-		googleErrorWithType(c, http.StatusBadRequest, "invalid_request_error", "", "Failed to read request body")
+		googleErrorWithType(c, http.StatusBadRequest, "invalid_request_error", "", bodyReadErrorMessage)
 		return nil, false
 	}
 	if len(body) == 0 {
-		googleError(c, http.StatusBadRequest, "Request body is empty")
+		googleError(c, http.StatusBadRequest, emptyBodyMessage)
 		return nil, false
 	}
 	return body, true
@@ -110,7 +110,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 	}
 	req, err := service.ParseGeminiCachedContentCreateRequest(body, svc.Now(), svc.MaxTTL())
 	if err != nil {
-		googleError(c, http.StatusBadRequest, err.Error())
+		googleError(c, http.StatusBadRequest, "创建缓存的请求无效，请检查 JSON、model、displayName 和有效期设置")
 		return
 	}
 	modelName := req.Model
@@ -152,7 +152,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 	excluded, err := h.gatewayService.GeminiExplicitCacheExclusions(c.Request.Context(), apiKey.GroupID, 0)
 	if err != nil {
 		reqLog.Warn("gemini.cached_content.list_accounts_failed", zap.Error(err))
-		googleError(c, http.StatusServiceUnavailable, "No available Gemini accounts support explicit context caching")
+		googleError(c, http.StatusServiceUnavailable, "当前没有可用账号支持显式上下文缓存，请稍后重试或切换分组")
 		return
 	}
 
@@ -200,7 +200,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 			ChannelUsageFields: usageFields,
 		}) {
 			accountReleaseFunc()
-			googlePlatformError(c, http.StatusBadRequest, fmt.Sprintf("Explicit context caching is not available for model %s: storage pricing is not configured", modelName))
+			googlePlatformError(c, http.StatusBadRequest, fmt.Sprintf("模型 %s 未配置缓存存储价格，请联系管理员", modelName))
 			return
 		}
 		upstreamModel, err := service.GeminiCachedContentUpstreamModelResource(account, mappedModel)
@@ -213,7 +213,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 		publicID, err := service.NewGeminiCachedContentPublicID()
 		if err != nil {
 			accountReleaseFunc()
-			googleError(c, http.StatusInternalServerError, "Failed to allocate cached content id")
+			googleError(c, http.StatusInternalServerError, "无法分配缓存 ID，请稍后重试")
 			return
 		}
 
@@ -238,7 +238,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 				if malformed.Name != "" {
 					h.cleanupGeminiCachedContentUpstream(reqLog, account, malformed.Name)
 				}
-				googleError(c, http.StatusBadGateway, "Upstream returned an invalid cached content response")
+				googleError(c, http.StatusBadGateway, "上游返回的缓存响应无效，请稍后重试")
 				return
 			}
 			if failoverClientGone(c) {
@@ -293,7 +293,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 		if err != nil {
 			reqLog.Error("gemini.cached_content.save_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 			h.cleanupGeminiCachedContentUpstream(reqLog, account, record.UpstreamName)
-			googleError(c, http.StatusInternalServerError, "Failed to persist cached content")
+			googleError(c, http.StatusInternalServerError, "缓存保存失败，请稍后重试")
 			return
 		}
 
@@ -308,11 +308,11 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 		return
 	}
 	if ttlRejectedLimit > 0 {
-		googleError(c, http.StatusBadRequest, fmt.Sprintf("ttl exceeds the maximum allowed %ds by the upstream accounts", int64(ttlRejectedLimit.Seconds())))
+		googleError(c, http.StatusBadRequest, fmt.Sprintf("ttl 超过上游限制，请缩短至 %d 秒以内", int64(ttlRejectedLimit.Seconds())))
 		return
 	}
 	markOpsRoutingCapacityLimited(c)
-	googleError(c, http.StatusServiceUnavailable, "No available Gemini accounts support explicit context caching")
+	googleError(c, http.StatusServiceUnavailable, "当前没有可用账号支持显式上下文缓存，请稍后重试或切换分组")
 }
 
 // GeminiCachedContentsList GET /v1beta/cachedContents
@@ -326,7 +326,7 @@ func (h *GatewayHandler) GeminiCachedContentsList(c *gin.Context) {
 	if raw := strings.TrimSpace(c.Query("pageSize")); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 0 {
-			googleError(c, http.StatusBadRequest, "pageSize must be a non-negative integer")
+			googleError(c, http.StatusBadRequest, "pageSize 无效，请填写非负整数")
 			return
 		}
 		if n > 0 {
@@ -337,7 +337,7 @@ func (h *GatewayHandler) GeminiCachedContentsList(c *gin.Context) {
 	if raw := strings.TrimSpace(c.Query("pageToken")); raw != "" {
 		id, ok := decodeGeminiCachedContentPageToken(raw)
 		if !ok {
-			googleError(c, http.StatusBadRequest, "Invalid pageToken")
+			googleError(c, http.StatusBadRequest, "pageToken 无效，请从首页重新查询")
 			return
 		}
 		beforeID = id
@@ -345,7 +345,7 @@ func (h *GatewayHandler) GeminiCachedContentsList(c *gin.Context) {
 	records, err := h.geminiCachedContentService.List(c.Request.Context(), apiKey.ID, *apiKey.GroupID, beforeID, pageSize+1)
 	if err != nil {
 		reqLog.Error("gemini.cached_content.list_failed", zap.Error(err))
-		googleError(c, http.StatusInternalServerError, "Failed to list cached contents")
+		googleError(c, http.StatusInternalServerError, "无法获取缓存列表，请稍后重试")
 		return
 	}
 	resp := gin.H{}
@@ -397,7 +397,7 @@ func (h *GatewayHandler) GeminiCachedContentsPatch(c *gin.Context) {
 	account, err := svc.BoundAccount(c.Request.Context(), record)
 	if err != nil {
 		reqLog.Error("gemini.cached_content.load_account_failed", zap.Int64("account_id", record.AccountID), zap.Error(err))
-		googleError(c, http.StatusInternalServerError, "Failed to load cached content account")
+		googleError(c, http.StatusInternalServerError, "无法获取缓存所属账号，请稍后重试")
 		return
 	}
 	if account == nil {
@@ -406,7 +406,7 @@ func (h *GatewayHandler) GeminiCachedContentsPatch(c *gin.Context) {
 	}
 	ttl, err := service.ParseGeminiCachedContentPatchRequest(body, c.Query("updateMask"), svc.Now(), svc.MaxTTLForAccount(account))
 	if err != nil {
-		googleError(c, http.StatusBadRequest, err.Error())
+		googleError(c, http.StatusBadRequest, "更新缓存的请求无效，请检查 updateMask，并仅设置 ttl 或 expireTime 之一")
 		return
 	}
 	setOpsRequestContext(c, record.Model, false, body)
@@ -423,7 +423,7 @@ func (h *GatewayHandler) GeminiCachedContentsPatch(c *gin.Context) {
 			ChannelUsageFields: record.ChannelUsage,
 		}
 		if !h.gatewayService.CacheStoragePriced(c.Request.Context(), usage) {
-			googlePlatformError(c, http.StatusBadRequest, fmt.Sprintf("Explicit context caching is not available for model %s: storage pricing is not configured", record.Model))
+			googlePlatformError(c, http.StatusBadRequest, fmt.Sprintf("模型 %s 未配置缓存存储价格，请联系管理员", record.Model))
 			return
 		}
 		if !h.checkGeminiCachedContentBilling(c, reqLog, apiKey, subscription) {
@@ -449,7 +449,7 @@ func (h *GatewayHandler) GeminiCachedContentsPatch(c *gin.Context) {
 			writeGeminiCachedContentMutationConflict(c)
 		default:
 			reqLog.Error("gemini.cached_content.begin_mutation_failed", zap.Int64("account_id", account.ID), zap.Error(err))
-			googleError(c, http.StatusInternalServerError, "Failed to update cached content")
+			googleError(c, http.StatusInternalServerError, "缓存更新失败，请稍后重试")
 		}
 		return
 	}
@@ -475,7 +475,7 @@ func (h *GatewayHandler) GeminiCachedContentsPatch(c *gin.Context) {
 			return
 		}
 		reqLog.Warn("gemini.cached_content.upstream_patch_error", zap.Int64("account_id", account.ID), zap.Error(err))
-		googleError(c, http.StatusBadGateway, "Upstream request failed")
+		googleError(c, http.StatusBadGateway, upstreamFailedMessage)
 		return
 	}
 	expireTime := service.ClampGeminiCachedContentExpire(upstream.ExpireTime, svc.Now().Add(ttl))
@@ -488,7 +488,7 @@ func (h *GatewayHandler) GeminiCachedContentsPatch(c *gin.Context) {
 			writeGeminiCachedContentMutationConflict(c)
 			return
 		}
-		googleError(c, http.StatusInternalServerError, "Failed to persist cached content expiration")
+		googleError(c, http.StatusInternalServerError, "无法保存缓存到期时间，请稍后重试")
 		return
 	}
 	// 提交前库中的到期时间一直是修改前的值：按本次实际推进的时长收费。
@@ -515,7 +515,7 @@ func (h *GatewayHandler) GeminiCachedContentsDelete(c *gin.Context) {
 	account, err := svc.BoundAccount(c.Request.Context(), record)
 	if err != nil {
 		reqLog.Error("gemini.cached_content.load_account_failed", zap.Int64("account_id", record.AccountID), zap.Error(err))
-		googleError(c, http.StatusInternalServerError, "Failed to load cached content account")
+		googleError(c, http.StatusInternalServerError, "无法获取缓存所属账号，请稍后重试")
 		return
 	}
 	if account != nil {
@@ -524,7 +524,7 @@ func (h *GatewayHandler) GeminiCachedContentsDelete(c *gin.Context) {
 			var upErr *service.GeminiCachedContentUpstreamError
 			if !errors.As(err, &upErr) {
 				reqLog.Warn("gemini.cached_content.upstream_delete_error", zap.Int64("account_id", account.ID), zap.Error(err))
-				googleError(c, http.StatusBadGateway, "Upstream request failed")
+				googleError(c, http.StatusBadGateway, upstreamFailedMessage)
 				return
 			}
 			if !upErr.NotFound() {
@@ -538,7 +538,7 @@ func (h *GatewayHandler) GeminiCachedContentsDelete(c *gin.Context) {
 	cancelPersist()
 	if err != nil {
 		reqLog.Error("gemini.cached_content.forget_failed", zap.Error(err))
-		googleError(c, http.StatusInternalServerError, "Failed to delete cached content")
+		googleError(c, http.StatusInternalServerError, "缓存删除失败，请稍后重试")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{})
@@ -552,7 +552,7 @@ func (h *GatewayHandler) resolveGeminiCachedContentOrWrite(c *gin.Context, reqLo
 			return nil, false
 		}
 		reqLog.Error("gemini.cached_content.lookup_failed", zap.Error(err))
-		googleError(c, http.StatusInternalServerError, "Failed to load cached content")
+		googleError(c, http.StatusInternalServerError, "缓存读取失败，请稍后重试")
 		return nil, false
 	}
 	return record, true
@@ -564,7 +564,7 @@ func (h *GatewayHandler) resolveGeminiCachedContentOrWrite(c *gin.Context, reqLo
 func (h *GatewayHandler) resolveGeminiCachedContentBinding(c *gin.Context, reqLog *zap.Logger, apiKey *service.APIKey, modelName string, body []byte) (*service.GeminiCachedContent, []byte, bool) {
 	ref, err := service.FindGeminiCachedContentReference(body)
 	if err != nil {
-		googleError(c, http.StatusBadRequest, err.Error())
+		googleError(c, http.StatusBadRequest, "缓存引用无效，请检查 cachedContent 是否为字符串且未重复指定")
 		return nil, nil, false
 	}
 	if ref == nil {
@@ -572,7 +572,7 @@ func (h *GatewayHandler) resolveGeminiCachedContentBinding(c *gin.Context, reqLo
 	}
 	if middleware.HasForcePlatform(c) || h.geminiCachedContentService == nil ||
 		apiKey.Group == nil || apiKey.Group.Platform == service.PlatformComposite {
-		googleError(c, http.StatusBadRequest, "cachedContent is not supported on this route")
+		googleError(c, http.StatusBadRequest, "当前接口不支持 cachedContent，请移除此字段")
 		return nil, nil, false
 	}
 	record, err := h.geminiCachedContentService.Resolve(c.Request.Context(), apiKey.ID, apiKey.GroupID, ref.Name)
@@ -582,17 +582,17 @@ func (h *GatewayHandler) resolveGeminiCachedContentBinding(c *gin.Context, reqLo
 			return nil, nil, false
 		}
 		reqLog.Error("gemini.cached_content.lookup_failed", zap.Error(err))
-		googleError(c, http.StatusInternalServerError, "Failed to load cached content")
+		googleError(c, http.StatusInternalServerError, "缓存读取失败，请稍后重试")
 		return nil, nil, false
 	}
 	if record.Model != modelName {
 		googleError(c, http.StatusBadRequest, fmt.Sprintf(
-			"Model used by GenerateContent request (models/%s) and CachedContent (models/%s) has to be the same.", modelName, record.Model))
+			"请求模型（models/%s）和缓存模型（models/%s）不一致，请使用相同模型", modelName, record.Model))
 		return nil, nil, false
 	}
 	rewritten, err := service.RewriteGeminiCachedContentReference(body, ref, record.UpstreamName)
 	if err != nil {
-		googleError(c, http.StatusBadRequest, "Invalid cachedContent reference")
+		googleError(c, http.StatusBadRequest, "cachedContent 引用无效，请检查缓存名称")
 		return nil, nil, false
 	}
 	return record, rewritten, true
@@ -610,14 +610,14 @@ func (h *GatewayHandler) acquireGeminiCachedContentAccountSlot(c *gin.Context, r
 	account := selection.Account
 	if selection.WaitPlan == nil {
 		markOpsRoutingCapacityLimited(c)
-		googleError(c, http.StatusServiceUnavailable, "No available Gemini accounts")
+		googleError(c, http.StatusServiceUnavailable, noAccountMessage)
 		return nil, false
 	}
 	canWait, err := helper.IncrementAccountWaitCount(c.Request.Context(), account.ID, selection.WaitPlan.MaxWaiting)
 	if err != nil {
 		reqLog.Warn("gemini.cached_content.account_wait_counter_increment_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 	} else if !canWait {
-		googleError(c, http.StatusTooManyRequests, "Too many pending requests, please retry later")
+		googleError(c, http.StatusTooManyRequests, queueFullMessage)
 		return nil, false
 	}
 	streamStarted := false
@@ -742,7 +742,7 @@ func writeGeminiCachedContentMutationConflict(c *gin.Context) {
 	c.JSON(http.StatusConflict, gin.H{
 		"error": gin.H{
 			"code":    http.StatusConflict,
-			"message": "Another update to this cached content is in progress, please retry later",
+			"message": "缓存正在更新，请稍后重试",
 			"status":  "ABORTED",
 		},
 	})
@@ -773,12 +773,12 @@ func (h *GatewayHandler) writeGeminiCachedContentUpstreamError(c *gin.Context, u
 		return
 	}
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		googleError(c, http.StatusBadGateway, "Upstream account rejected the cached content request")
+		googleError(c, http.StatusBadGateway, "上游账号拒绝了缓存请求，请联系管理员")
 		return
 	}
 	if len(upErr.Body) == 0 || !json.Valid(upErr.Body) {
 		if message == "" {
-			message = http.StatusText(status)
+			message = upstreamFailedMessage
 		}
 		googleError(c, status, message)
 		return

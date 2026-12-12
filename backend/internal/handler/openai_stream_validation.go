@@ -2,7 +2,7 @@ package handler
 
 import "github.com/tidwall/gjson"
 
-const invalidStreamFieldTypeMessage = "invalid stream field type"
+const invalidStreamFieldTypeMessage = "stream 字段类型错误，请填写布尔值 true 或 false"
 
 func parseOpenAICompatibleStream(body []byte) (bool, bool) {
 	streamResult := gjson.GetBytes(body, "stream")

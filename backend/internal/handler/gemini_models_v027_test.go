@@ -65,7 +65,7 @@ func TestGeminiNativeModelsUsesDeclaredMappings(t *testing.T) {
 		{"", http.StatusOK, "models/gemini-3.8-*"},
 		{"gemini-3.8-flash", http.StatusOK, "models/gemini-3.8-flash"},
 		{"gemini-4-argon", http.StatusOK, "models/gemini-4-argon"},
-		{"gemini-4-argon-high", http.StatusNotFound, "models/gemini-4-argon-high is not found"},
+		{"gemini-4-argon-high", http.StatusNotFound, "找不到模型 models/gemini-4-argon-high"},
 	} {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)

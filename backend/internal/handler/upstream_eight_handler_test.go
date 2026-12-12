@@ -126,11 +126,11 @@ func TestUpstreamEightResponsesUTF8Ingress(t *testing.T) {
 		body       []byte
 		message    string
 	}{
-		{"invalid-byte", "/v1/responses", []byte("{\"input\":\"\xff\"}"), "valid UTF-8"},
-		{"invalid-compact", "/v1/responses/compact", []byte("{\"input\":\"\xc0\xaf\"}"), "valid UTF-8"},
-		{"truncated-sequence", "/v1/responses", []byte("{\"input\":\"\xe4\xb8\"}"), "valid UTF-8"},
-		{"unicode-control", "/v1/responses", []byte(`{"input":"中文 😀"}`), "model is required"},
-		{"invalid-json-control", "/v1/responses", []byte(`{"input":`), "Failed to parse request body"},
+		{"invalid-byte", "/v1/responses", []byte("{\"input\":\"\xff\"}"), "请使用 UTF-8 编码"},
+		{"invalid-compact", "/v1/responses/compact", []byte("{\"input\":\"\xc0\xaf\"}"), "请使用 UTF-8 编码"},
+		{"truncated-sequence", "/v1/responses", []byte("{\"input\":\"\xe4\xb8\"}"), "请使用 UTF-8 编码"},
+		{"unicode-control", "/v1/responses", []byte(`{"input":"中文 😀"}`), "缺少有效的 model 字段，请填写模型名称"},
+		{"invalid-json-control", "/v1/responses", []byte(`{"input":`), "无法解析请求体，请检查 JSON 格式和字段类型"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newOpenAIHandlerForPreviousResponseIDValidation(t, nil)

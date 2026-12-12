@@ -13,7 +13,7 @@ const (
 	responsesLiteHeader              = "X-OpenAI-Internal-Codex-Responses-Lite"
 	responsesLiteHeaderKey           = "x-openai-internal-codex-responses-lite"
 	responsesLiteWSMetadataKey       = "ws_request_header_x_openai_internal_codex_responses_lite"
-	imageGenerationPermissionMessage = "Image generation is not enabled for this group"
+	imageGenerationPermissionMessage = "当前分组未开启图片生成，请切换分组或联系管理员"
 )
 
 func isOpenAIResponsesLiteHeader(value string) bool {

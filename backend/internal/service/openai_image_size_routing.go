@@ -340,5 +340,5 @@ func (s *OpenAIGatewayService) OpenAIImageSizeTierUnsupported(ctx context.Contex
 	return tier, found
 }
 func OpenAIImageSizeTierUnsupportedMessage(size, tier string) string {
-	return fmt.Sprintf("Image size %q (%s tier) is not supported by any account in this group", strings.TrimSpace(size), tier)
+	return fmt.Sprintf("当前分组不支持图片尺寸 %q（%s 档），请调整尺寸或切换分组", strings.TrimSpace(size), tier)
 }

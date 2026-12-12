@@ -110,7 +110,9 @@ func NewErrorResponse(code, message string) ErrorResponse {
 
 // AbortWithError 中断请求并返回JSON错误
 func AbortWithError(c *gin.Context, statusCode int, code, message string) {
-	if !c.GetBool(resolvingUpgradedSocket) {
+	if c.GetBool(resolvingUpgradedSocket) {
+		c.Set(ContextKeyWSRouteDenial, message)
+	} else {
 		c.JSON(statusCode, NewErrorResponse(code, message))
 	}
 	c.Abort()
@@ -170,7 +172,7 @@ func RequireGroupAssignment(settingService *service.SettingService, writeError G
 			return
 		}
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonAPIKeyGroupUnassigned)
-		writeError(c, http.StatusForbidden, "API Key is not assigned to any group and cannot be used. Please contact the administrator to assign it to a group.")
+		writeError(c, http.StatusForbidden, "API 密钥未分配分组，请联系管理员分配分组")
 		c.Abort()
 	}
 }

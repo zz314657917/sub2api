@@ -23,5 +23,5 @@ func formatBodyLimit(limit int64) string {
 }
 
 func buildBodyTooLargeMessage(limit int64) string {
-	return fmt.Sprintf("Request body too large, limit is %s", formatBodyLimit(limit))
+	return fmt.Sprintf("请求体过大，请将大小控制在 %s 以内", formatBodyLimit(limit))
 }

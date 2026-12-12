@@ -76,7 +76,7 @@ func TestFeature20261108ImageSizeHTTPJSONMultipart(t *testing.T) {
 			c, rec := featureSizeHandlerContext(path, ct, body)
 			h.Images(c)
 			require.Equal(t, 400, rec.Code, rec.Body.String())
-			require.Contains(t, rec.Body.String(), "2K tier")
+			require.Contains(t, rec.Body.String(), "2K 档")
 			require.Empty(t, up.ids)
 		}
 	}
@@ -86,6 +86,6 @@ func TestFeature20261108ImageSizeResponsesMultipleTools(t *testing.T) {
 	c, rec := featureSizeHandlerContext("/v1/responses", "application/json", []byte(`{"model":"gpt-5","input":"cat","tools":[{"type":"image_generation","size":"1024x1024"},{"type":"image_generation","size":"2048x1024"}]}`))
 	h.Responses(c)
 	require.Equal(t, 400, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), "2K tier")
+	require.Contains(t, rec.Body.String(), "2K 档")
 	require.Empty(t, up.ids)
 }

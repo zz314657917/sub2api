@@ -119,7 +119,7 @@ func TestGatewayOpenAICompatibleHandlersAllowBooleanStreamToContinue(t *testing.
 			tt.run(c)
 
 			require.Equal(t, http.StatusForbidden, rec.Code)
-			require.Contains(t, rec.Body.String(), "This group is restricted to Claude Code clients")
+			require.Contains(t, rec.Body.String(), "当前分组仅支持 Claude Code 客户端")
 		})
 	}
 }

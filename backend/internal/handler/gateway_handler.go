@@ -35,6 +35,28 @@ import (
 	"go.uber.org/zap"
 )
 
+const (
+	userContextMissingMessage = "无法获取账户信息，请重试或联系管理员"
+	bodyReadErrorMessage = "无法读取请求体，请检查连接后重新发送"
+	emptyBodyMessage = "请求体为空，请提供请求内容"
+	invalidBodyMessage = "无法解析请求体，请检查 JSON 格式和字段类型"
+	missingModelMessage = "缺少有效的 model 字段，请填写模型名称"
+	queueFullMessage = "排队请求过多，请稍后重试"
+	noAccountMessage = "当前没有可用账号，请稍后重试或切换分组"
+	accountsExhaustedMessage = "所有可用线路均请求失败，请稍后重试或切换分组"
+	serviceUnavailableMessage = "服务暂不可用，请稍后重试"
+	upstreamEmptyCompletionMessage = "上游未返回内容和用量，且无备用线路，请稍后重试或更换模型"
+	upstreamFailedMessage = "上游请求失败，请稍后重试或更换模型"
+	upstreamAuthMessage = "上游服务认证失败，请联系管理员"
+	upstreamDeniedMessage = "上游服务拒绝访问，请联系管理员"
+	upstreamRateMessage = "上游请求频率已达上限，请稍后重试"
+	upstreamBusyMessage = "上游服务繁忙，请稍后重试"
+	upstreamUnavailableMessage = "上游服务暂不可用，请稍后重试"
+	geminiGroupMessage = "当前分组不支持 Gemini 接口，请切换到 Gemini 分组"
+	claudeOnlyMessage = "当前分组仅支持 Claude Code 客户端，请使用 /v1/messages 或切换分组"
+	messagesDisabledMessage = "当前分组不支持 /v1/messages，请切换接口或分组"
+)
+
 const gatewayCompatibilityMetricsLogInterval = 1024
 
 var gatewayCompatibilityMetricsLogCounter atomic.Uint64
@@ -148,13 +170,13 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	// 从context获取apiKey和user（ApiKeyAuth中间件已设置）
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
-		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
+		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", middleware2.InvalidAPIKeyMessage)
 		return
 	}
 
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
 	if !ok {
-		h.errorResponse(c, http.StatusInternalServerError, "api_error", "User context not found")
+		h.errorResponse(c, http.StatusInternalServerError, "api_error", userContextMissingMessage)
 		return
 	}
 	reqLog := requestLogger(
@@ -173,12 +195,12 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			h.errorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", buildBodyTooLargeMessage(maxErr.Limit))
 			return
 		}
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", bodyReadErrorMessage)
 		return
 	}
 
 	if len(body) == 0 {
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", emptyBodyMessage)
 		return
 	}
 
@@ -187,7 +209,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	parsedReq, body, err := parseAnthropicGatewayRequestBody(body)
 	if err != nil {
 		logRequestBodyParseFailure(reqLog, body, err)
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", invalidBodyMessage)
 		return
 	}
 	reqModel := parsedReq.Model
@@ -232,7 +254,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 
 	// 验证 model 必填
 	if reqModel == "" {
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "model is required")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", missingModelMessage)
 		return
 	}
 
@@ -261,7 +283,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 		// On error, allow request to proceed
 	} else if !canWait {
 		reqLog.Info("gateway.user_wait_queue_full", zap.Int("max_wait", maxWait))
-		h.errorResponse(c, http.StatusTooManyRequests, "rate_limit_error", "Too many pending requests, please retry later")
+		h.errorResponse(c, http.StatusTooManyRequests, "rate_limit_error", queueFullMessage)
 		return
 	}
 	if err == nil && canWait {
@@ -387,11 +409,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						zap.Bool("model_not_found", cls.ModelNotFound),
 						zap.Error(err),
 					)
-					message := cls.Message
-					if !cls.ModelNotFound {
-						message = "No available accounts: " + err.Error()
-					}
-					h.handleStreamingAwareError(c, cls.Status, cls.ErrType, message, streamStarted)
+					h.handleStreamingAwareError(c, cls.Status, cls.ErrType, cls.Message, streamStarted)
 					return
 				}
 				action := fs.HandleSelectionExhausted(c.Request.Context())
@@ -440,7 +458,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						zap.String("model", reqModel),
 						zap.String("platform", platform),
 					)
-					h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "api_error", "No available accounts", streamStarted)
+					h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "api_error", noAccountMessage, streamStarted)
 					return
 				}
 				accountWaitCounted := false
@@ -452,7 +470,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						zap.Int64("account_id", account.ID),
 						zap.Int("max_waiting", selection.WaitPlan.MaxWaiting),
 					)
-					h.handleStreamingAwareError(c, http.StatusTooManyRequests, "rate_limit_error", "Too many pending requests, please retry later", streamStarted)
+					h.handleStreamingAwareError(c, http.StatusTooManyRequests, "rate_limit_error", queueFullMessage, streamStarted)
 					return
 				}
 				if err == nil && canWait {
@@ -673,11 +691,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						zap.Bool("model_not_found", cls.ModelNotFound),
 						zap.Error(err),
 					)
-					message := cls.Message
-					if !cls.ModelNotFound {
-						message = "No available accounts: " + err.Error()
-					}
-					h.handleStreamingAwareError(c, cls.Status, cls.ErrType, message, streamStarted)
+					h.handleStreamingAwareError(c, cls.Status, cls.ErrType, cls.Message, streamStarted)
 					return
 				}
 				action := fs.HandleSelectionExhausted(c.Request.Context())
@@ -736,7 +750,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						zap.String("model", reqModel),
 						zap.String("platform", platform),
 					)
-					h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "api_error", "No available accounts", streamStarted)
+					h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "api_error", noAccountMessage, streamStarted)
 					return
 				}
 				accountWaitCounted := false
@@ -748,7 +762,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						zap.Int64("account_id", account.ID),
 						zap.Int("max_waiting", selection.WaitPlan.MaxWaiting),
 					)
-					h.handleStreamingAwareError(c, http.StatusTooManyRequests, "rate_limit_error", "Too many pending requests, please retry later", streamStarted)
+					h.handleStreamingAwareError(c, http.StatusTooManyRequests, "rate_limit_error", queueFullMessage, streamStarted)
 					return
 				}
 				if err == nil && canWait {
@@ -1643,13 +1657,13 @@ func cloneAPIKeyWithGroup(apiKey *service.APIKey, group *service.Group) *service
 func (h *GatewayHandler) Usage(c *gin.Context) {
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
-		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
+		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", middleware2.InvalidAPIKeyMessage)
 		return
 	}
 
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
 	if !ok {
-		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
+		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", middleware2.InvalidAPIKeyMessage)
 		return
 	}
 
@@ -1659,7 +1673,7 @@ func (h *GatewayHandler) Usage(c *gin.Context) {
 	startTime, endTime := h.parseUsageDateRange(c)
 	days, ok := parseAPIKeyDailyUsageDays(c.DefaultQuery("days", ""))
 	if !ok {
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Invalid days, allowed range is 1-90")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "days 参数无效，请填写 1 至 90 之间的整数")
 		return
 	}
 
@@ -1893,7 +1907,7 @@ func (h *GatewayHandler) usageUnrestricted(c *gin.Context, ctx context.Context, 
 	// 余额模式
 	latestUser, err := h.userService.GetByID(ctx, subject.UserID)
 	if err != nil {
-		h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to get user info")
+		h.errorResponse(c, http.StatusInternalServerError, "api_error", "无法获取账户信息，请稍后重试")
 		return
 	}
 
@@ -1977,7 +1991,7 @@ func (h *GatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *se
 	responseBody := failoverErr.ResponseBody
 	if service.IsOpenAISilentRefusalErrorBody(responseBody) {
 		service.SetOpsUpstreamError(c, statusCode, service.OpenAISilentRefusalClientMessage(), "")
-		h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", service.OpenAISilentRefusalClientMessage(), streamStarted)
+		h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", upstreamEmptyCompletionMessage, streamStarted)
 		return
 	}
 
@@ -2024,17 +2038,17 @@ func (h *GatewayHandler) handleFailoverExhaustedSimple(c *gin.Context, statusCod
 func (h *GatewayHandler) mapUpstreamError(statusCode int) (int, string, string) {
 	switch statusCode {
 	case 401:
-		return http.StatusBadGateway, "upstream_error", "Upstream authentication failed, please contact administrator"
+		return http.StatusBadGateway, "upstream_error", upstreamAuthMessage
 	case 403:
-		return http.StatusBadGateway, "upstream_error", "Upstream access forbidden, please contact administrator"
+		return http.StatusBadGateway, "upstream_error", upstreamDeniedMessage
 	case 429:
-		return http.StatusTooManyRequests, "rate_limit_error", "Upstream rate limit exceeded, please retry later"
+		return http.StatusTooManyRequests, "rate_limit_error", upstreamRateMessage
 	case 529:
-		return http.StatusServiceUnavailable, "overloaded_error", "Upstream service overloaded, please retry later"
+		return http.StatusServiceUnavailable, "overloaded_error", upstreamBusyMessage
 	case 500, 502, 503, 504:
-		return http.StatusBadGateway, "upstream_error", "Upstream service temporarily unavailable"
+		return http.StatusBadGateway, "upstream_error", upstreamUnavailableMessage
 	default:
-		return http.StatusBadGateway, "upstream_error", "Upstream request failed"
+		return http.StatusBadGateway, "upstream_error", upstreamFailedMessage
 	}
 }
 
@@ -2081,7 +2095,7 @@ func (h *GatewayHandler) ensureForwardErrorResponse(c *gin.Context, streamStarte
 	if c.Writer.Written() {
 		streamStarted = true
 	}
-	h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", "Upstream request failed", streamStarted)
+	h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", upstreamFailedMessage, streamStarted)
 	return true
 }
 
@@ -2131,22 +2145,22 @@ func (h *GatewayHandler) checkClaudeCodeVersion(c *gin.Context) bool {
 	clientVersion := service.GetClaudeCodeVersion(ctx)
 	if clientVersion == "" {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error",
-			"Unable to determine Claude Code version. Please update Claude Code: npm update -g @anthropic-ai/claude-code")
+			"无法识别 Claude Code 版本，请更新：npm update -g @anthropic-ai/claude-code")
 		return false
 	}
 
 	if minVersion != "" && service.CompareVersions(clientVersion, minVersion) < 0 {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error",
-			fmt.Sprintf("Your Claude Code version (%s) is below the minimum required version (%s). Please update: npm update -g @anthropic-ai/claude-code",
+			fmt.Sprintf("Claude Code 版本（%s）低于最低要求（%s），请更新：npm update -g @anthropic-ai/claude-code",
 				clientVersion, minVersion))
 		return false
 	}
 
 	if maxVersion != "" && service.CompareVersions(clientVersion, maxVersion) > 0 {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error",
-			fmt.Sprintf("Your Claude Code version (%s) exceeds the maximum allowed version (%s). "+
-				"Please downgrade: npm install -g @anthropic-ai/claude-code@%s && "+
-				"set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 to prevent auto-upgrade",
+			fmt.Sprintf("Claude Code 版本（%s）高于允许的最高版本（%s）。"+
+				"请降级：npm install -g @anthropic-ai/claude-code@%s，"+
+				"并设置 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 防止自动升级",
 				clientVersion, maxVersion, maxVersion))
 		return false
 	}
@@ -2172,13 +2186,13 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 	// 从context获取apiKey和user（ApiKeyAuth中间件已设置）
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
-		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
+		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", middleware2.InvalidAPIKeyMessage)
 		return
 	}
 
 	_, ok = middleware2.GetAuthSubjectFromContext(c)
 	if !ok {
-		h.errorResponse(c, http.StatusInternalServerError, "api_error", "User context not found")
+		h.errorResponse(c, http.StatusInternalServerError, "api_error", userContextMissingMessage)
 		return
 	}
 	reqLog := requestLogger(
@@ -2196,12 +2210,12 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 			h.errorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", buildBodyTooLargeMessage(maxErr.Limit))
 			return
 		}
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", bodyReadErrorMessage)
 		return
 	}
 
 	if len(body) == 0 {
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", emptyBodyMessage)
 		return
 	}
 
@@ -2210,7 +2224,7 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 	parsedReq, body, err := parseAnthropicGatewayRequestBody(body)
 	if err != nil {
 		logRequestBodyParseFailure(reqLog, body, err)
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", invalidBodyMessage)
 		return
 	}
 	// count_tokens 走 messages 严格校验时，复用已解析请求，避免二次反序列化。
@@ -2221,7 +2235,7 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 
 	// 验证 model 必填
 	if parsedReq.Model == "" {
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "model is required")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", missingModelMessage)
 		return
 	}
 
@@ -2489,44 +2503,50 @@ func sendMockInterceptResponse(c *gin.Context, model string, interceptType Inter
 }
 
 func billingErrorDetails(err error) (status int, code, message string, retryAfter int) {
-	if errors.Is(err, service.ErrBillingServiceUnavailable) {
-		msg := pkgerrors.Message(err)
-		if msg == "" {
-			msg = "Billing service temporarily unavailable. Please retry later."
+	switch {
+	case errors.Is(err, service.ErrBillingServiceUnavailable):
+		return http.StatusServiceUnavailable, "billing_service_error", "计费服务暂不可用，请稍后重试", 0
+	case errors.Is(err, service.ErrInsufficientBalance):
+		return http.StatusForbidden, "billing_error", middleware2.InsufficientBalanceMessage, 0
+	case errors.Is(err, service.ErrAPIKeyRateLimit5hExceeded):
+		return http.StatusTooManyRequests, "rate_limit_exceeded", "API 密钥的 5 小时额度已用完，请等额度重置后再试", 0
+	case errors.Is(err, service.ErrAPIKeyRateLimit1dExceeded):
+		return http.StatusTooManyRequests, "rate_limit_exceeded", "API 密钥的每日额度已用完，请等额度重置后再试", 0
+	case errors.Is(err, service.ErrAPIKeyRateLimit7dExceeded):
+		return http.StatusTooManyRequests, "rate_limit_exceeded", "API 密钥的 7 天额度已用完，请等额度重置后再试", 0
+	case errors.Is(err, service.ErrGroupRPMExceeded), errors.Is(err, service.ErrUserRPMExceeded):
+		message = "账户每分钟请求数已达上限，请稍后重试"
+		if errors.Is(err, service.ErrGroupRPMExceeded) {
+			message = "分组每分钟请求数已达上限，请稍后重试"
 		}
-		return http.StatusServiceUnavailable, "billing_service_error", msg, 0
+		// 仅用户/分组 RPM 超限返回当前分钟剩余秒数。
+		return http.StatusTooManyRequests, "rate_limit_exceeded", message, 60 - int(time.Now().Unix()%60)
+	case errors.Is(err, service.ErrMembershipRPMExceeded):
+		message = "会员每分钟请求数已达上限，请稍后重试"
+	case errors.Is(err, service.ErrMembershipTPMExceeded):
+		message = "会员每分钟令牌数已达上限，请缩短请求或稍后重试"
+	case errors.Is(err, service.ErrAPIKeyQuotaExhausted):
+		message = middleware2.APIKeyQuotaMessage
+	case errors.Is(err, service.ErrAPIKeyExpired):
+		message = middleware2.APIKeyExpiredMessage
+	case errors.Is(err, service.ErrAPIKeyNotFound):
+		message = middleware2.InvalidAPIKeyMessage
+	case errors.Is(err, service.ErrSubscriptionInvalid), errors.Is(err, service.ErrSubscriptionExpired),
+		errors.Is(err, service.ErrSubscriptionSuspended), errors.Is(err, service.ErrSubscriptionNotFound),
+		errors.Is(err, service.ErrDailyLimitExceeded), errors.Is(err, service.ErrWeeklyLimitExceeded), errors.Is(err, service.ErrMonthlyLimitExceeded):
+		message = middleware2.SubscriptionErrorMessage(err)
+	case pkgerrors.Reason(err) == "API_KEY_TOKEN_MULTIPLIER_EXCEEDED":
+		message = pkgerrors.Message(err) + "，请降低倍率或调整密钥上限"
+	default:
+		if pkgerrors.Message(err) == "" {
+			logger.L().With(
+				zap.String("component", "handler.gateway.billing"),
+				zap.Error(err),
+			).Warn("gateway.billing_error_missing_message")
+		}
+		message = "计费校验失败，请稍后重试或联系管理员"
 	}
-	if errors.Is(err, service.ErrInsufficientBalance) {
-		return http.StatusForbidden, "billing_error", "账户余额不足，充值请前往：https://ai.3zapi.com", 0
-	}
-	if errors.Is(err, service.ErrAPIKeyRateLimit5hExceeded) {
-		msg := pkgerrors.Message(err)
-		return http.StatusTooManyRequests, "rate_limit_exceeded", msg, 0
-	}
-	if errors.Is(err, service.ErrAPIKeyRateLimit1dExceeded) {
-		msg := pkgerrors.Message(err)
-		return http.StatusTooManyRequests, "rate_limit_exceeded", msg, 0
-	}
-	if errors.Is(err, service.ErrAPIKeyRateLimit7dExceeded) {
-		msg := pkgerrors.Message(err)
-		return http.StatusTooManyRequests, "rate_limit_exceeded", msg, 0
-	}
-	// 用户/分组 RPM 超限统一映射为 HTTP 429；保留与其它 rate_limit 一致的错误码便于客户端分类。
-	// 返回 Retry-After 秒数（当前分钟剩余秒数），让 SDK 自动退避。
-	if errors.Is(err, service.ErrGroupRPMExceeded) || errors.Is(err, service.ErrUserRPMExceeded) {
-		msg := pkgerrors.Message(err)
-		retrySeconds := 60 - int(time.Now().Unix()%60)
-		return http.StatusTooManyRequests, "rate_limit_exceeded", msg, retrySeconds
-	}
-	msg := pkgerrors.Message(err)
-	if msg == "" {
-		logger.L().With(
-			zap.String("component", "handler.gateway.billing"),
-			zap.Error(err),
-		).Warn("gateway.billing_error_missing_message")
-		msg = "Billing error"
-	}
-	return http.StatusForbidden, "billing_error", msg, 0
+	return http.StatusForbidden, "billing_error", message, 0
 }
 
 func (h *GatewayHandler) metadataBridgeEnabled() bool {

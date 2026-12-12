@@ -27,13 +27,13 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
-		h.chatCompletionsErrorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
+		h.chatCompletionsErrorResponse(c, http.StatusUnauthorized, "authentication_error", middleware2.InvalidAPIKeyMessage)
 		return
 	}
 
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
 	if !ok {
-		h.chatCompletionsErrorResponse(c, http.StatusInternalServerError, "api_error", "User context not found")
+		h.chatCompletionsErrorResponse(c, http.StatusInternalServerError, "api_error", userContextMissingMessage)
 		return
 	}
 	reqLog := requestLogger(
@@ -51,12 +51,12 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			h.chatCompletionsErrorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", buildBodyTooLargeMessage(maxErr.Limit))
 			return
 		}
-		h.chatCompletionsErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body")
+		h.chatCompletionsErrorResponse(c, http.StatusBadRequest, "invalid_request_error", bodyReadErrorMessage)
 		return
 	}
 
 	if len(body) == 0 {
-		h.chatCompletionsErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
+		h.chatCompletionsErrorResponse(c, http.StatusBadRequest, "invalid_request_error", emptyBodyMessage)
 		return
 	}
 
@@ -65,14 +65,14 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 	// Validate JSON
 	if !gjson.ValidBytes(body) {
 		logRequestBodyParseFailure(reqLog, body, nil)
-		h.chatCompletionsErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
+		h.chatCompletionsErrorResponse(c, http.StatusBadRequest, "invalid_request_error", invalidBodyMessage)
 		return
 	}
 
 	// Extract model and stream
 	modelResult := gjson.GetBytes(body, "model")
 	if !modelResult.Exists() || modelResult.Type != gjson.String || modelResult.String() == "" {
-		h.chatCompletionsErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "model is required")
+		h.chatCompletionsErrorResponse(c, http.StatusBadRequest, "invalid_request_error", missingModelMessage)
 		return
 	}
 	reqModel := modelResult.String()
@@ -101,7 +101,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 	// Claude Code only restriction
 	if apiKey.Group != nil && apiKey.Group.ClaudeCodeOnly {
 		h.chatCompletionsErrorResponse(c, http.StatusForbidden, "permission_error",
-			"This group is restricted to Claude Code clients (/v1/messages only)")
+			claudeOnlyMessage)
 		return
 	}
 
@@ -126,7 +126,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 	if err != nil {
 		reqLog.Warn("gateway.cc.user_wait_counter_increment_failed", zap.Error(err))
 	} else if !canWait {
-		h.chatCompletionsErrorResponse(c, http.StatusTooManyRequests, "rate_limit_error", "Too many pending requests, please retry later")
+		h.chatCompletionsErrorResponse(c, http.StatusTooManyRequests, "rate_limit_error", queueFullMessage)
 		return
 	}
 	if err == nil && canWait {
@@ -205,11 +205,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				if !cls.ModelNotFound {
 					markOpsRoutingCapacityLimitedIfNoAvailable(c, err)
 				}
-				message := cls.Message
-				if !cls.ModelNotFound {
-					message = "No available accounts: " + err.Error()
-				}
-				h.chatCompletionsErrorResponse(c, cls.Status, cls.ErrType, message)
+				h.chatCompletionsErrorResponse(c, cls.Status, cls.ErrType, cls.Message)
 				return
 			}
 			action := fs.HandleSelectionExhausted(c.Request.Context())
@@ -222,7 +218,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				if fs.LastFailoverErr != nil {
 					h.handleCCFailoverExhausted(c, fs.LastFailoverErr, streamStarted)
 				} else {
-					h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "server_error", "All available accounts exhausted")
+					h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "server_error", accountsExhaustedMessage)
 				}
 				return
 			}
@@ -235,7 +231,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		if !selection.Acquired {
 			if selection.WaitPlan == nil {
 				markOpsRoutingCapacityLimited(c)
-				h.chatCompletionsErrorResponse(c, http.StatusServiceUnavailable, "api_error", "No available accounts")
+				h.chatCompletionsErrorResponse(c, http.StatusServiceUnavailable, "api_error", noAccountMessage)
 				return
 			}
 			accountReleaseFunc, err = h.concurrencyHelper.AcquireAccountSlotWithWaitTimeout(
@@ -271,7 +267,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		var result *service.ForwardResult
 		if account.Platform == service.PlatformGemini {
 			if h.geminiCompatService == nil {
-				h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "upstream_error", "Gemini compatibility service is not configured")
+				h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "upstream_error", "未配置 Gemini 兼容服务，请联系管理员")
 				if accountReleaseFunc != nil {
 					accountReleaseFunc()
 				}
@@ -393,8 +389,8 @@ func (h *GatewayHandler) handleCCFailoverExhausted(c *gin.Context, lastErr *serv
 	}
 	if lastErr != nil && service.IsOpenAISilentRefusalErrorBody(lastErr.ResponseBody) {
 		service.SetOpsUpstreamError(c, statusCode, service.OpenAISilentRefusalClientMessage(), "")
-		h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "upstream_error", service.OpenAISilentRefusalClientMessage())
+		h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "upstream_error", upstreamEmptyCompletionMessage)
 		return
 	}
-	h.chatCompletionsErrorResponse(c, statusCode, "server_error", "All available accounts exhausted")
+	h.chatCompletionsErrorResponse(c, statusCode, "server_error", accountsExhaustedMessage)
 }

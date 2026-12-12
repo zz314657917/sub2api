@@ -138,6 +138,9 @@ func TestUpgradedSocketModelResolution(t *testing.T) {
 		require.Equal(t, tc.allowed, allowed)
 		require.Equal(t, !tc.allowed, c.IsAborted())
 		require.Empty(t, rec.Body.String(), "no HTTP error body after upgrade")
+		if tc.model == "unmatched" {
+			require.Contains(t, c.GetString(ContextKeyWSRouteDenial), "没有匹配的分组线路")
+		}
 	}
 }
 

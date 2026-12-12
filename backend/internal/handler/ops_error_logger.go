@@ -1453,11 +1453,26 @@ func classifyOpsIsBusinessLimited(errType, phase, code string, status int, messa
 		return true
 	}
 	// Avoid treating upstream rate limits as business-limited.
-	if errType == "rate_limit_error" && strings.Contains(strings.ToLower(message), "upstream") {
+	if errType == "rate_limit_error" && isOpsUpstreamMessage(message) {
 		return false
 	}
 	_ = status
 	return false
+}
+
+func isOpsInvalidOrMissingKey(msg string) bool {
+	return strings.Contains(msg, opsErrInvalidAPIKey) || strings.Contains(msg, opsErrAPIKeyRequired) ||
+		strings.Contains(msg, "invalid api key") || strings.Contains(msg, "api key is required") ||
+		strings.Contains(msg, "api 密钥无效") || strings.Contains(msg, "缺少 api 密钥")
+}
+
+func isOpsBalanceMessage(msg string) bool {
+	return strings.Contains(msg, opsErrInsufficientBalance) || strings.Contains(msg, opsErrInsufficientAccountBalance) ||
+		strings.Contains(msg, "账户余额不足")
+}
+
+func isOpsUpstreamMessage(message string) bool {
+	return strings.Contains(strings.ToLower(message), "upstream") || strings.Contains(message, "上游")
 }
 
 func isOpsClientAuthError(code string, msg string) bool {
@@ -1472,8 +1487,10 @@ func isOpsClientAuthError(code string, msg string) bool {
 		opsCodeGroupDisabled:
 		return true
 	}
-	return strings.Contains(msg, "invalid api key") ||
-		strings.Contains(msg, "api key is required") ||
+	return isOpsInvalidOrMissingKey(msg) ||
+		strings.Contains(msg, "api 密钥已停用") || strings.Contains(msg, "api 密钥已过期") ||
+		strings.Contains(msg, "找不到 api 密钥对应的账户") || strings.Contains(msg, "账户未启用") ||
+		strings.Contains(msg, "api 密钥所属分组已") || strings.Contains(msg, "api 密钥未分配分组") ||
 		strings.Contains(msg, "api key is disabled") ||
 		strings.Contains(msg, "user associated with api key not found") ||
 		strings.Contains(msg, "user account is not active") ||
@@ -1496,8 +1513,14 @@ func isOpsLocalBusinessLimitError(code string, msg string) bool {
 		strings.Contains(msg, "query parameter api_key is deprecated") ||
 		strings.Contains(msg, "no active subscription found for this group") ||
 		strings.Contains(msg, "subscription is invalid or expired") ||
-		strings.Contains(msg, opsErrInsufficientBalance) ||
-		strings.Contains(msg, "insufficient account balance") ||
+		isOpsBalanceMessage(msg) ||
+		strings.Contains(msg, "不再支持查询参数 api_key") || strings.Contains(msg, "不再支持通过查询参数传递密钥") ||
+		strings.Contains(msg, "当前分组没有有效订阅") || strings.Contains(msg, "订阅无效或已过期") ||
+		strings.Contains(msg, "订阅已过期") || strings.Contains(msg, "订阅已暂停") ||
+		strings.Contains(msg, "额度已用完") || strings.Contains(msg, "每分钟请求数已达上限") ||
+		strings.Contains(msg, "每分钟令牌数已达上限") || strings.Contains(msg, "排队请求过多") ||
+		strings.Contains(msg, "并发请求已达上限") || strings.Contains(msg, "当前分组不支持 gemini 接口") ||
+		strings.Contains(msg, "当前分组仅支持 claude code") || strings.Contains(msg, "当前分组不支持 /v1/messages") ||
 		strings.Contains(msg, "api key group platform is not gemini") ||
 		strings.Contains(msg, "api key 额度已用完") ||
 		strings.Contains(msg, "api key 5小时限额已用完") ||
@@ -1514,6 +1537,7 @@ func isOpsLocalBusinessLimitError(code string, msg string) bool {
 		strings.Contains(msg, "this group is restricted to claude code clients") ||
 		strings.Contains(msg, "this group does not allow /v1/messages dispatch") ||
 		strings.Contains(msg, "image generation is not enabled for this group") ||
+		strings.Contains(msg, "当前分组未开启图片生成") ||
 		strings.Contains(msg, "token counting is not supported for this platform") ||
 		strings.Contains(msg, "images api is not supported for this platform") ||
 		(strings.Contains(msg, "model ") && strings.Contains(msg, " not in whitelist")) ||
@@ -1550,7 +1574,7 @@ func hasOpsUpstreamErrorContext(c *gin.Context) bool {
 
 func isOpsNoAvailableAccountMessage(message string) bool {
 	msg := strings.ToLower(message)
-	return strings.Contains(msg, opsErrNoAvailableAccounts) ||
+	return strings.Contains(msg, "没有可用账号") || strings.Contains(msg, opsErrNoAvailableAccounts) ||
 		strings.Contains(msg, "no available account") ||
 		strings.Contains(msg, "no available gemini accounts") ||
 		strings.Contains(msg, "no available openai accounts") ||
@@ -1567,7 +1591,7 @@ func classifyOpsErrorOwner(phase string, message string) string {
 	case "routing", "internal":
 		return "platform"
 	default:
-		if strings.Contains(strings.ToLower(message), "upstream") {
+		if isOpsUpstreamMessage(message) {
 			return "provider"
 		}
 		return "platform"
@@ -1586,7 +1610,7 @@ func classifyOpsErrorSource(phase string, message string) string {
 	case "routing", "internal":
 		return "gateway"
 	default:
-		if strings.Contains(strings.ToLower(message), "upstream") {
+		if isOpsUpstreamMessage(message) {
 			return "upstream_http"
 		}
 		return "gateway"
@@ -1638,32 +1662,17 @@ func shouldSkipOpsErrorLog(ctx context.Context, ops *service.OpsService, message
 		return true
 	}
 
-	// Check if context canceled errors should be ignored (client disconnects)
-	if settings.IgnoreContextCanceled {
-		if strings.Contains(msgLower, opsErrContextCanceled) || strings.Contains(bodyLower, opsErrContextCanceled) {
+	for _, text := range []string{msgLower, bodyLower} {
+		if settings.IgnoreContextCanceled && (strings.Contains(text, opsErrContextCanceled) || strings.Contains(text, "请求已取消")) {
 			return true
 		}
-	}
-
-	// Check if "no available accounts" errors should be ignored
-	if settings.IgnoreNoAvailableAccounts {
-		if strings.Contains(msgLower, opsErrNoAvailableAccounts) || strings.Contains(bodyLower, opsErrNoAvailableAccounts) {
+		if settings.IgnoreNoAvailableAccounts && isOpsNoAvailableAccountMessage(text) {
 			return true
 		}
-	}
-
-	// Check if invalid/missing API key errors should be ignored (user misconfiguration)
-	if settings.IgnoreInvalidApiKeyErrors {
-		if strings.Contains(bodyLower, opsErrInvalidAPIKey) || strings.Contains(bodyLower, opsErrAPIKeyRequired) {
+		if settings.IgnoreInvalidApiKeyErrors && isOpsInvalidOrMissingKey(text) {
 			return true
 		}
-	}
-
-	// Check if insufficient balance errors should be ignored
-	if settings.IgnoreInsufficientBalanceErrors {
-		if strings.Contains(bodyLower, opsErrInsufficientBalance) || strings.Contains(bodyLower, opsErrInsufficientAccountBalance) ||
-			strings.Contains(bodyLower, opsErrInsufficientQuota) ||
-			strings.Contains(msgLower, opsErrInsufficientBalance) || strings.Contains(msgLower, opsErrInsufficientAccountBalance) {
+		if settings.IgnoreInsufficientBalanceErrors && (isOpsBalanceMessage(text) || strings.Contains(text, opsErrInsufficientQuota)) {
 			return true
 		}
 	}

@@ -277,7 +277,7 @@ func TestGatewayHandlerKeyBillingInfoRejectsAmbiguousMultiGroupKey(t *testing.T)
 		"type": "error",
 		"error": {
 			"type": "conflict_error",
-			"message": "Billing information is unavailable for API keys with multiple routing groups"
+			"message": "该密钥关联多个分组，请使用单分组密钥查询计费信息"
 		}
 	}`, w.Body.String())
 }

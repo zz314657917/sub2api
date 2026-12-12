@@ -36,23 +36,23 @@ type keyBillingInfoResponse struct {
 func (h *GatewayHandler) KeyBillingInfo(c *gin.Context) {
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
-		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
+		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", middleware2.InvalidAPIKeyMessage)
 		return
 	}
 	if h.cfg != nil && h.cfg.RunMode == config.RunModeSimple {
-		h.errorResponse(c, http.StatusNotFound, "not_found_error", "Billing information is not supported in simple mode")
+		h.errorResponse(c, http.StatusNotFound, "not_found_error", "简易模式不支持查询计费信息，请联系管理员")
 		return
 	}
 	if hasAmbiguousKeyBillingGroups(apiKey) {
-		h.errorResponse(c, http.StatusConflict, "conflict_error", "Billing information is unavailable for API keys with multiple routing groups")
+		h.errorResponse(c, http.StatusConflict, "conflict_error", "该密钥关联多个分组，请使用单分组密钥查询计费信息")
 		return
 	}
 	if apiKey.GroupID == nil {
-		h.errorResponse(c, http.StatusForbidden, "permission_error", "API key is not assigned to a group")
+		h.errorResponse(c, http.StatusForbidden, "permission_error", "API 密钥未分配分组，请联系管理员分配分组")
 		return
 	}
 	if apiKey.Group == nil {
-		h.errorResponse(c, http.StatusInternalServerError, "api_error", "Billing information is unavailable")
+		h.errorResponse(c, http.StatusInternalServerError, "api_error", "暂时无法查询计费信息，请稍后重试")
 		return
 	}
 
@@ -60,14 +60,14 @@ func (h *GatewayHandler) KeyBillingInfo(c *gin.Context) {
 	if h.apiKeyService != nil {
 		base, factor, override, err := h.apiKeyService.CurrentKeyBillingRates(c.Request.Context(), apiKey)
 		if err != nil {
-			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Billing information is unavailable")
+			h.errorResponse(c, http.StatusInternalServerError, "api_error", "暂时无法查询计费信息，请稍后重试")
 			return
 		}
 		info = buildKeyBillingInfoWithVIP(apiKey, base, factor, override, timezone.Now())
 	} else {
 		resolvedRate, ok := h.resolveKeyBillingRate(c, apiKey)
 		if !ok {
-			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Billing information is unavailable")
+			h.errorResponse(c, http.StatusInternalServerError, "api_error", "暂时无法查询计费信息，请稍后重试")
 			return
 		}
 		info = buildKeyBillingInfo(apiKey, resolvedRate, timezone.Now())

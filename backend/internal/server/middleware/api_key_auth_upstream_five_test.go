@@ -112,7 +112,7 @@ func TestUpstreamFiveAuthInvalidUTF8BothEnvelopes(t *testing.T) {
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)
 			require.Equal(t, http.StatusUnauthorized, w.Code)
-			require.Contains(t, w.Body.String(), "Invalid API key")
+			require.Contains(t, w.Body.String(), "API 密钥无效，请检查密钥是否完整或更换密钥")
 		})
 	}
 }

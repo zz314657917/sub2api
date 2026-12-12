@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 )
 
@@ -15,13 +14,18 @@ func concurrencyErrorResponse(err error, slotType string) (int, string, string) 
 		if concurrencyErr.SlotType != "" {
 			slotType = concurrencyErr.SlotType
 		}
-		return http.StatusTooManyRequests, "rate_limit_error",
-			fmt.Sprintf("Concurrency limit exceeded for %s, please retry later", slotType)
+		message := "并发请求已达上限，请等待已有请求完成后再试"
+		if slotType == "user" {
+			message = "您的并发请求已达上限，请等待已有请求完成后再试"
+		} else if slotType == "account" {
+			message = "服务账号并发请求已达上限，请稍后重试"
+		}
+		return http.StatusTooManyRequests, "rate_limit_error", message
 	}
 
 	if errors.Is(err, context.Canceled) {
-		return statusClientClosedRequest, "api_error", "context canceled"
+		return statusClientClosedRequest, "api_error", "请求已取消，如需继续请重新发送"
 	}
 
-	return http.StatusServiceUnavailable, "api_error", "Service temporarily unavailable, please retry later"
+	return http.StatusServiceUnavailable, "api_error", serviceUnavailableMessage
 }

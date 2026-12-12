@@ -15,6 +15,37 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// 鉴权和协议处理器共用对客文案，错误码及响应结构仍由各入口决定。
+const (
+	InsufficientBalanceMessage = "账户余额不足，充值请前往：https://ai.3zapi.com/purchase"
+	InvalidAPIKeyMessage = "API 密钥无效，请检查密钥是否完整或更换密钥"
+	APIKeyQuotaMessage = "API 密钥额度已用完，请调整额度或更换密钥"
+	APIKeyExpiredMessage = "API 密钥已过期，请延长有效期或更换密钥"
+	CafeUnavailableMessage = "网咖账号暂不可用，请稍后重试或联系管理员"
+	noSubscriptionMessage = "当前分组没有有效订阅，请开通订阅或切换分组"
+)
+
+func SubscriptionErrorMessage(err error) string {
+	switch {
+	case errors.Is(err, service.ErrSubscriptionNotFound):
+		return noSubscriptionMessage
+	case errors.Is(err, service.ErrSubscriptionExpired):
+		return "订阅已过期，请续订或切换分组"
+	case errors.Is(err, service.ErrSubscriptionSuspended):
+		return "订阅已暂停，请联系管理员恢复"
+	case errors.Is(err, service.ErrSubscriptionInvalid):
+		return "订阅无效或已过期，请检查订阅状态或切换分组"
+	case errors.Is(err, service.ErrDailyLimitExceeded):
+		return "订阅每日额度已用完，请等额度重置后再试"
+	case errors.Is(err, service.ErrWeeklyLimitExceeded):
+		return "订阅每周额度已用完，请等额度重置后再试"
+	case errors.Is(err, service.ErrMonthlyLimitExceeded):
+		return "订阅每月额度已用完，请等额度重置后再试"
+	default:
+		return "订阅校验失败，请稍后重试或联系管理员"
+	}
+}
+
 // NewAPIKeyAuthMiddleware 创建 API Key 认证中间件
 func NewAPIKeyAuthMiddleware(apiKeyService *service.APIKeyService, subscriptionService *service.SubscriptionService, cfg *config.Config) APIKeyAuthMiddleware {
 	return APIKeyAuthMiddleware(apiKeyAuthWithSubscription(apiKeyService, subscriptionService, cfg))
@@ -39,7 +70,7 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		queryKey := strings.TrimSpace(c.Query("key"))
 		queryApiKey := strings.TrimSpace(c.Query("api_key"))
 		if queryKey != "" || queryApiKey != "" {
-			AbortWithError(c, 400, "api_key_in_query_deprecated", "API key in query parameter is deprecated. Please use Authorization header instead.")
+			AbortWithError(c, 400, "api_key_in_query_deprecated", "不再支持通过查询参数传递密钥，请改用 Authorization: Bearer 请求头")
 			return
 		}
 
@@ -56,7 +87,7 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		}
 
 		if videoRead && apiKeyString == "" {
-			AbortWithError(c, http.StatusUnauthorized, "API_KEY_REQUIRED", "Bearer API key required")
+			AbortWithError(c, http.StatusUnauthorized, "API_KEY_REQUIRED", "缺少 API 密钥，请在 Authorization 请求头中使用 Bearer 格式")
 			return
 		}
 
@@ -72,7 +103,7 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 
 		// 如果所有header都没有API key
 		if apiKeyString == "" {
-			AbortWithError(c, 401, "API_KEY_REQUIRED", "API key is required in Authorization header (Bearer scheme), x-api-key header, or x-goog-api-key header")
+			AbortWithError(c, 401, "API_KEY_REQUIRED", "缺少 API 密钥，请使用 Authorization: Bearer、x-api-key 或 x-goog-api-key 请求头")
 			return
 		}
 
@@ -81,17 +112,17 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		apiKey, err := apiKeyService.GetByKey(c.Request.Context(), apiKeyString)
 		if err != nil {
 			if errors.Is(err, service.ErrAPIKeyNotFound) {
-				AbortWithError(c, 401, "INVALID_API_KEY", "Invalid API key")
+				AbortWithError(c, 401, "INVALID_API_KEY", InvalidAPIKeyMessage)
 				return
 			}
 			if abortIfAPIKeyLookupClientGone(c) {
 				return
 			}
 			if videoRead {
-				AbortWithError(c, http.StatusServiceUnavailable, "VIDEO_RETAIL_UNAVAILABLE", "Video retail data is temporarily unavailable")
+				AbortWithError(c, http.StatusServiceUnavailable, "VIDEO_RETAIL_UNAVAILABLE", "视频服务数据暂不可用，请稍后重试")
 				return
 			}
-			AbortWithError(c, 500, "INTERNAL_ERROR", "Failed to validate API key")
+			AbortWithError(c, 500, "INTERNAL_ERROR", "暂时无法验证 API 密钥，请稍后重试")
 			return
 		}
 
@@ -101,7 +132,7 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		if !apiKey.IsActive() &&
 			apiKey.Status != service.StatusAPIKeyExpired &&
 			apiKey.Status != service.StatusAPIKeyQuotaExhausted {
-			AbortWithError(c, 401, "API_KEY_DISABLED", "API key is disabled")
+			AbortWithError(c, 401, "API_KEY_DISABLED", "API 密钥已停用，请启用或更换密钥")
 			return
 		}
 
@@ -113,23 +144,23 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			allowed, _ := ip.CheckIPRestrictionWithCompiledRules(clientIP, apiKey.CompiledIPWhitelist, apiKey.CompiledIPBlacklist)
 			if !allowed {
 				if clientIP == "" {
-					clientIP = "unknown"
+					clientIP = "未知"
 				}
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonIPRestriction)
-				AbortWithError(c, 403, "ACCESS_DENIED", fmt.Sprintf("Access denied. Your IP is %s", clientIP))
+				AbortWithError(c, 403, "ACCESS_DENIED", fmt.Sprintf("当前 IP（%s）无权访问，请检查密钥的 IP 限制", clientIP))
 				return
 			}
 		}
 
 		// 检查关联的用户
 		if apiKey.User == nil {
-			AbortWithError(c, 401, "USER_NOT_FOUND", "User associated with API key not found")
+			AbortWithError(c, 401, "USER_NOT_FOUND", "找不到 API 密钥对应的账户，请更换密钥或联系管理员")
 			return
 		}
 
 		// 检查用户状态
 		if !apiKey.User.IsActive() {
-			AbortWithError(c, 401, "USER_INACTIVE", "User account is not active")
+			AbortWithError(c, 401, "USER_INACTIVE", "账户未启用，请联系管理员")
 			return
 		}
 		if videoRead {
@@ -143,7 +174,7 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			return
 		}
 		if apiKey.IsCafeRoomManaged() && apiKey.PinnedAccountID <= 0 {
-			AbortWithError(c, http.StatusForbidden, "CAFE_ACCOUNT_UNAVAILABLE", "the cafe account is temporarily unavailable")
+			AbortWithError(c, http.StatusForbidden, "CAFE_ACCOUNT_UNAVAILABLE", CafeUnavailableMessage)
 			return
 		}
 		billingInfoRequest := c.Request.URL.Path == "/v1/sub2api/billing"
@@ -157,7 +188,7 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			}
 			apiKey = resolveAPIKeyForRequest(c, apiKeyService, apiKey)
 			if apiKey == nil {
-				AbortWithError(c, http.StatusForbidden, "NO_MATCHING_GROUP_ROUTE", "No available group route matches the request")
+				AbortWithError(c, http.StatusForbidden, "NO_MATCHING_GROUP_ROUTE", "没有匹配的分组线路，请检查接口或切换分组")
 				return
 			}
 		}
@@ -203,7 +234,7 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			)
 			if subErr != nil {
 				if !skipBilling {
-					AbortWithError(c, 403, "SUBSCRIPTION_NOT_FOUND", "No active subscription found for this group")
+					AbortWithError(c, 403, "SUBSCRIPTION_NOT_FOUND", noSubscriptionMessage)
 					return
 				}
 				// skipBilling: 订阅不存在也放行，handler 会返回可用的数据
@@ -221,13 +252,13 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 				abortWithAPIKeyQuotaError(c)
 				return
 			case service.StatusAPIKeyExpired:
-				AbortWithError(c, 403, "API_KEY_EXPIRED", "API key 已过期")
+				AbortWithError(c, 403, "API_KEY_EXPIRED", APIKeyExpiredMessage)
 				return
 			}
 
 			// 运行时过期/配额检查（即使状态是 active，也要检查时间和用量）
 			if apiKey.IsExpired() {
-				AbortWithError(c, 403, "API_KEY_EXPIRED", "API key 已过期")
+				AbortWithError(c, 403, "API_KEY_EXPIRED", APIKeyExpiredMessage)
 				return
 			}
 			if apiKey.IsQuotaExhausted() {
@@ -348,7 +379,7 @@ func isSkippableSubscriptionRouteError(err error) bool {
 }
 
 func abortWithAPIKeyQuotaError(c *gin.Context) {
-	const message = "API key 额度已用完"
+	const message = APIKeyQuotaMessage
 	if isOpenAIResponsesAPIKeyRequest(c) {
 		abortWithOpenAIQuotaError(c, http.StatusTooManyRequests, message)
 		return
@@ -481,14 +512,14 @@ func ResolveAPIKeyForModelRequest(c *gin.Context, apiKeyService *service.APIKeyS
 	if err != nil {
 		if errors.Is(err, service.ErrAPIKeyRouteTemporarilyUnavailable) {
 			c.Header("Retry-After", "5")
-			AbortWithError(c, http.StatusServiceUnavailable, "GROUP_ROUTE_TEMPORARILY_UNAVAILABLE", "Compatible group routes are temporarily unavailable")
+			AbortWithError(c, http.StatusServiceUnavailable, "GROUP_ROUTE_TEMPORARILY_UNAVAILABLE", "匹配的分组线路暂不可用，请稍后重试")
 		} else {
-			AbortWithError(c, http.StatusRequestTimeout, "REQUEST_TIMEOUT", "Request cancelled while selecting a group route")
+			AbortWithError(c, http.StatusRequestTimeout, "REQUEST_TIMEOUT", "选择分组线路时请求已取消，请重新发送请求")
 		}
 		return nil, false
 	}
 	if resolved == nil {
-		AbortWithError(c, http.StatusForbidden, "NO_MATCHING_GROUP_ROUTE", "No available group route matches the requested model or request type")
+		AbortWithError(c, http.StatusForbidden, "NO_MATCHING_GROUP_ROUTE", "没有匹配的分组线路，请检查模型和接口或切换分组")
 		return nil, false
 	}
 	// Select the concrete scheduler bucket without changing the stored composite group,
@@ -542,6 +573,9 @@ func releaseUnusedAPIKeyRouteProbe(c *gin.Context, apiKeyService *service.APIKey
 
 const resolvingUpgradedSocket = "api_key_resolving_upgraded_socket"
 
+// ContextKeyWSRouteDenial 保存握手后分组或计费校验拒绝时的对客提示。
+const ContextKeyWSRouteDenial = "api_key_ws_route_denial"
+
 // ResolveAPIKeyForUpgradedWebSocket runs the same checks after a successful
 // handshake. The caller reports denials on the socket, not the HTTP writer.
 func ResolveAPIKeyForUpgradedWebSocket(c *gin.Context, svc *service.APIKeyService, key *service.APIKey, model string, imageIntent bool) (*service.APIKey, bool) {
@@ -558,7 +592,7 @@ func abortAPIKeyRouteRetryIfStopped(c *gin.Context) bool {
 	}
 	if c.Request.Context().Err() != nil {
 		c.Set(contextKeyAPIKeyRouteLocalTerminal, true)
-		AbortWithError(c, http.StatusRequestTimeout, "REQUEST_TIMEOUT", "Request cancelled while selecting a group route")
+		AbortWithError(c, http.StatusRequestTimeout, "REQUEST_TIMEOUT", "选择分组线路时请求已取消，请重新发送请求")
 		return true
 	}
 	return false
@@ -628,7 +662,7 @@ func refreshSubscriptionContextForResolvedAPIKey(c *gin.Context, apiKey *service
 			setSubscriptionContext(c, nil)
 			return true
 		}
-		AbortWithError(c, 403, "SUBSCRIPTION_NOT_FOUND", "No active subscription found for this group")
+		AbortWithError(c, 403, "SUBSCRIPTION_NOT_FOUND", noSubscriptionMessage)
 		return false
 	}
 	if needsMaintenance, validateErr := subscriptionService.ValidateAndCheckLimits(subscription, apiKey.Group); validateErr != nil {
@@ -640,7 +674,7 @@ func refreshSubscriptionContextForResolvedAPIKey(c *gin.Context, apiKey *service
 			code = "USAGE_LIMIT_EXCEEDED"
 			status = 429
 		}
-		AbortWithError(c, status, code, validateErr.Error())
+		AbortWithError(c, status, code, SubscriptionErrorMessage(validateErr))
 		return false
 	} else if needsMaintenance {
 		maintenanceCopy := *subscription
@@ -729,7 +763,7 @@ func enforceGroupBilling(c *gin.Context, apiKey *service.APIKey, subscription *s
 			}
 			sub, err := subscriptionService.GetActiveSubscription(c.Request.Context(), userID, apiKey.Group.ID)
 			if err != nil {
-				AbortWithError(c, 403, "SUBSCRIPTION_NOT_FOUND", "No active subscription found for this group")
+				AbortWithError(c, 403, "SUBSCRIPTION_NOT_FOUND", noSubscriptionMessage)
 				return false
 			}
 			subscription = sub
@@ -744,7 +778,7 @@ func enforceGroupBilling(c *gin.Context, apiKey *service.APIKey, subscription *s
 				code = "USAGE_LIMIT_EXCEEDED"
 				status = 429
 			}
-			AbortWithError(c, status, code, validateErr.Error())
+			AbortWithError(c, status, code, SubscriptionErrorMessage(validateErr))
 			return false
 		}
 		if needsMaintenance {
@@ -762,7 +796,7 @@ func enforceGroupBilling(c *gin.Context, apiKey *service.APIKey, subscription *s
 		return true
 	}
 	if apiKey.User.Balance <= 0 {
-		AbortWithError(c, 403, "INSUFFICIENT_BALANCE", "Insufficient account balance")
+		AbortWithError(c, 403, "INSUFFICIENT_BALANCE", InsufficientBalanceMessage)
 		return false
 	}
 	return true
@@ -807,7 +841,7 @@ func abortIfAPIKeyGroupNotAllowed(c *gin.Context, apiKey *service.APIKey) bool {
 		return false
 	}
 	service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonAPIKeyGroupUnavailable)
-	AbortWithError(c, 403, "GROUP_NOT_ALLOWED", "API Key 所属专属分组不再允许当前用户使用")
+	AbortWithError(c, 403, "GROUP_NOT_ALLOWED", "当前账户无权使用此专属分组，请切换分组或联系管理员")
 	return true
 }
 
@@ -828,10 +862,10 @@ func validateAPIKeyGroupAvailable(apiKey *service.APIKey) (string, string, bool)
 	}
 	group := apiKey.Group
 	if group == nil || strings.EqualFold(group.Status, "deleted") {
-		return "GROUP_DELETED", "API Key 所属分组已删除", false
+		return "GROUP_DELETED", "API 密钥所属分组已删除，请切换分组", false
 	}
 	if !group.IsActive() {
-		return "GROUP_DISABLED", "API Key 所属分组已停用", false
+		return "GROUP_DISABLED", "API 密钥所属分组已停用，请切换分组", false
 	}
 	return "", "", true
 }

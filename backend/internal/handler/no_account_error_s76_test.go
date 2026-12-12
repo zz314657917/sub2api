@@ -73,6 +73,6 @@ func TestClassifyNoAccountError_CafeManagedKeyKeepsStableUnavailableCode(t *test
 
 	require.Equal(t, http.StatusForbidden, cls.Status)
 	require.Equal(t, "CAFE_ACCOUNT_UNAVAILABLE", cls.ErrType)
-	require.Equal(t, "the cafe account is temporarily unavailable", cls.Message)
+	require.Equal(t, "网咖账号暂不可用，请稍后重试或联系管理员", cls.Message)
 	require.False(t, cls.ModelNotFound)
 }

@@ -138,7 +138,7 @@ func TestDeepSeekCompat20261022CNImageGenerationHandlerDenied(t *testing.T) {
 				router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body)))
 				require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 				require.Equal(t, "invalid_request_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
-				require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), "Image generation is not supported")
+				require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), "当前平台不支持生成图片")
 				require.Zero(t, calls.Load())
 				require.Empty(t, fixture.up.ids)
 				require.Zero(t, fixture.slots.acquired, "reject before account selection/acquisition")

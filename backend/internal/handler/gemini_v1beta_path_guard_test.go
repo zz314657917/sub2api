@@ -45,7 +45,7 @@ func TestGeminiV1BetaInvalidModelPathSegments(t *testing.T) {
 			h.GeminiV1BetaGetModel(c)
 
 			require.Equal(t, http.StatusBadRequest, rec.Code)
-			require.Contains(t, rec.Body.String(), "Invalid model in URL")
+			require.Contains(t, rec.Body.String(), "请求路径中的模型名称无效")
 		})
 
 		t.Run("models_action_"+model, func(t *testing.T) {
@@ -59,7 +59,7 @@ func TestGeminiV1BetaInvalidModelPathSegments(t *testing.T) {
 			h.GeminiV1BetaModels(c)
 
 			require.Equal(t, http.StatusBadRequest, rec.Code)
-			require.Contains(t, rec.Body.String(), "Invalid model in URL")
+			require.Contains(t, rec.Body.String(), "请求路径中的模型名称无效")
 		})
 	}
 }
