@@ -339,6 +339,7 @@ func TestSettingService_UpdateSettings_LeaderboardDailyRewardNormalizesAmounts(t
 		LeaderboardDailyRewardRank1Amount:        10.5,
 		LeaderboardDailyRewardRank2Amount:        -2,
 		LeaderboardDailyRewardRank3Amount:        1.25,
+		LeaderboardMinAccountAgeDays:             7,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "true", repo.updates[SettingKeyLeaderboardDailyRewardEnabled])
@@ -355,6 +356,15 @@ func TestSettingService_UpdateSettings_LeaderboardDailyRewardNormalizesAmounts(t
 	err = svc.UpdateSettings(context.Background(), &SystemSettings{LeaderboardMinAccountAgeDays: -1})
 	require.NoError(t, err)
 	require.Equal(t, "7", repo.updates[SettingKeyLeaderboardMinAccountAgeDays])
+
+	err = svc.UpdateSettings(context.Background(), &SystemSettings{LeaderboardMinAccountAgeDays: 3650})
+	require.NoError(t, err)
+	require.Equal(t, "3650", repo.updates[SettingKeyLeaderboardMinAccountAgeDays])
+
+	err = svc.UpdateSettings(context.Background(), &SystemSettings{LeaderboardMinAccountAgeDays: 3651})
+	require.NoError(t, err)
+	require.Equal(t, "7", repo.updates[SettingKeyLeaderboardMinAccountAgeDays])
+	require.Equal(t, 7, svc.parseSettings(nil).LeaderboardMinAccountAgeDays)
 }
 
 func TestSettingService_WelfareRechargeDrawSwitch(t *testing.T) {

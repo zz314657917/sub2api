@@ -11,6 +11,7 @@ import (
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/enttest"
+	"github.com/Wei-Shaw/sub2api/ent/redeemcode"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/stretchr/testify/require"
@@ -262,9 +263,15 @@ func TestVerifyOrderByOutTradeNoBackfillsTradeNoFromPaidQuery(t *testing.T) {
 	require.Equal(t, "upstream-trade-123", reloaded.PaymentTradeNo)
 
 	require.Equal(t, 88.0, userRepo.getByIDUser.Balance)
-	require.Len(t, redeemRepo.useCalls, 1)
-	require.Equal(t, int64(1), redeemRepo.useCalls[0].id)
-	require.Equal(t, user.ID, redeemRepo.useCalls[0].userID)
+	require.Empty(t, redeemRepo.useCalls)
+	requirePersistedPaymentCredit(t, ctx, client, reloaded, 88)
+	again, err := svc.VerifyOrderByOutTradeNo(ctx, order.OutTradeNo, user.ID)
+	require.NoError(t, err)
+	require.Equal(t, OrderStatusCompleted, again.Status)
+	require.Equal(t, "upstream-trade-123", again.PaymentTradeNo)
+	require.Equal(t, 1, provider.queryCalls)
+	require.Equal(t, 88.0, userRepo.getByIDUser.Balance)
+	requirePersistedPaymentCredit(t, ctx, client, again, 88)
 
 	notification := requireSystemTicketNotification(t, systemRepo, user.ID, SystemTicketEventPaymentCompleted, SystemTicketEventPaymentCompleted+":"+strconv.FormatInt(order.ID, 10))
 	require.Equal(t, float64(order.ID), notification.Metadata["order_id"])
@@ -676,7 +683,27 @@ func TestReconcilePendingWxpayOrdersBackfillsPaidOrder(t *testing.T) {
 	require.Equal(t, OrderStatusCompleted, reloaded.Status)
 	require.Equal(t, "wxpay-upstream-trade-123", reloaded.PaymentTradeNo)
 	require.Equal(t, 50.0, userRepo.getByIDUser.Balance)
-	require.Len(t, redeemRepo.useCalls, 1)
+	require.Empty(t, redeemRepo.useCalls)
+	requirePersistedPaymentCredit(t, ctx, client, reloaded, 50)
+	recovered, err = svc.ReconcilePendingWxpayOrders(ctx)
+	require.NoError(t, err)
+	require.Zero(t, recovered)
+	require.Equal(t, 1, provider.queryCalls)
+	require.Equal(t, 50.0, userRepo.getByIDUser.Balance)
+	requirePersistedPaymentCredit(t, ctx, client, reloaded, 50)
+}
+
+func requirePersistedPaymentCredit(t *testing.T, ctx context.Context, client *dbent.Client, order *dbent.PaymentOrder, amount float64) {
+	t.Helper()
+	credit, err := client.RedeemCode.Query().Where(redeemcode.CodeEQ(order.RechargeCode)).Only(ctx)
+	require.NoError(t, err)
+	require.Equal(t, RedeemTypeBalance, credit.Type)
+	require.Equal(t, amount, credit.Value)
+	require.Equal(t, StatusUsed, credit.Status)
+	require.NotNil(t, credit.UsedBy)
+	require.Equal(t, order.UserID, *credit.UsedBy)
+	require.NotNil(t, credit.UsedAt)
+	require.False(t, credit.UsedAt.IsZero())
 }
 
 func TestVerifyOrderByOutTradeNoUsesOutTradeNoWhenPaymentTradeNoAlreadyExistsForAlipay(t *testing.T) {

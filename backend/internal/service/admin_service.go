@@ -31,6 +31,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/Wei-Shaw/sub2api/internal/util/httputil"
+	"github.com/google/uuid"
 )
 
 // AdminService interface defines admin management operations
@@ -1329,7 +1330,7 @@ func (s *adminServiceImpl) UpdateUserBalance(ctx context.Context, userID int64, 
 	if operation == "add" && balanceDiff > 0 && s.systemTicketSvc != nil {
 		event := SystemTicketNotification{
 			EventType: SystemTicketEventAdminBalanceAdded,
-			EventKey:  fmt.Sprintf("%s:%d:%d", SystemTicketEventAdminBalanceAdded, userID, time.Now().UnixNano()),
+			EventKey:  fmt.Sprintf("%s:%d:%s", SystemTicketEventAdminBalanceAdded, userID, uuid.NewString()),
 			Content:   fmt.Sprintf("管理员已为你增加额度 %.4f，本次加款后余额为 %.4f。", balanceDiff, change.New),
 			Metadata:  map[string]any{"action_type": SystemTicketEventAdminBalanceAdded, "amount": balanceDiff, "balance_after": change.New},
 		}
@@ -4286,14 +4287,23 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		}
 	}
 	if input.RateMultiplier != nil {
+		conflicts := make(map[int64]struct{})
 		for _, accountID := range input.AccountIDs {
 			account, ok := accountsByID[accountID]
 			if !ok {
-				return nil, ErrAccountNotFound
+				if len(conflicts) == 0 {
+					return nil, ErrAccountNotFound
+				}
+				continue
 			}
 			if upstreamBillingRateSyncEnabled(account) && !(input.ProbeEnabled != nil && !*input.ProbeEnabled) {
-				return nil, ErrUpstreamBillingRateSyncBulkConflict
+				conflicts[accountID] = struct{}{}
 			}
+		}
+		if len(conflicts) > 0 {
+			return nil, ErrUpstreamBillingRateSyncBulkConflict.WithMetadata(map[string]string{
+				"count": strconv.Itoa(len(conflicts)),
+			})
 		}
 	}
 	if hasAvailabilityUpdate {

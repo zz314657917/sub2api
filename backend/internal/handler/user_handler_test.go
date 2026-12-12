@@ -411,23 +411,47 @@ type userHandlerEmailCacheStub struct {
 }
 
 type userHandlerRefreshTokenCacheStub struct {
+	tokens         map[string]service.RefreshTokenData
 	revokedUserIDs []int64
 }
 
-func (s *userHandlerRefreshTokenCacheStub) StoreRefreshToken(context.Context, string, *service.RefreshTokenData, time.Duration) error {
+func (s *userHandlerRefreshTokenCacheStub) StoreRefreshToken(_ context.Context, hash string, data *service.RefreshTokenData, _ time.Duration) error {
+	if s.tokens == nil {
+		s.tokens = make(map[string]service.RefreshTokenData)
+	}
+	s.tokens[hash] = *data
 	return nil
 }
 
-func (s *userHandlerRefreshTokenCacheStub) GetRefreshToken(context.Context, string) (*service.RefreshTokenData, error) {
-	return nil, service.ErrRefreshTokenNotFound
+func (s *userHandlerRefreshTokenCacheStub) GetRefreshToken(_ context.Context, hash string) (*service.RefreshTokenData, error) {
+	data, ok := s.tokens[hash]
+	if !ok {
+		return nil, service.ErrRefreshTokenNotFound
+	}
+	return &data, nil
 }
 
-func (s *userHandlerRefreshTokenCacheStub) DeleteRefreshToken(context.Context, string) error {
+func (s *userHandlerRefreshTokenCacheStub) DeleteRefreshToken(_ context.Context, hash string) error {
+	delete(s.tokens, hash)
 	return nil
+}
+
+func (s *userHandlerRefreshTokenCacheStub) ConsumeRefreshToken(ctx context.Context, hash string) (*service.RefreshTokenData, error) {
+	data, err := s.GetRefreshToken(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	delete(s.tokens, hash)
+	return data, nil
 }
 
 func (s *userHandlerRefreshTokenCacheStub) DeleteUserRefreshTokens(_ context.Context, userID int64) error {
 	s.revokedUserIDs = append(s.revokedUserIDs, userID)
+	for hash, data := range s.tokens {
+		if data.UserID == userID {
+			delete(s.tokens, hash)
+		}
+	}
 	return nil
 }
 
@@ -615,7 +639,7 @@ func TestUserHandlerUnbindIdentityReturnsUpdatedProfile(t *testing.T) {
 	require.Equal(t, false, linuxdoBinding["bound"])
 }
 
-func TestUserHandlerUnbindIdentityRevokesAllUserSessionsWhenAuthServiceConfigured(t *testing.T) {
+func TestUserHandlerUnbindIdentityRevokesOnlyThatUsersRefreshSessions(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	repo := &userHandlerRepoStub{
@@ -647,8 +671,20 @@ func TestUserHandlerUnbindIdentityRevokesAllUserSessionsWhenAuthServiceConfigure
 			ExpireHour: 1,
 		},
 	}
+	cfg.JWT.RefreshTokenExpireDays = 1
 	authService := service.NewAuthService(nil, repo, nil, refreshTokenCache, cfg, nil, nil, nil, nil, nil, nil, nil)
 	handler := NewUserHandler(service.NewUserService(repo, nil, nil, nil), authService, nil, nil, nil)
+
+	ctx := context.Background()
+	first, err := authService.GenerateTokenPair(ctx, repo.user, "")
+	require.NoError(t, err)
+	rotated, err := authService.RefreshTokenPair(ctx, first.RefreshToken)
+	require.NoError(t, err, "the refresh session must work before unbind")
+	second, err := authService.GenerateTokenPair(ctx, repo.user, "")
+	require.NoError(t, err)
+	otherUser := &service.User{ID: 24, Email: "other@example.com", Status: service.StatusActive, Role: service.RoleUser}
+	otherSession, err := authService.GenerateTokenPair(ctx, otherUser, "")
+	require.NoError(t, err)
 
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
@@ -660,7 +696,18 @@ func TestUserHandlerUnbindIdentityRevokesAllUserSessionsWhenAuthServiceConfigure
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, []int64{23}, refreshTokenCache.revokedUserIDs)
-	require.Equal(t, int64(5), repo.user.TokenVersion)
+	require.Equal(t, int64(4), repo.user.TokenVersion, "unbind does not change persisted credential material")
+	for _, token := range []string{rotated.RefreshToken, second.RefreshToken} {
+		pair, err := authService.RefreshTokenPair(ctx, token)
+		require.ErrorIs(t, err, service.ErrRefreshTokenInvalid)
+		require.Nil(t, pair)
+	}
+	require.Len(t, refreshTokenCache.tokens, 1, "only the other user's session must remain")
+	for _, data := range refreshTokenCache.tokens {
+		require.Equal(t, otherUser.ID, data.UserID)
+	}
+	require.NoError(t, authService.RevokeRefreshToken(ctx, otherSession.RefreshToken))
+	require.Empty(t, refreshTokenCache.tokens)
 }
 
 func TestUserHandlerUnbindIdentityDoesNotRevokeSessionsWhenNothingWasUnbound(t *testing.T) {
@@ -690,8 +737,13 @@ func TestUserHandlerUnbindIdentityDoesNotRevokeSessionsWhenNothingWasUnbound(t *
 			ExpireHour: 1,
 		},
 	}
+	cfg.JWT.RefreshTokenExpireDays = 1
 	authService := service.NewAuthService(nil, repo, nil, refreshTokenCache, cfg, nil, nil, nil, nil, nil, nil, nil)
 	handler := NewUserHandler(service.NewUserService(repo, nil, nil, nil), authService, nil, nil, nil)
+
+	ctx := context.Background()
+	pair, err := authService.GenerateTokenPair(ctx, repo.user, "")
+	require.NoError(t, err)
 
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
@@ -705,6 +757,8 @@ func TestUserHandlerUnbindIdentityDoesNotRevokeSessionsWhenNothingWasUnbound(t *
 	require.Empty(t, repo.unbound)
 	require.Empty(t, refreshTokenCache.revokedUserIDs)
 	require.Equal(t, int64(4), repo.user.TokenVersion)
+	_, err = authService.RefreshTokenPair(ctx, pair.RefreshToken)
+	require.NoError(t, err, "a no-op unbind must leave the refresh session usable")
 }
 
 func TestUserHandlerBindEmailIdentityRejectsWrongCurrentPasswordForBoundEmail(t *testing.T) {

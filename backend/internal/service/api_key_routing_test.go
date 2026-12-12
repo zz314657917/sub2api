@@ -148,17 +148,18 @@ func TestAPIKeyResolveForModelRequestMatchesModelPattern(t *testing.T) {
 	key := &APIKey{
 		GroupID: &textGroupID,
 		Group: &Group{
-			ID:       textGroupID,
-			Platform: PlatformOpenAI,
-			Status:   StatusActive,
-			Hydrated: true,
+			ID:                 textGroupID,
+			Platform:           PlatformOpenAI,
+			Status:             StatusActive,
+			Hydrated:           true,
+			ModelMatchPatterns: []string{"*"},
 		},
 		MultiGroupRoutes: []domain.APIKeyMultiGroupRoute{
 			{GroupID: textGroupID, Priority: 1, Weight: 1, Enabled: true, TextOnly: true},
 			{GroupID: imageGroupID, Priority: 1, Weight: 1, Enabled: true, ModelPatterns: []string{"gpt-image-*"}, ImageOnly: true},
 		},
 		MultiGroupRouteGroups: []*Group{
-			{ID: imageGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, AllowImageGeneration: true},
+			{ID: imageGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, RoutingScope: GroupRoutingScopeImage, ModelMatchPatterns: []string{"*"}, AllowImageGeneration: true},
 		},
 	}
 
@@ -178,10 +179,11 @@ func TestAPIKeyResolveForModelRequestImageIntentRequiresImageEnabledOpenAIGroup(
 	key := &APIKey{
 		GroupID: &textGroupID,
 		Group: &Group{
-			ID:       textGroupID,
-			Platform: PlatformOpenAI,
-			Status:   StatusActive,
-			Hydrated: true,
+			ID:                 textGroupID,
+			Platform:           PlatformOpenAI,
+			Status:             StatusActive,
+			Hydrated:           true,
+			ModelMatchPatterns: []string{"*"},
 		},
 		MultiGroupRoutes: []domain.APIKeyMultiGroupRoute{
 			{GroupID: textGroupID, Priority: 1, Weight: 1, Enabled: true},
@@ -189,8 +191,8 @@ func TestAPIKeyResolveForModelRequestImageIntentRequiresImageEnabledOpenAIGroup(
 			{GroupID: enabledImageGroupID, Priority: 2, Weight: 1, Enabled: true, ImageOnly: true},
 		},
 		MultiGroupRouteGroups: []*Group{
-			{ID: disabledImageGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, AllowImageGeneration: false},
-			{ID: enabledImageGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, AllowImageGeneration: true},
+			{ID: disabledImageGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, RoutingScope: GroupRoutingScopeImage, ModelMatchPatterns: []string{"*"}, AllowImageGeneration: false},
+			{ID: enabledImageGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, RoutingScope: GroupRoutingScopeImage, ModelMatchPatterns: []string{"*"}, AllowImageGeneration: true},
 		},
 	}
 
@@ -211,13 +213,14 @@ func TestAPIKeyResolveForModelRequestImageOnlyRulePreferredForImageIntent(t *tes
 			Status:               StatusActive,
 			Hydrated:             true,
 			AllowImageGeneration: true,
+			ModelMatchPatterns:   []string{"*"},
 		},
 		MultiGroupRoutes: []domain.APIKeyMultiGroupRoute{
 			{GroupID: genericImageGroupID, Priority: 1, Weight: 1, Enabled: true, ModelPatterns: []string{"gpt-*"}},
 			{GroupID: imageOnlyGroupID, Priority: 50, Weight: 1, Enabled: true, ImageOnly: true},
 		},
 		MultiGroupRouteGroups: []*Group{
-			{ID: imageOnlyGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, AllowImageGeneration: true},
+			{ID: imageOnlyGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, RoutingScope: GroupRoutingScopeImage, ModelMatchPatterns: []string{"*"}, AllowImageGeneration: true},
 		},
 	}
 
@@ -233,17 +236,18 @@ func TestAPIKeyResolveForModelRequestTextOnlyExcludesImageIntent(t *testing.T) {
 	key := &APIKey{
 		GroupID: &textGroupID,
 		Group: &Group{
-			ID:       textGroupID,
-			Platform: PlatformOpenAI,
-			Status:   StatusActive,
-			Hydrated: true,
+			ID:                 textGroupID,
+			Platform:           PlatformOpenAI,
+			Status:             StatusActive,
+			Hydrated:           true,
+			ModelMatchPatterns: []string{"*"},
 		},
 		MultiGroupRoutes: []domain.APIKeyMultiGroupRoute{
 			{GroupID: textGroupID, Priority: 1, Weight: 1, Enabled: true, TextOnly: true},
 			{GroupID: imageGroupID, Priority: 2, Weight: 1, Enabled: true},
 		},
 		MultiGroupRouteGroups: []*Group{
-			{ID: imageGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, AllowImageGeneration: true},
+			{ID: imageGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, RoutingScope: GroupRoutingScopeImage, ModelMatchPatterns: []string{"*"}, AllowImageGeneration: true},
 		},
 	}
 
@@ -270,7 +274,7 @@ func TestAPIKeyResolveForModelRequestTextOnlyExcludesVideoModels(t *testing.T) {
 				Platform:     PlatformOpenAI,
 				Status:       StatusActive,
 				Hydrated:     true,
-				RoutingScope: GroupRoutingScopeVideo,
+				RoutingScope: GroupRoutingScopeVideo, ModelMatchPatterns: []string{"doubao-seedance-*"},
 			},
 		},
 		MultiGroupRoutes: []domain.APIKeyMultiGroupRoute{
@@ -292,11 +296,12 @@ func TestAPIKeyResolveForModelRequestTextOnlyExcludesEmbeddingModels(t *testing.
 	key := &APIKey{
 		GroupID: &textGroupID,
 		Group: &Group{
-			ID:           textGroupID,
-			Platform:     PlatformOpenAI,
-			Status:       StatusActive,
-			Hydrated:     true,
-			RoutingScope: GroupRoutingScopeInference,
+			ID:                 textGroupID,
+			Platform:           PlatformOpenAI,
+			Status:             StatusActive,
+			Hydrated:           true,
+			RoutingScope:       GroupRoutingScopeInference,
+			ModelMatchPatterns: []string{"*"},
 		},
 		MultiGroupRouteGroups: []*Group{
 			{
@@ -304,7 +309,7 @@ func TestAPIKeyResolveForModelRequestTextOnlyExcludesEmbeddingModels(t *testing.
 				Platform:     PlatformOpenAI,
 				Status:       StatusActive,
 				Hydrated:     true,
-				RoutingScope: GroupRoutingScopeEmbedding,
+				RoutingScope: GroupRoutingScopeEmbedding, ModelMatchPatterns: []string{"text-embedding-*"},
 			},
 		},
 		MultiGroupRoutes: []domain.APIKeyMultiGroupRoute{
@@ -326,17 +331,18 @@ func TestAPIKeyResolveForModelRequestFallsBackWhenNoModelRuleMatches(t *testing.
 	key := &APIKey{
 		GroupID: &defaultGroupID,
 		Group: &Group{
-			ID:       defaultGroupID,
-			Platform: PlatformOpenAI,
-			Status:   StatusActive,
-			Hydrated: true,
+			ID:                 defaultGroupID,
+			Platform:           PlatformOpenAI,
+			Status:             StatusActive,
+			Hydrated:           true,
+			ModelMatchPatterns: []string{"claude-*"},
 		},
 		MultiGroupRoutes: []domain.APIKeyMultiGroupRoute{
-			{GroupID: defaultGroupID, Priority: 20, Weight: 1, Enabled: true, ModelPatterns: []string{"claude-*"}},
+			{GroupID: defaultGroupID, Priority: 1, Weight: 1, Enabled: true, ModelPatterns: []string{"claude-*"}},
 			{GroupID: fallbackGroupID, Priority: 10, Weight: 1, Enabled: true},
 		},
 		MultiGroupRouteGroups: []*Group{
-			{ID: fallbackGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true},
+			{ID: fallbackGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, ModelMatchPatterns: []string{"gpt-*"}},
 		},
 	}
 
@@ -352,11 +358,12 @@ func TestAPIKeyResolveForModelRequestKeepsGPTFallbackOnOpenAIPlatform(t *testing
 	key := &APIKey{
 		GroupID: &anthropicGroupID,
 		Group: &Group{
-			ID:           anthropicGroupID,
-			Platform:     PlatformAnthropic,
-			Status:       StatusActive,
-			Hydrated:     true,
-			RoutingScope: GroupRoutingScopeInference,
+			ID:                 anthropicGroupID,
+			Platform:           PlatformAnthropic,
+			Status:             StatusActive,
+			Hydrated:           true,
+			RoutingScope:       GroupRoutingScopeInference,
+			ModelMatchPatterns: []string{"*"},
 		},
 		MultiGroupRoutes: []domain.APIKeyMultiGroupRoute{
 			{GroupID: anthropicGroupID, Priority: 1, Weight: 1, Enabled: true},
@@ -364,11 +371,12 @@ func TestAPIKeyResolveForModelRequestKeepsGPTFallbackOnOpenAIPlatform(t *testing
 		},
 		MultiGroupRouteGroups: []*Group{
 			{
-				ID:           openAIGroupID,
-				Platform:     PlatformOpenAI,
-				Status:       StatusActive,
-				Hydrated:     true,
-				RoutingScope: GroupRoutingScopeInference,
+				ID:                 openAIGroupID,
+				Platform:           PlatformOpenAI,
+				Status:             StatusActive,
+				Hydrated:           true,
+				RoutingScope:       GroupRoutingScopeInference,
+				ModelMatchPatterns: []string{"*"},
 			},
 		},
 	}
@@ -387,11 +395,12 @@ func TestAPIKeyResolveForModelRequestAllowsGeminiModelsOnOpenAIGroup(t *testing.
 	key := &APIKey{
 		GroupID: &textGroupID,
 		Group: &Group{
-			ID:           textGroupID,
-			Platform:     PlatformOpenAI,
-			Status:       StatusActive,
-			Hydrated:     true,
-			RoutingScope: GroupRoutingScopeInference,
+			ID:                 textGroupID,
+			Platform:           PlatformOpenAI,
+			Status:             StatusActive,
+			Hydrated:           true,
+			RoutingScope:       GroupRoutingScopeInference,
+			ModelMatchPatterns: []string{"*"},
 		},
 		MultiGroupRoutes: []domain.APIKeyMultiGroupRoute{
 			{GroupID: textGroupID, Priority: 50, Weight: 1, Enabled: true},
@@ -399,11 +408,12 @@ func TestAPIKeyResolveForModelRequestAllowsGeminiModelsOnOpenAIGroup(t *testing.
 		},
 		MultiGroupRouteGroups: []*Group{
 			{
-				ID:           openAIGeminiGroupID,
-				Platform:     PlatformOpenAI,
-				Status:       StatusActive,
-				Hydrated:     true,
-				RoutingScope: GroupRoutingScopeInference,
+				ID:                 openAIGeminiGroupID,
+				Platform:           PlatformOpenAI,
+				Status:             StatusActive,
+				Hydrated:           true,
+				RoutingScope:       GroupRoutingScopeInference,
+				ModelMatchPatterns: []string{"*"},
 			},
 		},
 	}
@@ -444,11 +454,12 @@ func TestAPIKeyResolveForModelRequestUsesGroupRoutingScope(t *testing.T) {
 	key := &APIKey{
 		GroupID: &textGroupID,
 		Group: &Group{
-			ID:           textGroupID,
-			Platform:     PlatformOpenAI,
-			Status:       StatusActive,
-			Hydrated:     true,
-			RoutingScope: GroupRoutingScopeInference,
+			ID:                 textGroupID,
+			Platform:           PlatformOpenAI,
+			Status:             StatusActive,
+			Hydrated:           true,
+			RoutingScope:       GroupRoutingScopeInference,
+			ModelMatchPatterns: []string{"*"},
 		},
 		MultiGroupRoutes: []domain.APIKeyMultiGroupRoute{
 			{GroupID: textGroupID, Priority: 1, Weight: 1, Enabled: true, TextOnly: true},
@@ -457,9 +468,9 @@ func TestAPIKeyResolveForModelRequestUsesGroupRoutingScope(t *testing.T) {
 			{GroupID: embeddingGroupID, Priority: 1, Weight: 1, Enabled: true, ModelPatterns: []string{"text-embedding-*"}},
 		},
 		MultiGroupRouteGroups: []*Group{
-			{ID: imageGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, RoutingScope: GroupRoutingScopeImage, AllowImageGeneration: true},
-			{ID: videoGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, RoutingScope: GroupRoutingScopeVideo},
-			{ID: embeddingGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, RoutingScope: GroupRoutingScopeEmbedding},
+			{ID: imageGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, RoutingScope: GroupRoutingScopeImage, ModelMatchPatterns: []string{"gpt-image-*"}, AllowImageGeneration: true},
+			{ID: videoGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, RoutingScope: GroupRoutingScopeVideo, ModelMatchPatterns: []string{"doubao-seedance-*"}},
+			{ID: embeddingGroupID, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, RoutingScope: GroupRoutingScopeEmbedding, ModelMatchPatterns: []string{"text-embedding-*"}},
 		},
 	}
 

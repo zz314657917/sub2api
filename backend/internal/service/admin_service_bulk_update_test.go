@@ -215,6 +215,39 @@ func TestAdminService_BulkUpdateAccounts_RejectsRateChangeForSyncedAccounts(t *t
 	require.Empty(t, repo.bulkUpdateIDs, "rate conflict must be rejected before any write")
 }
 
+func TestAdminService_BulkUpdateAccounts_RateConflictsCountUniqueAccounts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ids  []int64
+		want error
+	}{
+		{name: "distinct conflicts and ignored duplicate", ids: []int64{1, 1, 2, 3}, want: ErrUpstreamBillingRateSyncBulkConflict},
+		{name: "conflict before missing", ids: []int64{1, 99, 2}, want: ErrUpstreamBillingRateSyncBulkConflict},
+		{name: "missing before conflict", ids: []int64{99, 1, 2}, want: ErrAccountNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			syncEnabled := map[string]any{
+				UpstreamBillingProbeEnabledExtraKey:    true,
+				UpstreamBillingRateSyncEnabledExtraKey: true,
+			}
+			repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{
+				{ID: 1, Extra: syncEnabled}, {ID: 2, Extra: syncEnabled}, {ID: 3},
+			}}
+			svc := &adminServiceImpl{accountRepo: repo}
+			multiplier := 0.5
+			result, err := svc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{AccountIDs: tc.ids, RateMultiplier: &multiplier})
+			require.Nil(t, result)
+			require.ErrorIs(t, err, tc.want)
+			if tc.want == ErrUpstreamBillingRateSyncBulkConflict {
+				var appErr *infraerrors.ApplicationError
+				require.ErrorAs(t, err, &appErr)
+				require.Equal(t, map[string]string{"count": "2"}, appErr.Metadata)
+			}
+			require.Empty(t, repo.bulkUpdateIDs, "validation must finish before writes")
+		})
+	}
+}
+
 // TestAdminService_BulkUpdateAccounts_PartialFailureIDs 验证部分失败时 success_ids/failed_ids 正确。
 func TestAdminService_BulkUpdateAccounts_PartialFailureIDs(t *testing.T) {
 	repo := &accountRepoStubForBulkUpdate{

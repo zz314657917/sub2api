@@ -551,6 +551,8 @@ func TestGatewayServiceRecordUsage_NewUserTrialOverageBillsBalanceRemainder(t *t
 	billingRepo := &openAIRecordUsageBillingRepoStub{result: &UsageBillingApplyResult{Applied: true}}
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{})
 
+	welfareRepo := &welfareRepoStub{trials: []WelfareNewUserTrial{{ID: 11, UserID: 601, QuotaAmount: 0.01, Status: "in_progress", LastRequestID: "trial:req-balance"}}}
+	svc.welfareService = &WelfareService{repo: welfareRepo}
 	ctx := WithNewUserTrialSession(context.Background(), &NewUserTrialSession{
 		TrialID:   11,
 		UserID:    601,
@@ -583,6 +585,8 @@ func TestGatewayServiceRecordUsage_NewUserTrialOverageBillsBalanceRemainder(t *t
 	require.Zero(t, trialCmd.AccountQuotaCost)
 
 	overageCmd := billingRepo.commands[1]
+	require.Len(t, welfareRepo.trialUsage, 1)
+	require.InDelta(t, 0.01, welfareRepo.trials[0].QuotaUsed, 1e-12)
 	require.Equal(t, "trial_balance_overage:trial-overage", overageCmd.RequestID)
 	require.Equal(t, BillingTypeBalance, overageCmd.BillingType)
 	require.InDelta(t, trialCmd.APIKeyQuotaCost-0.01, overageCmd.BalanceCost, 1e-12)
@@ -616,6 +620,8 @@ func TestGatewayServiceRecordUsage_NewUserTrialOverageBillsSubscriptionRemainder
 	billingRepo := &openAIRecordUsageBillingRepoStub{result: &UsageBillingApplyResult{Applied: true}}
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{})
 	groupID := int64(88)
+	welfareRepo := &welfareRepoStub{trials: []WelfareNewUserTrial{{ID: 12, UserID: 602, QuotaAmount: 0.01, Status: "in_progress", LastRequestID: "trial:req-sub"}}}
+	svc.welfareService = &WelfareService{repo: welfareRepo}
 
 	ctx := WithNewUserTrialSession(context.Background(), &NewUserTrialSession{
 		TrialID:   12,
@@ -650,6 +656,9 @@ func TestGatewayServiceRecordUsage_NewUserTrialOverageBillsSubscriptionRemainder
 	require.Equal(t, BillingTypeNewUserTrial, billingRepo.commands[0].BillingType)
 
 	overageCmd := billingRepo.commands[1]
+	require.Len(t, welfareRepo.trialUsage, 1)
+	require.InDelta(t, 0.01, welfareRepo.trials[0].QuotaUsed, 1e-12)
+	require.Zero(t, overageCmd.APIKeyRateLimitCost)
 	require.Equal(t, "trial_subscription_overage:trial-overage", overageCmd.RequestID)
 	require.Equal(t, BillingTypeSubscription, overageCmd.BillingType)
 	require.NotNil(t, overageCmd.SubscriptionID)

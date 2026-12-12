@@ -110,13 +110,13 @@ func TestAPIKeyService_BuildStudioBridgeGatewayAPIKey_RoutesDefaultKeyByModel(t 
 			MultiGroupRoutes: []domain.APIKeyMultiGroupRoute{
 				{GroupID: 20, Enabled: true, Priority: 1, TextOnly: true, ModelPatterns: []string{"gpt-*"}},
 			},
-			MultiGroupRouteGroups: []*Group{{ID: 20, Name: "openai", Status: StatusActive, Platform: PlatformOpenAI, RoutingScope: GroupRoutingScopeInference, Hydrated: true}},
+			MultiGroupRouteGroups: []*Group{{ID: 20, Name: "openai", Status: StatusActive, Platform: PlatformOpenAI, RoutingScope: GroupRoutingScopeInference, Hydrated: true, ModelMatchPatterns: []string{"gpt-*"}}},
 			AccountPoolStrategy:   AccountPoolStrategySharedOnly,
 		},
 	}}
 	svc := NewAPIKeyService(repo, &userRepoStub{user: user}, &groupRepoStubForStudioBridgeGateway{groups: map[int64]*Group{
 		10: {ID: 10, Name: "default", Status: StatusActive, Platform: PlatformAnthropic, RoutingScope: GroupRoutingScopeInference, Hydrated: true},
-		20: {ID: 20, Name: "openai", Status: StatusActive, Platform: PlatformOpenAI, RoutingScope: GroupRoutingScopeInference, Hydrated: true},
+		20: {ID: 20, Name: "openai", Status: StatusActive, Platform: PlatformOpenAI, RoutingScope: GroupRoutingScopeInference, Hydrated: true, ModelMatchPatterns: []string{"gpt-*"}},
 	}}, nil, nil, nil, &config.Config{})
 
 	apiKey, err := svc.BuildStudioBridgeGatewayAPIKey(context.Background(), 7, 99, "/v1/chat/completions")
@@ -125,6 +125,7 @@ func TestAPIKeyService_BuildStudioBridgeGatewayAPIKey_RoutesDefaultKeyByModel(t 
 	require.Equal(t, int64(20), *apiKey.GroupID)
 
 	routed := svc.ResolveForModelRequest(context.Background(), apiKey, "/v1/chat/completions", "", "gpt-5.5", false)
+	require.NotNil(t, routed)
 	require.NotNil(t, routed.GroupID)
 	require.Equal(t, int64(20), *routed.GroupID)
 	require.Equal(t, "openai", routed.Group.Name)

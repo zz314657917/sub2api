@@ -13,12 +13,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func useEmptyConfigFile(t *testing.T) {
+	t.Helper()
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("{}\n"), 0o600))
+	t.Setenv("CONFIG_FILE", configFile)
+	t.Setenv("DATA_DIR", "")
+}
+
 func resetViperWithJWTSecret(t *testing.T) {
 	t.Helper()
 	viper.Reset()
 	t.Cleanup(viper.Reset)
-	t.Setenv("CONFIG_FILE", "")
-	t.Setenv("DATA_DIR", "")
+	useEmptyConfigFile(t)
 	t.Setenv("JWT_SECRET", strings.Repeat("x", 32))
 }
 
@@ -40,9 +47,8 @@ func unsetEnvForConfigTest(t *testing.T, key string) {
 func TestLoadForBootstrapAllowsMissingJWTSecret(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
-	t.Setenv("CONFIG_FILE", "")
-	t.Setenv("DATA_DIR", "")
-	t.Setenv("JWT_SECRET", "")
+	useEmptyConfigFile(t)
+	unsetEnvForConfigTest(t, "JWT_SECRET")
 
 	cfg, err := LoadForBootstrap()
 	if err != nil {
@@ -381,6 +387,7 @@ func TestLoadForcedCodexInstructionsTemplate(t *testing.T) {
 	require.NoError(t, os.WriteFile(templatePath, []byte("server-prefix\n\n{{ .ExistingInstructions }}"), 0o644))
 	yamlSafePath := filepath.ToSlash(templatePath)
 	require.NoError(t, os.WriteFile(configPath, []byte("gateway:\n  forced_codex_instructions_template_file: \""+yamlSafePath+"\"\n"), 0o644))
+	t.Setenv("CONFIG_FILE", "")
 	t.Setenv("DATA_DIR", tempDir)
 
 	cfg, err := Load()
@@ -701,6 +708,7 @@ func TestLoadJWTAccessTokenExpireMinutesFromEnv(t *testing.T) {
 
 func TestLoadDefaultDatabaseSSLMode(t *testing.T) {
 	resetViperWithJWTSecret(t)
+	unsetEnvForConfigTest(t, "DATABASE_SSLMODE")
 
 	cfg, err := Load()
 	if err != nil {
@@ -1102,8 +1110,7 @@ func TestNormalizeStringSlice(t *testing.T) {
 }
 
 func TestGetServerAddressFromEnv(t *testing.T) {
-	t.Setenv("CONFIG_FILE", "")
-	t.Setenv("DATA_DIR", "")
+	useEmptyConfigFile(t)
 	t.Setenv("SERVER_HOST", "127.0.0.1")
 	t.Setenv("SERVER_PORT", "9090")
 

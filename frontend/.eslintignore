@@ -15,3 +15,4 @@ dist/
 # 忽略缓存
 .cache/
 .vite/
+/output/playwright/

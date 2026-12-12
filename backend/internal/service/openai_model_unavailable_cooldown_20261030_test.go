@@ -174,12 +174,27 @@ func TestOpenAIModelUnavailableSchedulerTopKCooldown(t *testing.T) {
 			if tc.mapping != nil {
 				require.NotContains(t, repo.keys, "another")
 			}
+			if tc.name == "oauth-normalized" {
+				req.RequestedModel = "gpt-5.1"
+				require.Equal(t, tc.upstream, canonicalOpenAIAccountSchedulingModel(&repo.accounts[0], req.RequestedModel))
+				selected, decision, err = scheduler.Select(ctx, req)
+				require.NoError(t, err)
+				require.NotNil(t, selected)
+				require.EqualValues(t, tc.count, selected.Account.ID)
+				require.Equal(t, 1, decision.CandidateCount, "an alias for the same upstream model shares its cooldown")
+				if selected.ReleaseFunc != nil {
+					selected.ReleaseFunc()
+				}
+			}
 			req.RequestedModel = "other"
 			if tc.oauth {
-				req.RequestedModel = "gpt-5.1"
+				req.RequestedModel = "gpt-5.2"
+				require.Equal(t, req.RequestedModel, canonicalOpenAIAccountSchedulingModel(&repo.accounts[0], req.RequestedModel))
+				require.NotEqual(t, tc.upstream, req.RequestedModel)
 			}
 			selected, decision, err = scheduler.Select(ctx, req)
 			require.NoError(t, err)
+			require.NotNil(t, selected)
 			require.Equal(t, tc.count, decision.CandidateCount, "other models remain eligible on every account")
 			require.Less(t, selected.Account.ID, int64(tc.count))
 			if selected.ReleaseFunc != nil {

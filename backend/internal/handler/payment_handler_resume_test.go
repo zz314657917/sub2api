@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"testing"
 	"time"
 
@@ -99,7 +98,7 @@ func TestVerifyOrderPublicReturnsLegacyOrderState(t *testing.T) {
 		Save(context.Background())
 	require.NoError(t, err)
 
-	order, err := client.PaymentOrder.Create().
+	_, err = client.PaymentOrder.Create().
 		SetUserID(user.ID).
 		SetUserEmail(user.Email).
 		SetUserName(user.Username).
@@ -156,10 +155,16 @@ func TestVerifyOrderPublicReturnsLegacyOrderState(t *testing.T) {
 	require.NotEmpty(t, resp.Data.ExpiresAt)
 	require.Empty(t, resp.Data.PaidAt)
 	require.Empty(t, resp.Data.CompletedAt)
-	require.NotContains(t, recorder.Body.String(), `"amount"`)
-	require.NotContains(t, recorder.Body.String(), `"payment_type"`)
-	require.NotContains(t, recorder.Body.String(), `"refund_amount"`)
-	require.NotContains(t, recorder.Body.String(), strconv.FormatInt(order.ID, 10))
+	// Anonymous verification is an allowlist, not the richer signed-token result.
+	var envelope map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &envelope))
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(envelope["data"], &fields))
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	require.ElementsMatch(t, []string{"out_trade_no", "status", "paid", "created_at", "expires_at"}, keys)
 }
 
 func TestResolveOrderPublicByResumeTokenReturnsFrontendContractFields(t *testing.T) {

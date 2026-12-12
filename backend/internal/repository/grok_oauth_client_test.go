@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/stretchr/testify/require"
 )
@@ -98,10 +99,15 @@ func TestGrokOAuthClientStatusErrorRedactsSensitiveResponseBody(t *testing.T) {
 	_, err := client.RefreshToken(context.Background(), "refresh-secret", "", "client-id")
 	require.Error(t, err)
 
-	errText := err.Error()
-	require.Contains(t, errText, "status 400")
-	require.Contains(t, errText, `"refresh_token":"***"`)
-	require.NotContains(t, errText, "access-secret")
-	require.NotContains(t, errText, "refresh-secret")
-	require.NotContains(t, errText, "verifier-secret")
+	var appErr *infraerrors.ApplicationError
+	require.ErrorAs(t, err, &appErr)
+	require.Equal(t, int32(http.StatusBadGateway), appErr.Code)
+	require.Equal(t, "GROK_OAUTH_TOKEN_REFRESH_FAILED", appErr.Reason)
+	prefix, body, ok := strings.Cut(appErr.Message, ", body: ")
+	require.True(t, ok)
+	require.Equal(t, "token refresh failed: status 400", prefix)
+	require.JSONEq(t, `{"error":"invalid_grant","access_token":"***","refresh_token":"***","code_verifier":"***"}`, body)
+	require.NotContains(t, err.Error(), "access-secret")
+	require.NotContains(t, err.Error(), "refresh-secret")
+	require.NotContains(t, err.Error(), "verifier-secret")
 }

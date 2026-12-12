@@ -299,9 +299,11 @@ func (s *deleteGroupAPIKeyRepoStub) ClearGroupIDByGroupID(ctx context.Context, g
 }
 
 type proxyRepoStub struct {
+	proxies      map[int64]*Proxy
 	deleteErr    error
 	countErr     error
 	accountCount int64
+	countedIDs   []int64
 	deletedIDs   []int64
 }
 
@@ -310,7 +312,10 @@ func (s *proxyRepoStub) Create(ctx context.Context, proxy *Proxy) error {
 }
 
 func (s *proxyRepoStub) GetByID(ctx context.Context, id int64) (*Proxy, error) {
-	panic("unexpected GetByID call")
+	if proxy, ok := s.proxies[id]; ok {
+		return proxy, nil
+	}
+	return nil, ErrProxyNotFound
 }
 
 func (s *proxyRepoStub) ListByIDs(ctx context.Context, ids []int64) ([]Proxy, error) {
@@ -379,6 +384,7 @@ func (s *proxyRepoStub) ExistsByHostPortAuth(ctx context.Context, host string, p
 }
 
 func (s *proxyRepoStub) CountAccountsByProxyID(ctx context.Context, proxyID int64) (int64, error) {
+	s.countedIDs = append(s.countedIDs, proxyID)
 	if s.countErr != nil {
 		return 0, s.countErr
 	}
@@ -685,39 +691,55 @@ func TestAdminService_DeleteGroup_Error(t *testing.T) {
 }
 
 func TestAdminService_DeleteProxy_Success(t *testing.T) {
-	repo := &proxyRepoStub{}
+	repo := &proxyRepoStub{proxies: map[int64]*Proxy{7: {ID: 7}}}
 	svc := &adminServiceImpl{proxyRepo: repo}
 
 	err := svc.DeleteProxy(context.Background(), 7)
 	require.NoError(t, err)
+	require.Equal(t, []int64{7}, repo.countedIDs)
 	require.Equal(t, []int64{7}, repo.deletedIDs)
 }
 
-func TestAdminService_DeleteProxy_Idempotent(t *testing.T) {
+func TestAdminService_DeleteProxy_NotFoundDoesNotTouchAccounts(t *testing.T) {
 	repo := &proxyRepoStub{}
 	svc := &adminServiceImpl{proxyRepo: repo}
 
 	err := svc.DeleteProxy(context.Background(), 404)
-	require.NoError(t, err)
-	require.Equal(t, []int64{404}, repo.deletedIDs)
+	require.ErrorIs(t, err, ErrProxyNotFound)
+	require.Empty(t, repo.countedIDs)
+	require.Empty(t, repo.deletedIDs)
+}
+
+func TestAdminService_DeleteProxy_UserOwnedIsNotVisible(t *testing.T) {
+	ownerID := int64(42)
+	repo := &proxyRepoStub{proxies: map[int64]*Proxy{7: {ID: 7, OwnerUserID: &ownerID}}}
+	svc := &adminServiceImpl{proxyRepo: repo}
+
+	err := svc.DeleteProxy(context.Background(), 7)
+	require.ErrorIs(t, err, ErrProxyNotFound)
+	require.Empty(t, repo.countedIDs)
+	require.Empty(t, repo.deletedIDs)
 }
 
 func TestAdminService_DeleteProxy_InUse(t *testing.T) {
-	repo := &proxyRepoStub{accountCount: 2}
+	repo := &proxyRepoStub{proxies: map[int64]*Proxy{77: {ID: 77}}, accountCount: 2}
 	svc := &adminServiceImpl{proxyRepo: repo}
 
 	err := svc.DeleteProxy(context.Background(), 77)
 	require.ErrorIs(t, err, ErrProxyInUse)
+	require.Equal(t, []int64{77}, repo.countedIDs)
 	require.Empty(t, repo.deletedIDs)
 }
 
 func TestAdminService_DeleteProxy_Error(t *testing.T) {
 	deleteErr := errors.New("delete failed")
-	repo := &proxyRepoStub{deleteErr: deleteErr}
+	repo := &proxyRepoStub{proxies: map[int64]*Proxy{33: {ID: 33}}, deleteErr: deleteErr}
 	svc := &adminServiceImpl{proxyRepo: repo}
 
 	err := svc.DeleteProxy(context.Background(), 33)
 	require.ErrorIs(t, err, deleteErr)
+	require.Equal(t, []int64{33}, repo.countedIDs)
+	require.Equal(t, []int64{33}, repo.deletedIDs)
 }
 
 func TestAdminService_DeleteRedeemCode_Success(t *testing.T) {

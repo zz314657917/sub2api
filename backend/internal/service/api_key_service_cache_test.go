@@ -515,12 +515,29 @@ func TestAPIKeyService_CafeBindingExpiryBoundsAuthCacheTTL(t *testing.T) {
 		return nil, redis.Nil
 	}
 
+	startedAt := time.Now()
 	_, err := svc.GetByKey(context.Background(), "cafe-expiry-key")
 	require.NoError(t, err)
 	require.Len(t, cache.setAuthTTLs, 1)
 	require.Greater(t, cache.setAuthTTLs[0], time.Duration(0))
-	require.LessOrEqual(t, cache.setAuthTTLs[0], time.Until(expiresAt))
-	require.LessOrEqual(t, svc.authCacheTTL(&APIKeyAuthCacheEntry{Snapshot: &APIKeyAuthSnapshot{ManagedBindingExpiresAt: &expiresAt}}, time.Minute), time.Until(expiresAt))
+	require.LessOrEqual(t, cache.setAuthTTLs[0], expiresAt.Sub(startedAt))
+
+	entry := &APIKeyAuthCacheEntry{Snapshot: &APIKeyAuthSnapshot{ManagedBindingExpiresAt: &expiresAt}}
+	startedAt = time.Now()
+	ttl := svc.authCacheTTL(entry, time.Minute)
+	require.Greater(t, ttl, time.Duration(0))
+	require.LessOrEqual(t, ttl, expiresAt.Sub(startedAt))
+}
+
+func TestAuthCacheTTLUntilBindingExpiry(t *testing.T) {
+	now := time.Date(2025, time.January, 2, 3, 4, 5, 0, time.UTC)
+	expiresAt := now.Add(5 * time.Second)
+	entry := &APIKeyAuthCacheEntry{Snapshot: &APIKeyAuthSnapshot{ManagedBindingExpiresAt: &expiresAt}}
+	require.Equal(t, 5*time.Second, authCacheTTLUntilBindingExpiry(entry, time.Minute, now))
+	require.Equal(t, time.Second, authCacheTTLUntilBindingExpiry(entry, time.Second, now))
+	require.Equal(t, time.Nanosecond, authCacheTTLUntilBindingExpiry(entry, time.Minute, expiresAt.Add(-time.Nanosecond)))
+	require.Zero(t, authCacheTTLUntilBindingExpiry(entry, time.Minute, expiresAt))
+	require.Zero(t, authCacheTTLUntilBindingExpiry(entry, time.Minute, expiresAt.Add(time.Nanosecond)))
 }
 
 func TestAPIKeyService_ExpiredCafeBindingSnapshotForcesAuthReload(t *testing.T) {

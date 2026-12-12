@@ -67,5 +67,6 @@ func TestCalculateTokenCostForRequest_AbsentGroupIDFallsBackToCatalog(t *testing
 
 	want, err := billing.CalculateCost("gpt-5.4", tokens, 1)
 	require.NoError(t, err)
+	want.BillingMode = string(BillingModeToken)
 	require.Equal(t, want, got)
 }

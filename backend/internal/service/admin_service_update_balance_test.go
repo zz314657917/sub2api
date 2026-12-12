@@ -129,7 +129,12 @@ func TestAdminService_UpdateUserBalance_NotifiesManualCreditOnly(t *testing.T) {
 	require.Contains(t, tickets.messages[ticketID][0].Content, "3.5000，本次加款后余额为 11.5000")
 	_, err = svc.UpdateUserBalance(ctx, 7, 3.5, "add", "")
 	require.NoError(t, err)
-	require.Len(t, tickets.messages[ticketID], 2)
+	messages := tickets.messages[ticketID]
+	require.Len(t, messages, 2)
+	require.NotEqual(t, messages[0].EventKey, messages[1].EventKey)
+	require.Contains(t, messages[0].EventKey, SystemTicketEventAdminBalanceAdded+":7:")
+	require.Contains(t, messages[1].EventKey, SystemTicketEventAdminBalanceAdded+":7:")
+	require.Contains(t, messages[1].Content, "3.5000，本次加款后余额为 15.0000")
 }
 
 func TestAdminService_UpdateUserBalance_RejectsNegativeResult(t *testing.T) {

@@ -701,7 +701,7 @@ func TestCalculateCostWithLongContext_PreservesAndSplitsImageInputCost(t *testin
 	svc := &BillingService{
 		cfg: &config.Config{},
 		fallbackPrices: map[string]*ModelPricing{
-			"long-image-model": {
+			"glm-5.2": {
 				InputPricePerToken:      3e-6,
 				ImageInputPricePerToken: 9e-6,
 				OutputPricePerToken:     15e-6,
@@ -716,7 +716,7 @@ func TestCalculateCostWithLongContext_PreservesAndSplitsImageInputCost(t *testin
 		CacheReadTokens:  100000,
 	}
 
-	cost, err := svc.CalculateCostWithLongContext("long-image-model", tokens, 1.0, 200000, 2.0)
+	cost, err := svc.CalculateCostWithLongContext("glm-5.2", tokens, 1.0, 200000, 2.0)
 	require.NoError(t, err)
 
 	// 输入按 100k/50k 拆分，图片输入按同一比例拆为 40k/20k。

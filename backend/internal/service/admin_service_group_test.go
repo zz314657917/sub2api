@@ -658,6 +658,7 @@ func TestAdminService_CreateGroup_AllowsStandardPeakRate(t *testing.T) {
 	group, err := svc.CreateGroup(context.Background(), &CreateGroupInput{
 		Name:               "standard-time-rate",
 		Platform:           PlatformOpenAI,
+		ModelMatchPatterns: []string{"*"},
 		RateMultiplier:     1.5,
 		SubscriptionType:   SubscriptionTypeStandard,
 		PeakRateEnabled:    true,
