@@ -34,7 +34,7 @@ func TestPelicanGroupProbeSingleAttemptAndRelease(t *testing.T) {
 				s.tester = pelicanRunnerTester{}
 			}
 			s.planGate <- struct{}{}
-			s.run(context.Background(), &PelicanPlan{ID: 1, GroupID: 7, ModelID: "gpt-test", MinChars: 100, MaxResults: 20, RunGeneration: 1}, pelicanPromptSnapshot{prompt: PelicanPrompt, version: PelicanPromptVersion})
+			s.run(context.Background(), &PelicanPlan{ID: 1, GroupID: 7, ModelID: "gpt-test", MinChars: 100, MaxResults: 20, RunGeneration: 1}, defaultPelicanTestSettings().promptPicker(nil))
 			wantCalls := 0
 			if name == "success" || name == "provider-failure" {
 				wantCalls = 1

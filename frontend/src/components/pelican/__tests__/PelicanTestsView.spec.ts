@@ -752,6 +752,32 @@ describe('PelicanTestsView', () => {
     } finally { wrapper.unmount() }
   })
 
+  it('edits multiline prompts, reloads the pool and removes the first prompt without losing the next one', async () => {
+    const original = { display_name: '测试', enabled: true, prompt: '第一题' }
+    const second = '第二题\n保留换行'
+    const saved = { ...original, extra_prompts: [second] }
+    api.settings.mockResolvedValueOnce(original).mockResolvedValueOnce(saved)
+    api.saveSettings.mockResolvedValueOnce(saved).mockResolvedValueOnce({ ...original, prompt: second })
+    const wrapper = await view()
+    const button = (label: string) => wrapper.findAll('button').find(item => item.text() === label)!
+    const open = async () => { await wrapper.findAll('.admin-toggle')[0]!.trigger('click'); await flushPromises() }
+    try {
+      await open()
+      await button('添加提示词').trigger('click')
+      await wrapper.get('textarea[aria-label="测试提示词 2"]').setValue('  ')
+      expect(button('保存设置').attributes('disabled')).toBeDefined()
+      await wrapper.get('textarea[aria-label="测试提示词 2"]').setValue(second)
+      await button('保存设置').trigger('click'); await flushPromises()
+      expect(api.saveSettings).toHaveBeenLastCalledWith(expect.objectContaining(saved))
+      await open()
+      await wrapper.get('button[aria-label="删除提示词 1"]').trigger('click')
+      expect(wrapper.get('textarea[aria-label="测试提示词 1"]').element).toHaveProperty('value', second)
+      expect(saved.extra_prompts).toEqual([second])
+      await button('保存设置').trigger('click'); await flushPromises()
+      expect(api.saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: second, extra_prompts: [] }))
+    } finally { wrapper.unmount() }
+  })
+
   it('preserves radar draft on save failure, preserves radar on restore defaults, and refreshes scores only after save succeeds', async () => {
     const radar = { enabled: true, selections: [{ model: 'unknown-custom-model', effort: 'ultra' }] }
     api.settings.mockResolvedValue({ display_name: '原页面', prompt: '原提示词', enabled: false, radar })

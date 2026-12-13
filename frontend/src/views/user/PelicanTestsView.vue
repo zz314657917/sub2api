@@ -7,15 +7,28 @@
         <p v-if="!pelicanMetadata.enabled" class="settings-disabled-banner" role="status">鹈鹕广场当前已关闭。普通用户入口、结果访问和新的手动/定时运行均已停用；进行中的轮次会完成，现有数据和配置会保留。</p>
         <BaseDialog :show="showSettings" :title="`${pelicanMetadata.displayName} · 页面设置`" width="wide" :close-on-escape="!settingsSaving" @close="closeSettings">
           <section class="settings-editor" :aria-label="`${pelicanMetadata.displayName}页面设置`">
-            <p>所有测试计划共用此提示词。当前只渲染 HTML，仍会在受限沙箱中展示。</p>
+            <p>所有测试计划共用以下提示词。每个模型生成时独立随机抽取一条，可能重复。仅在受限沙箱中展示 HTML。</p>
             <label class="settings-enabled"><input v-model="settingsDraft.enabled" :disabled="settingsLoading || settingsSaving" type="checkbox" aria-label="启用鹈鹕广场" /> 启用鹈鹕广场</label><small v-if="!settingsDraft.enabled">保存关闭后会隐藏普通用户入口，阻止普通用户访问结果与新的手动/定时运行。</small>
             <label>页面名称<input v-model="settingsDraft.display_name" :disabled="settingsLoading || settingsSaving" maxlength="40" aria-label="页面名称" /></label>
-            <label>共享测试提示词<textarea v-model="settingsDraft.prompt" :disabled="settingsLoading || settingsSaving" maxlength="20000" rows="8" aria-label="共享测试提示词" /></label>
+            <section class="prompt-editor" aria-label="共享测试提示词">
+              <div v-for="(_, index) in prompts" :key="index" class="prompt-row">
+                <div class="prompt-heading">
+                  <label :for="`test-prompt-${index}`">测试提示词 {{ index + 1 }}</label>
+                  <button v-if="prompts.length > 1" type="button" :aria-label="`删除提示词 ${index + 1}`" :disabled="settingsLoading || settingsSaving" @click="removePrompt(index)">删除</button>
+                </div>
+                <textarea :id="`test-prompt-${index}`" v-model="prompts[index]" :aria-label="`测试提示词 ${index + 1}`" :disabled="settingsLoading || settingsSaving" maxlength="20000" :rows="prompts.length === 1 ? 8 : 4" />
+              </div>
+              <div class="prompt-heading">
+                <button type="button" :disabled="settingsLoading || settingsSaving || prompts.length >= promptLimit" @click="addPrompt">添加提示词</button>
+                <small>{{ prompts.length }} / {{ promptLimit }} 条 · 每条最多 2 万字</small>
+              </div>
+              <p v-if="promptError" role="alert">{{ promptError }}</p>
+            </section>
             <PelicanGroupOrderSettings v-model="groupOrderDraft" :groups="orderGroups" :loading="orderGroupsLoading" :error="orderGroupsFailed" :disabled="!settingsLoaded || settingsLoading || settingsSaving" @retry="loadOrderGroups" />
             <PelicanHomePublication v-if="showSettings && settingsLoaded" v-model:enabled="settingsDraft.home_public_enabled" :disabled="settingsLoading || settingsSaving" />
             <PelicanReferenceSettings v-model="radarDraft" :catalog="referenceCatalog" :loading="referenceCatalogLoading" :disabled="!settingsLoaded || settingsLoading || settingsSaving" @validity-change="referenceSettingsValid = $event" />
             <p v-if="settingsError" role="alert">{{ settingsError }}</p>
-            <div><button v-if="!settingsLoaded" type="button" :disabled="settingsLoading" @click="loadSettings">重新加载</button><button type="button" :disabled="!settingsLoaded || settingsLoading || settingsSaving" @click="restoreDefaultSettings">恢复默认</button><button type="button" :disabled="!settingsLoaded || settingsLoading || settingsSaving || !referenceSettingsValid" @click="saveSettings">{{ settingsSaving ? '保存中…' : '保存设置' }}</button></div>
+            <div><button v-if="!settingsLoaded" type="button" :disabled="settingsLoading" @click="loadSettings">重新加载</button><button type="button" :disabled="!settingsLoaded || settingsLoading || settingsSaving" @click="restoreDefaultSettings">恢复默认</button><button type="button" :disabled="!settingsLoaded || settingsLoading || settingsSaving || !referenceSettingsValid || !!promptError" @click="saveSettings">{{ settingsSaving ? '保存中…' : '保存设置' }}</button></div>
           </section>
         </BaseDialog>
         <button class="admin-toggle" type="button" @click="showPlans = true">管理测试计划</button>
@@ -247,6 +260,20 @@ const settingsLoaded = ref(false)
 const settingsError = ref('')
 const defaultSettings: PelicanTestSettings = { display_name: '鹈鹕测试', prompt: '请生成一个精致、完整、独立的中文海边鹈鹕骑自行车动画 HTML：鹈鹕双脚连续踩踏，车轮持续转动，海浪和云层轻轻移动，循环流畅。使用内联 CSS keyframes 和 SVG，支持不同屏幕宽度。不得包含 JavaScript、外部资源、链接或网络请求。仅输出完整 HTML 文档，不加 Markdown 代码围栏或解释。', enabled: true }
 const settingsDraft = ref<PelicanTestSettings>({ ...defaultSettings })
+const promptLimit = 20
+const prompts = ref([defaultSettings.prompt])
+const promptError = computed(() => {
+  const invalid = prompts.value.findIndex(prompt => !prompt.trim() || Array.from(prompt).length > 20000)
+  return invalid < 0 ? '' : `请填写提示词 ${invalid + 1}，每条最多 2 万字。`
+})
+function addPrompt(): void {
+  if (prompts.value.length >= promptLimit) return
+  prompts.value.push('')
+  void nextTick(() => document.getElementById(`test-prompt-${prompts.value.length - 1}`)?.focus())
+}
+function removePrompt(index: number): void {
+  if (prompts.value.length > 1) prompts.value.splice(index, 1)
+}
 const orderGroups = ref<{ id: number; name: string }[]>([])
 const orderGroupsLoading = ref(false)
 const orderGroupsFailed = ref(false)
@@ -405,7 +432,7 @@ watch(layoutMode, () => void nextTick(() => {
 watch(page, () => void refresh({ resetView: true }))
 watch([() => authStore.user?.id, () => authStore.isAdmin], () => {
   orderGroupsVersion++; orderGroups.value = []; orderGroupsLoading.value = false; orderGroupsFailed.value = false
-  invalidatePlansSession(); resetReferenceSession(); listRequestVersion++; listAbort?.abort(); clearArtworkCache(); items.value = []; total.value = 0; groups.value = []; selectedModels.value = {}; railNavigation.value = {}; loading.value = false; closeDialog(); plans.value = []; adminGroups.value = []; showPlans.value = false; cleanupConfirmation.value = null; showSettings.value = false; settingsRequestVersion++; settingsLoaded.value = false; settingsLoading.value = false; settingsSaving.value = false; settingsError.value = ''; settingsDraft.value = { ...defaultSettings }; pelicanMetadata.reset?.(); void Promise.resolve(pelicanMetadata.load(true)).then(() => { if (authStore.isAdmin || pelicanMetadata.enabled) { void loadReferenceScores(); return refresh({ resetView: true }) } }).catch(() => { if (authStore.isAdmin) { void loadReferenceScores(); return refresh({ resetView: true }) } })
+  invalidatePlansSession(); resetReferenceSession(); listRequestVersion++; listAbort?.abort(); clearArtworkCache(); items.value = []; total.value = 0; groups.value = []; selectedModels.value = {}; railNavigation.value = {}; loading.value = false; closeDialog(); plans.value = []; adminGroups.value = []; showPlans.value = false; cleanupConfirmation.value = null; showSettings.value = false; settingsRequestVersion++; settingsLoaded.value = false; settingsLoading.value = false; settingsSaving.value = false; settingsError.value = ''; settingsDraft.value = { ...defaultSettings }; prompts.value = [defaultSettings.prompt]; pelicanMetadata.reset?.(); void Promise.resolve(pelicanMetadata.load(true)).then(() => { if (authStore.isAdmin || pelicanMetadata.enabled) { void loadReferenceScores(); return refresh({ resetView: true }) } }).catch(() => { if (authStore.isAdmin) { void loadReferenceScores(); return refresh({ resetView: true }) } })
 }, { flush: 'sync' })
 watch([() => pelicanMetadata.displayName, () => appStore.siteName], ([name, siteName]) => { document.title = `${name} - ${siteName || 'Sub2API'}` }, { immediate: true })
 function canPoll(): boolean { return !document.hidden && !showPlans.value && !showSettings.value && !dialogMode.value && !refreshing && (authStore.isAdmin || pelicanMetadata.enabled) }
@@ -632,7 +659,7 @@ async function loadSettings(): Promise<void> {
   settingsLoading.value = true; settingsError.value = ''
   void loadReferenceCatalog()
   void loadOrderGroups()
-  try { const loaded = await getPelicanTestSettings(); if (!disposed && version === settingsRequestVersion && authStore.isAdmin) { settingsDraft.value = copySettings(loaded); settingsLoaded.value = true } } catch (reason) { if (version === settingsRequestVersion) { settingsLoaded.value = false; settingsError.value = messageOf(reason) } } finally { if (version === settingsRequestVersion) settingsLoading.value = false }
+  try { const loaded = await getPelicanTestSettings(); if (!disposed && version === settingsRequestVersion && authStore.isAdmin) { settingsDraft.value = copySettings(loaded); prompts.value = [loaded.prompt, ...(loaded.extra_prompts ?? [])]; settingsLoaded.value = true } } catch (reason) { if (version === settingsRequestVersion) { settingsLoaded.value = false; settingsError.value = messageOf(reason) } } finally { if (version === settingsRequestVersion) settingsLoading.value = false }
 }
 async function loadOrderGroups(): Promise<void> {
   if (!authStore.isAdmin || disposed) return
@@ -647,13 +674,17 @@ async function loadOrderGroups(): Promise<void> {
     if (!disposed && version === orderGroupsVersion) orderGroupsLoading.value = false
   }
 }
-function restoreDefaultSettings(): void { settingsDraft.value = { ...defaultSettings, group_order: [...groupOrderDraft.value], ...(settingsDraft.value.radar ? { radar: copySettings(settingsDraft.value).radar } : {}) }; settingsError.value = '' }
+function restoreDefaultSettings(): void {
+  settingsDraft.value = { ...copySettings(settingsDraft.value), ...defaultSettings, extra_prompts: [] }
+  prompts.value = [defaultSettings.prompt]
+  settingsError.value = ''
+}
 async function saveSettings(): Promise<void> {
-  if (!settingsLoaded.value || settingsLoading.value || settingsSaving.value || !referenceSettingsValid.value || !authStore.isAdmin) return
+  if (!settingsLoaded.value || settingsLoading.value || settingsSaving.value || !referenceSettingsValid.value || promptError.value || !authStore.isAdmin) return
 	const version = ++settingsRequestVersion
   settingsSaving.value = true; settingsError.value = ''
 	try {
-		const saved = await updatePelicanTestSettings(copySettings(settingsDraft.value))
+		const saved = await updatePelicanTestSettings({ ...copySettings(settingsDraft.value), prompt: prompts.value[0]!, extra_prompts: prompts.value.slice(1) })
 		if (version === settingsRequestVersion && authStore.isAdmin && !disposed) { settingsDraft.value = copySettings(saved); if (pelicanMetadata.applySavedSettings) pelicanMetadata.applySavedSettings(saved.display_name, saved.enabled); else pelicanMetadata.applySavedName?.(saved.display_name); void loadReferenceScores(); closeDialog(); if (page.value !== 1) page.value = 1; else void refresh({ resetView: true }) }
 	} catch (reason) {
 		if (version === settingsRequestVersion && !disposed) settingsError.value = messageOf(reason)
@@ -775,6 +806,11 @@ function focusSearch(event: KeyboardEvent): void {
 .settings-editor .settings-enabled { display: flex; align-items: center; gap: 8px; }.settings-editor .settings-enabled input { width: auto; }
 .settings-disabled-banner { margin: 0 0 12px; border: 1px solid color-mix(in srgb, var(--pelican-accent) 45%, var(--pelican-border)); border-radius: 8px; background: var(--pelican-accent-soft); color: var(--pelican-text); padding: 9px 12px; font-size: 12px; }
 .settings-editor textarea { resize: vertical; white-space: pre-wrap; }
+.prompt-editor, .prompt-row { display: grid; min-width: 0; gap: 6px; }
+.prompt-editor { gap: 12px; }
+.prompt-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.prompt-heading small { color: var(--pelican-muted); }
+.prompt-editor [role="alert"] { color: var(--pelican-danger, #b45309); }
 .settings-editor > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .cleanup-confirmation { --pelican-text: var(--console-text, #141413); --pelican-muted: var(--console-muted, #6c6a64); --pelican-border: var(--console-border, rgba(216, 206, 194, .68)); --pelican-input: var(--console-input, rgba(250, 249, 245, .94)); --pelican-accent: var(--console-accent, theme('colors.primary.500')); display: grid; gap: 10px; color: var(--pelican-text); }.cleanup-confirmation p { margin: 0; color: var(--pelican-muted); }.cleanup-confirmation div { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }.cleanup-confirmation button { border: 1px solid var(--pelican-border); border-radius: 7px; background: var(--pelican-input); color: var(--pelican-text); padding: 7px 10px; cursor: pointer; }.cleanup-confirmation button:last-child { background: var(--pelican-accent); color: #fff; border-color: var(--pelican-accent); }.cleanup-notice { margin: 0 0 8px; color: var(--pelican-accent); }
 .dark .cleanup-confirmation { --pelican-text: theme('colors.dark.50'); --pelican-muted: theme('colors.dark.400'); --pelican-border: rgba(51, 65, 85, .82); --pelican-input: rgba(10, 18, 32, .86); --pelican-accent: theme('colors.indigo.400'); }

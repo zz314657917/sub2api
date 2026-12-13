@@ -56,8 +56,8 @@ export interface PelicanReferenceCatalog {
   synced_at: string | null
 }
 interface PelicanHomePublication { home_public_enabled?: boolean; home_public_group_ids?: number[] }
-export interface PelicanTestSettings extends PelicanTestMetadata, PelicanHomePublication { prompt: string; radar?: PelicanReferenceSettings; group_order?: number[] }
-export interface PelicanTestSettingsUpdate extends PelicanHomePublication { display_name: string; prompt: string; enabled?: boolean; radar?: PelicanReferenceSettings; group_order?: number[] }
+export interface PelicanTestSettings extends PelicanTestMetadata, PelicanHomePublication { prompt: string; extra_prompts?: string[]; radar?: PelicanReferenceSettings; group_order?: number[] }
+export interface PelicanTestSettingsUpdate extends PelicanHomePublication { display_name: string; prompt: string; extra_prompts?: string[]; enabled?: boolean; radar?: PelicanReferenceSettings; group_order?: number[] }
 export interface PelicanPlanModelsResponse { models: string[] }
 
 export function buildPelicanListParams(groupID: number | '', accountQuery: string, page: number, pageSize: number): { group_id?: number; account_id?: number; page: number; page_size: number } {

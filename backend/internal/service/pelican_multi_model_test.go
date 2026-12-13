@@ -12,12 +12,14 @@ import (
 
 type pelicanMultiModelExecutor struct {
 	calls     []string
+	prompts   []string
 	cancel    context.CancelFunc
 	deadlines []time.Time
 }
 
-func (e *pelicanMultiModelExecutor) RunPelicanTest(c context.Context, _ int64, model, _, _ string) (*PelicanResult, error) {
+func (e *pelicanMultiModelExecutor) RunPelicanTest(c context.Context, _ int64, model, prompt, _ string) (*PelicanResult, error) {
 	e.calls = append(e.calls, model)
+	e.prompts = append(e.prompts, prompt)
 	d, _ := c.Deadline()
 	e.deadlines = append(e.deadlines, d)
 	if e.cancel != nil {
@@ -97,7 +99,27 @@ func TestPelicanMultiModelRun(t *testing.T) {
 				return &AccountSelectionResult{Account: a, Acquired: true, ReleaseFunc: func() { releases++ }}, nil
 			}))
 			s.planGate <- struct{}{}
-			s.run(c, &PelicanPlan{ID: 1, GroupID: 7, ModelID: "gpt-a", ModelIDs: []string{"gpt-a", "gpt-b", "gpt-c"}, MinChars: 100, MaxResults: 2, TimeoutSeconds: 30, RunGeneration: 1}, pelicanPromptSnapshot{})
+			settings := defaultPelicanTestSettings()
+			settings.ExtraPrompts = []string{"custom"}
+			draws := []int{1, 0, 1}
+			next := settings.promptPicker(func(n int) int {
+				if n != 2 || len(draws) == 0 {
+					t.Fatalf("unexpected draw: pool=%d", n)
+				}
+				index := draws[0]
+				draws = draws[1:]
+				return index
+			})
+			settings.ExtraPrompts[0] = "edited after claim"
+			s.run(c, &PelicanPlan{ID: 1, GroupID: 7, ModelID: "gpt-a", ModelIDs: []string{"gpt-a", "gpt-b", "gpt-c"}, MinChars: 100, MaxResults: 2, TimeoutSeconds: 30, RunGeneration: 1}, next)
+			if !reflect.DeepEqual(ex.prompts, []string{"custom", PelicanPrompt, "custom"}[:tc.wantCalls]) {
+				t.Fatal("each model should receive its own draw from the original pool")
+			}
+			for i, prompt := range ex.prompts {
+				if r.saved[i].PromptVersion != snapshotPelicanPrompt(prompt).version {
+					t.Fatalf("wrong prompt version for model %d", i)
+				}
+			}
 			if len(ex.calls) != tc.wantCalls || r.reserved != tc.wantCalls || selections != releases {
 				t.Fatalf("calls=%v reserved=%d selection/release=%d/%d", ex.calls, r.reserved, selections, releases)
 			}

@@ -208,7 +208,8 @@ func (h *PelicanTestHandler) UpdateSettings(c *gin.Context) {
 	if !pelicanAdmin(c) {
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+	// 20 prompts × 20,000 runes × 12 bytes for escaped surrogate pairs, plus settings.
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 5<<20)
 	var settings service.PelicanTestSettingsUpdate
 	if err := c.ShouldBindJSON(&settings); err != nil {
 		response.BadRequest(c, "Invalid pelican test settings")

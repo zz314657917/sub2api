@@ -37,6 +37,42 @@ func (s pelicanAccountsAPIStub) Accounts(context.Context, int64) ([]service.Peli
 	return []service.PelicanSelectableAccount{{ID: 9, Name: "Account"}}, s.err
 }
 
+func TestPelicanSettingsPromptPoolBodyLimit(t *testing.T) {
+	repo := &pelicanReferenceSettingsRepo{value: `{"display_name":"test","prompt":"old"}`}
+	svc := service.NewPelicanTestService(nil, nil, nil, nil)
+	svc.SetSettingsRepository(repo)
+	h := &PelicanTestHandler{svc: svc}
+	put := func(body string) int {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 7})
+		c.Set(string(middleware.ContextKeyUserRole), service.RoleAdmin)
+		c.Request = httptest.NewRequest("PUT", "/api/v1/admin/pelican-test-settings", strings.NewReader(body))
+		h.UpdateSettings(c)
+		return w.Code
+	}
+	for _, tc := range []struct{ encoded, decoded string }{{"字", "字"}, {`\ud840\udc00`, "𠀀"}} {
+		prompt := `"` + strings.Repeat(tc.encoded, 20000) + `"`
+		body := `{"display_name":"test","prompt":` + prompt + `,"extra_prompts":[` + strings.Repeat(prompt+",", 18) + prompt + `]}`
+		if status := put(body); status != 200 {
+			t.Fatalf("full pool: HTTP %d", status)
+		}
+		saved, err := svc.GetSettings(context.Background())
+		if err != nil || len(saved.ExtraPrompts) != 19 {
+			t.Fatalf("read pool: %v, extras=%d", err, len(saved.ExtraPrompts))
+		}
+		want := strings.Repeat(tc.decoded, 20000)
+		for _, got := range append([]string{saved.Prompt}, saved.ExtraPrompts...) {
+			if got != want {
+				t.Fatal("prompt changed on save")
+			}
+		}
+	}
+	if status := put(`{"padding":"` + strings.Repeat("x", 5<<20) + `","display_name":"test","prompt":"new"}`); status != 400 || repo.writes != 2 {
+		t.Fatalf("oversized settings: HTTP %d, writes=%d", status, repo.writes)
+	}
+}
+
 func TestPelicanAccountsAdminCatalogue(t *testing.T) {
 	for _, tc := range []struct {
 		name, role, query string

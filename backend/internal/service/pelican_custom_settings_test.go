@@ -146,6 +146,39 @@ func TestPelicanSettingsPreservePromptAndValidatePersistedValue(t *testing.T) {
 	}
 }
 
+func TestPelicanPromptPoolSettings(t *testing.T) {
+	ctx := context.Background()
+	repo := &pelicanSettingsRepoStub{value: `{"display_name":"测试","prompt":"first"}`}
+	s := NewPelicanTestService(nil, nil, nil, nil)
+	s.SetSettingsRepository(repo)
+	input := PelicanTestSettingsUpdate{DisplayName: "测试", Prompt: "first"}
+	for _, bad := range [][]string{{" \n "}, {strings.Repeat("字", 20001)}, strings.Split(strings.Repeat("x,", 19)+"x", ",")} {
+		input.ExtraPrompts = &bad
+		if _, err := s.UpdateSettings(ctx, input); !errors.Is(err, ErrPelicanInvalid) || repo.sets != 0 {
+			t.Fatalf("invalid pool: err=%v writes=%d", err, repo.sets)
+		}
+	}
+	extra := []string{" second\nline ", strings.Repeat("字", 20000)}
+	input.ExtraPrompts = &extra
+	if _, err := s.UpdateSettings(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	repo.value = repo.set
+	input.ExtraPrompts = nil
+	updated, err := s.UpdateSettings(ctx, input)
+	if err != nil || !reflect.DeepEqual(updated.ExtraPrompts, extra) {
+		t.Fatalf("legacy update lost prompts: %v", err)
+	}
+	input.ExtraPrompts = &[]string{}
+	if _, err := s.UpdateSettings(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	repo.value = repo.set
+	if settings, err := s.GetSettings(ctx); err != nil || len(settings.ExtraPrompts) != 0 || settings.Prompt != "first" {
+		t.Fatalf("clear extras: %v", err)
+	}
+}
+
 func TestPelicanSettingsReadFailurePreventsClaim(t *testing.T) {
 	repo := &pelicanRunnerRepo{claim: make(chan struct{}, 1), release: make(chan struct{}, 1)}
 	s := NewPelicanTestService(repo, nil, nil, nil)

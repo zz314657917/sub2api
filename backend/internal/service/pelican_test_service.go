@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"sort"
 	"strings"
 	"sync"
@@ -44,6 +45,7 @@ type PelicanTestSettings struct {
 	HomePublicGroupIDs []int64                   `json:"home_public_group_ids"`
 	DisplayName        string                    `json:"display_name"`
 	Prompt             string                    `json:"prompt"`
+	ExtraPrompts       []string                  `json:"extra_prompts,omitempty"`
 	Enabled            bool                      `json:"enabled"`
 	Radar              *PelicanReferenceSettings `json:"radar,omitempty"`
 	GroupOrder         []int64                   `json:"group_order,omitempty"`
@@ -56,6 +58,7 @@ type PelicanTestSettingsUpdate struct {
 	HomePublicGroupIDs *[]int64                  `json:"home_public_group_ids"`
 	DisplayName        string                    `json:"display_name"`
 	Prompt             string                    `json:"prompt"`
+	ExtraPrompts       *[]string                 `json:"extra_prompts,omitempty"`
 	Enabled            *bool                     `json:"enabled"`
 	Radar              *PelicanReferenceSettings `json:"radar,omitempty"`
 	GroupOrder         *[]int64                  `json:"group_order,omitempty"`
@@ -446,8 +449,13 @@ func defaultPelicanTestSettings() PelicanTestSettings {
 }
 
 func validatePelicanTestSettings(settings PelicanTestSettings) error {
-	if strings.TrimSpace(settings.DisplayName) == "" || utf8.RuneCountInString(settings.DisplayName) > 40 || strings.TrimSpace(settings.Prompt) == "" || utf8.RuneCountInString(settings.Prompt) > 20000 {
+	if strings.TrimSpace(settings.DisplayName) == "" || utf8.RuneCountInString(settings.DisplayName) > 40 || 1+len(settings.ExtraPrompts) > 20 {
 		return ErrPelicanInvalid
+	}
+	for _, prompt := range settings.promptPool() {
+		if strings.TrimSpace(prompt) == "" || utf8.RuneCountInString(prompt) > 20000 {
+			return ErrPelicanInvalid
+		}
 	}
 	if len(settings.HomePublicGroupIDs) > 5 {
 		return ErrPelicanInvalid
@@ -535,6 +543,9 @@ func (s *PelicanTestService) UpdateSettings(ctx context.Context, input PelicanTe
 	}
 	settings.DisplayName = strings.TrimSpace(input.DisplayName)
 	settings.Prompt = input.Prompt
+	if input.ExtraPrompts != nil {
+		settings.ExtraPrompts = append([]string(nil), (*input.ExtraPrompts)...)
+	}
 	if input.GroupOrder != nil {
 		settings.GroupOrder = append([]int64(nil), (*input.GroupOrder)...)
 	}
@@ -599,12 +610,31 @@ func (s *PelicanTestService) promptSnapshot(ctx context.Context) (pelicanPromptS
 	if err != nil {
 		return pelicanPromptSnapshot{}, err
 	}
-	if settings.Prompt == PelicanPrompt {
-		return pelicanPromptSnapshot{prompt: settings.Prompt, version: PelicanPromptVersion}, nil
-	}
-	digest := sha256.Sum256([]byte(settings.Prompt))
-	return pelicanPromptSnapshot{prompt: settings.Prompt, version: "pelican-" + hex.EncodeToString(digest[:])}, nil
+	return settings.promptPicker(rand.IntN)(), nil
 }
+
+func snapshotPelicanPrompt(prompt string) pelicanPromptSnapshot {
+	if prompt == PelicanPrompt {
+		return pelicanPromptSnapshot{prompt: prompt, version: PelicanPromptVersion}
+	}
+	digest := sha256.Sum256([]byte(prompt))
+	return pelicanPromptSnapshot{prompt: prompt, version: "pelican-" + hex.EncodeToString(digest[:])}
+}
+
+func (settings PelicanTestSettings) promptPool() []string {
+	return append([]string{settings.Prompt}, settings.ExtraPrompts...)
+}
+
+func (settings PelicanTestSettings) promptPicker(draw func(int) int) func() pelicanPromptSnapshot {
+	pool := settings.promptPool()
+	return func() pelicanPromptSnapshot {
+		if len(pool) == 1 {
+			return snapshotPelicanPrompt(pool[0])
+		}
+		return snapshotPelicanPrompt(pool[draw(len(pool))])
+	}
+}
+
 func (s *PelicanTestService) allowUserAccess(ctx context.Context, auth PelicanAuthorization) error {
 	if auth.Admin {
 		return nil
@@ -1021,21 +1051,17 @@ func (s *PelicanTestService) claimAndRun(c context.Context, id int64, manual boo
 		s.wg.Done()
 		return ErrPelicanDisabled
 	}
-	snapshot := pelicanPromptSnapshot{prompt: settings.Prompt, version: PelicanPromptVersion}
-	if settings.Prompt != PelicanPrompt {
-		digest := sha256.Sum256([]byte(settings.Prompt))
-		snapshot.version = "pelican-" + hex.EncodeToString(digest[:])
-	}
+	nextPrompt := settings.promptPicker(rand.IntN)
 	p, e := s.repo.Claim(claimCtx, id, manual, time.Now())
 	if e != nil {
 		<-s.planGate
 		s.wg.Done()
 		return e
 	}
-	go func() { defer s.wg.Done(); s.run(runCtx, p, snapshot) }()
+	go func() { defer s.wg.Done(); s.run(runCtx, p, nextPrompt) }()
 	return nil
 }
-func (s *PelicanTestService) run(c context.Context, p *PelicanPlan, snapshot pelicanPromptSnapshot) {
+func (s *PelicanTestService) run(c context.Context, p *PelicanPlan, nextPrompt func() pelicanPromptSnapshot) {
 	defer func() { <-s.planGate }()
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1056,7 +1082,7 @@ func (s *PelicanTestService) run(c context.Context, p *PelicanPlan, snapshot pel
 		}
 		modelPlan := *p
 		modelPlan.ModelID = model
-		if !s.runModel(planCtx, &modelPlan, snapshot) {
+		if !s.runModel(planCtx, &modelPlan, nextPrompt()) {
 			break
 		}
 	}

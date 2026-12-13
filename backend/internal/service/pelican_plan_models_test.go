@@ -285,7 +285,7 @@ func TestPelicanMixedSelectorNonOpenAILeaseReleasedExactlyOnce(t *testing.T) {
 		svc.planGate <- struct{}{}
 		go func() {
 			defer close(done)
-			svc.run(ctx, &PelicanPlan{ID: 1, GroupID: group.ID, ModelID: "gemini-2.0-flash", RunGeneration: 1, TimeoutSeconds: 1}, pelicanPromptSnapshot{prompt: "test"})
+			svc.run(ctx, &PelicanPlan{ID: 1, GroupID: group.ID, ModelID: "gemini-2.0-flash", RunGeneration: 1, TimeoutSeconds: 1}, PelicanTestSettings{Prompt: "test"}.promptPicker(nil))
 		}()
 		return done
 	}
@@ -482,7 +482,7 @@ func TestPelicanRunnerRejectsUnsupportedPlatformTypesBeforeLease(t *testing.T) {
 			}))
 			svc.SetAccountSelector(pelicanMixedSelector{accounts: accounts, groups: pelicanModelsGroups{group: group}, concurrency: NewConcurrencyService(cache)})
 			svc.planGate <- struct{}{}
-			svc.run(context.Background(), &PelicanPlan{ID: 1, GroupID: group.ID, ModelID: "pelican-test", RunGeneration: 1, TimeoutSeconds: 1}, pelicanPromptSnapshot{prompt: "test"})
+			svc.run(context.Background(), &PelicanPlan{ID: 1, GroupID: group.ID, ModelID: "pelican-test", RunGeneration: 1, TimeoutSeconds: 1}, PelicanTestSettings{Prompt: "test"}.promptPicker(nil))
 			if cache.acquires != 0 || cache.releases != 0 || repo.reserved != 0 || providerCalls != 0 {
 				t.Fatalf("acquires=%d releases=%d reserved=%d provider_calls=%d", cache.acquires, cache.releases, repo.reserved, providerCalls)
 			}
