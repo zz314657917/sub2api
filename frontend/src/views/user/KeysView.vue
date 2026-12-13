@@ -457,24 +457,6 @@
                 <Icon name="terminal" size="sm" />
                 <span class="text-xs">{{ t('keys.useKey') }}</span>
               </button>
-              <!-- Import to CC Switch Button -->
-              <button
-                v-if="!publicSettings?.hide_ccs_import_button"
-                @click="importToCcswitch(row)"
-                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-[#f3e7df] hover:text-[#a9583e] dark:hover:bg-[#cc785c]/12 dark:hover:text-[#f0b89e]"
-              >
-                <Icon name="upload" size="sm" />
-                <span class="text-xs">{{ t('keys.importToCcSwitch') }}</span>
-              </button>
-              <!-- Import to Cockpit Tools Button -->
-              <button
-                @click="importToCockpitTools(row)"
-                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-[#f3e7df] hover:text-[#a9583e] dark:hover:bg-[#cc785c]/12 dark:hover:text-[#f0b89e]"
-                :title="t('keys.importToCockpitToolsHint')"
-              >
-                <Icon name="upload" size="sm" />
-                <span class="text-xs">{{ t('keys.importToCockpitTools') }}</span>
-              </button>
               <!-- Toggle Status Button -->
               <button
                 @click="toggleKeyStatus(row)"
@@ -771,9 +753,8 @@
                 <label class="inline-flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">
                   <input
                     type="checkbox"
-                    :checked="hasFirstResponseTimeout"
+                    v-model="formData.enable_first_response_timeout"
                     :aria-label="t('keys.firstResponseTimeoutEnable')"
-                    @change="toggleFirstResponseTimeout"
                   />
                   {{ t('keys.firstResponseTimeoutEnable') }}
                 </label>
@@ -785,20 +766,12 @@
                     min="1"
                     max="600"
                     step="1"
-                    :disabled="!hasFirstResponseTimeout"
+                    :disabled="!formData.enable_first_response_timeout"
                     class="h-8 w-16 rounded-md border border-gray-300 bg-white px-2 text-center tabular-nums dark:border-dark-600 dark:bg-dark-800"
                     :aria-label="t('keys.firstResponseTimeoutBulkSeconds')"
                   />
                   <span>{{ t('keys.seconds') }}</span>
                 </label>
-                <button
-                  type="button"
-                  :disabled="!hasFirstResponseTimeout"
-                  class="rounded-md border border-gray-200 px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700"
-                  @click="applyFirstResponseTimeoutToRoutes"
-                >
-                  {{ t('keys.firstResponseTimeoutApplyAll') }}
-                </button>
               </div>
               <p class="mt-2 text-xs leading-5 text-gray-500 dark:text-gray-400">
                 {{ t('keys.firstResponseTimeoutHint') }}
@@ -905,21 +878,6 @@
                     </template>
                   </Select>
                 </div>
-
-                <label class="flex flex-shrink-0 items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
-                  <span class="sr-only">{{ t('keys.firstResponseTimeoutRouteSeconds') }}</span>
-                  <span>{{ t('keys.firstResponseTimeoutPrefix') }}</span>
-                  <input
-                    v-model.number="route.first_response_timeout_seconds"
-                    type="number"
-                    min="0"
-                    max="600"
-                    step="1"
-                    class="h-8 w-14 rounded-md border border-gray-300 bg-white px-1 text-center tabular-nums dark:border-dark-600 dark:bg-dark-800"
-                    :aria-label="t('keys.firstResponseTimeoutRouteSeconds')"
-                  />
-                  <span>{{ route.first_response_timeout_seconds === 0 ? t('keys.firstResponseTimeoutDisabled') : t('keys.firstResponseTimeoutSuffix') }}</span>
-                </label>
 
                 <label
                   class="inline-flex h-8 w-8 flex-shrink-0 cursor-pointer items-center justify-center rounded-lg border border-gray-200 text-gray-300 transition-colors hover:bg-gray-50 focus-within:ring-2 focus-within:ring-primary-500/30 dark:border-dark-600 dark:text-dark-500 dark:hover:bg-dark-700"
@@ -1537,90 +1495,6 @@
       @close="closeUseKeyModal"
     />
 
-    <!-- CCS Client Selection Dialog for Antigravity -->
-    <BaseDialog
-      :show="showCcsClientSelect"
-      :title="t('keys.ccsClientSelect.title')"
-      width="narrow"
-      @close="closeCcsClientSelect"
-    >
-      <div class="space-y-4">
-        <p class="text-sm text-gray-600 dark:text-gray-400">
-          {{ t('keys.ccsClientSelect.description') }}
-	        </p>
-	        <div class="grid grid-cols-2 gap-3">
-	          <button
-	            @click="handleCcsClientSelect('claude')"
-	            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
-	          >
-	            <Icon name="terminal" size="xl" class="text-gray-600 dark:text-gray-400" />
-	            <span class="font-medium text-gray-900 dark:text-white">{{
-	              t('keys.ccsClientSelect.claudeCode')
-	            }}</span>
-	            <span class="text-xs text-gray-500 dark:text-gray-400">{{
-	              t('keys.ccsClientSelect.claudeCodeDesc')
-	            }}</span>
-	          </button>
-	          <button
-	            @click="handleCcsClientSelect('gemini')"
-	            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
-	          >
-	            <Icon name="sparkles" size="xl" class="text-gray-600 dark:text-gray-400" />
-	            <span class="font-medium text-gray-900 dark:text-white">{{
-	              t('keys.ccsClientSelect.geminiCli')
-	            }}</span>
-	            <span class="text-xs text-gray-500 dark:text-gray-400">{{
-	              t('keys.ccsClientSelect.geminiCliDesc')
-	            }}</span>
-	          </button>
-	        </div>
-	      </div>
-      <template #footer>
-        <div class="flex justify-end">
-          <button @click="closeCcsClientSelect" class="btn btn-secondary">
-            {{ t('common.cancel') }}
-          </button>
-        </div>
-      </template>
-    </BaseDialog>
-
-    <!-- Cockpit Tools Install / Fallback Dialog -->
-    <BaseDialog
-      :show="showCockpitToolsInstallDialog"
-      :title="t('keys.cockpitToolsInstall.title')"
-      width="narrow"
-      @close="closeCockpitToolsInstallDialog"
-    >
-      <div class="space-y-4">
-        <p class="text-sm leading-6 text-gray-600 dark:text-gray-400">
-          {{ t('keys.cockpitToolsInstall.description') }}
-        </p>
-        <div class="rounded-lg border border-[#d8cec2] bg-[#fffaf5] p-3 text-sm text-[#504f49] dark:border-[#cc785c]/30 dark:bg-[#cc785c]/10 dark:text-[#f0b89e]">
-          {{ t('keys.cockpitToolsInstall.fallbackHint') }}
-        </div>
-      </div>
-      <template #footer>
-        <div class="flex flex-wrap justify-end gap-3">
-          <button
-            type="button"
-            class="btn btn-secondary"
-            @click="downloadPendingCockpitToolsImport"
-          >
-            <Icon name="download" size="sm" class="mr-2" />
-            {{ t('keys.cockpitToolsInstall.downloadJson') }}
-          </button>
-          <a
-            href="https://github.com/jlcodes99/cockpit-tools/releases/latest"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="btn btn-primary"
-          >
-            {{ t('keys.cockpitToolsInstall.downloadApp') }}
-          </a>
-        </div>
-      </template>
-    </BaseDialog>
-
     <!-- Group Selector Dropdown (Teleported to body to avoid overflow clipping) -->
     <Teleport to="body">
       <div
@@ -1755,11 +1629,6 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { platformBadgeLightClass } from '@/utils/platformColors'
 import { KEY_GROUP_PROVIDERS, KEY_GROUP_PROVIDER_ICONS, getKeyGroupProvider, type KeyGroupProvider } from '@/utils/keyGroupProviders'
 import {
-  buildCcSwitchImportDeeplink,
-  buildCcSwitchUsageScript,
-  type CcSwitchClientType
-} from '@/utils/ccswitchImport'
-import {
   apiKeySupportsUnifiedAccess,
   apiKeyUnifiedAccessCapabilities
 } from '@/utils/apiKeyCapabilities'
@@ -1775,7 +1644,6 @@ const formatDateTimeLocal = (isoDate: string): string => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-const INVALID_FILE_CHARS_REGEX = new RegExp(`[<>:"/\\\\|?*\\u0000-\\u001F]`, 'g')
 let routeClientIdSeed = 0
 
 interface GroupOption {
@@ -1805,7 +1673,6 @@ interface ApiKeyMultiGroupRouteForm {
   group_id: number | null
   priority: number
   enabled: boolean
-  first_response_timeout_seconds: number
 }
 
 const appStore = useAppStore()
@@ -1867,10 +1734,6 @@ const showDeleteDialog = ref(false)
 const showResetQuotaDialog = ref(false)
 const showResetRateLimitDialog = ref(false)
 const showUseKeyModal = ref(false)
-const showCcsClientSelect = ref(false)
-const showCockpitToolsInstallDialog = ref(false)
-const pendingCcsRow = ref<ApiKey | null>(null)
-const pendingCockpitToolsRow = ref<ApiKey | null>(null)
 const selectedKey = ref<ApiKey | null>(null)
 const copiedKeyId = ref<number | null>(null)
 const groupSelectorKeyId = ref<number | null>(null)
@@ -1972,6 +1835,7 @@ const formData = ref({
   group_id: null as number | null,
   enable_multi_group_routing: false,
   multi_group_routes: [] as ApiKeyMultiGroupRouteForm[],
+  enable_first_response_timeout: false,
   first_response_timeout_seconds: 30,
   account_pool_strategy: 'shared_only' as AccountPoolStrategy,
   openai_fast_policy: 'passthrough' as OpenAIFastPolicy,
@@ -2031,44 +1895,12 @@ const createDefaultRoute = (
   client_id: createRouteClientId(),
   group_id: groupId,
   priority: formData.value.multi_group_routes.length + 1,
-  enabled: true,
-  first_response_timeout_seconds: hasFirstResponseTimeout.value
-    ? suggestedFirstResponseTimeout(formData.value.first_response_timeout_seconds)
-    : 0
+  enabled: true
 })
 
 const isValidFirstResponseTimeout = (value: unknown): value is number => (
   typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 600
 )
-
-const suggestedFirstResponseTimeout = (value: unknown) => (
-  isValidFirstResponseTimeout(value) ? value : 30
-)
-
-const hasFirstResponseTimeout = computed(() => formData.value.multi_group_routes.some(
-  (route) => route.first_response_timeout_seconds > 0
-))
-
-const applyFirstResponseTimeoutToRoutes = () => {
-  const seconds = formData.value.first_response_timeout_seconds
-  if (!isValidFirstResponseTimeout(seconds)) {
-    appStore.showError(t('keys.firstResponseTimeoutInvalid'))
-    return
-  }
-  formData.value.multi_group_routes.forEach((route) => {
-    route.first_response_timeout_seconds = seconds
-  })
-}
-
-const toggleFirstResponseTimeout = () => {
-  if (hasFirstResponseTimeout.value) {
-    formData.value.multi_group_routes.forEach((route) => {
-      route.first_response_timeout_seconds = 0
-    })
-    return
-  }
-  applyFirstResponseTimeoutToRoutes()
-}
 
 const getNextRouteGroupId = () => {
   const used = new Set(
@@ -2111,43 +1943,37 @@ const handleDefaultGroupChanged = (value: string | number | boolean | null) => {
   formData.value.group_id = typeof value === 'number' ? value : null
 }
 
-const normalizeRouteForm = (route: ApiKeyMultiGroupRoute): ApiKeyMultiGroupRouteForm => ({
-  client_id: createRouteClientId(),
-  group_id: route.group_id,
-  priority: route.priority || 100,
-  enabled: route.enabled,
-  first_response_timeout_seconds: route.first_response_timeout_seconds || 0
-})
-
-const normalizeRouteForms = (routes: ApiKeyMultiGroupRoute[]): ApiKeyMultiGroupRouteForm[] => {
-  const normalized = routes
-    .map((route, index) => ({ route, index }))
-    .sort((a, b) => {
-      const priorityA = a.route.priority > 0 ? a.route.priority : 100
-      const priorityB = b.route.priority > 0 ? b.route.priority : 100
-      return priorityA === priorityB ? a.index - b.index : priorityA - priorityB
-    })
-    .map(({ route }) => normalizeRouteForm(route))
-  normalized.forEach((route, index) => {
-    route.priority = index + 1
+const normalizeRouteForms = (routes: ApiKeyMultiGroupRoute[]) => {
+  const sorted = [...routes].sort((a, b) => {
+    const priorityA = a.priority > 0 ? a.priority : 100
+    const priorityB = b.priority > 0 ? b.priority : 100
+    return priorityA - priorityB
   })
-  return normalized
+  // Older keys can have different timeouts. Keep the first configured value in priority order.
+  const timeout = sorted.find(route => (route.first_response_timeout_seconds ?? 0) > 0)?.first_response_timeout_seconds
+  return {
+    enable_multi_group_routing: sorted.length > 0,
+    enable_first_response_timeout: Boolean(timeout),
+    first_response_timeout_seconds: timeout ?? 30,
+    multi_group_routes: sorted.map((route, index) => ({
+      client_id: createRouteClientId(),
+      group_id: route.group_id,
+      priority: index + 1,
+      enabled: route.enabled
+    }))
+  }
 }
 
 const buildMultiGroupRoutes = (): ApiKeyMultiGroupRoute[] => {
-  return formData.value.multi_group_routes.map((route, index) => {
-    const firstResponseTimeoutSeconds = route.first_response_timeout_seconds
-    return {
-      group_id: route.group_id as number,
-      priority: index + 1,
-      weight: 1,
-      cooldown_seconds: 30,
-      enabled: Boolean(route.enabled),
-      ...(firstResponseTimeoutSeconds > 0
-        ? { first_response_timeout_seconds: firstResponseTimeoutSeconds }
-        : {})
-    }
-  })
+  const { enable_first_response_timeout, first_response_timeout_seconds } = formData.value
+  return formData.value.multi_group_routes.map((route, index) => ({
+    group_id: route.group_id as number,
+    priority: index + 1,
+    weight: 1,
+    cooldown_seconds: 30,
+    enabled: Boolean(route.enabled),
+    ...(enable_first_response_timeout ? { first_response_timeout_seconds } : {})
+  }))
 }
 
 const validateMultiGroupRoutes = (): ApiKeyMultiGroupRoute[] | null => {
@@ -2162,11 +1988,7 @@ const validateMultiGroupRoutes = (): ApiKeyMultiGroupRoute[] | null => {
     appStore.showError(t('keys.routeGroupRequired'))
     return null
   }
-  if (formData.value.multi_group_routes.some((route) => (
-    !Number.isInteger(route.first_response_timeout_seconds) ||
-    route.first_response_timeout_seconds < 0 ||
-    route.first_response_timeout_seconds > 600
-  ))) {
+  if (formData.value.enable_first_response_timeout && !isValidFirstResponseTimeout(formData.value.first_response_timeout_seconds)) {
     appStore.showError(t('keys.firstResponseTimeoutInvalid'))
     return null
   }
@@ -2500,14 +2322,11 @@ const editKey = (key: ApiKey) => {
   editingRouteGroupsByID.value = new Map((key.route_groups || []).map((group) => [group.id, group]))
   const hasIPRestriction = (key.ip_whitelist?.length > 0) || (key.ip_blacklist?.length > 0)
   const hasExpiration = !!key.expires_at
-  const multiGroupRoutes = normalizeRouteForms(key.multi_group_routes || [])
   formData.value = {
     risk_alerts_muted: key.risk_alerts_muted === true,
     name: key.name,
     group_id: key.group_id,
-    enable_multi_group_routing: multiGroupRoutes.length > 0,
-    multi_group_routes: multiGroupRoutes,
-    first_response_timeout_seconds: multiGroupRoutes.find((route) => route.first_response_timeout_seconds > 0)?.first_response_timeout_seconds || 30,
+    ...normalizeRouteForms(key.multi_group_routes || []),
     account_pool_strategy: key.account_pool_strategy || 'shared_only',
     openai_fast_policy: key.openai_fast_policy || 'passthrough',
     status: key.status === 'quota_exhausted' || key.status === 'expired' ? 'inactive' : key.status,
@@ -2807,6 +2626,7 @@ const closeModals = () => {
     group_id: null,
     enable_multi_group_routing: false,
     multi_group_routes: [],
+    enable_first_response_timeout: false,
     first_response_timeout_seconds: 30,
     account_pool_strategy: 'shared_only',
     openai_fast_policy: 'passthrough',
@@ -2891,152 +2711,6 @@ const resetRateLimitUsage = async () => {
   } catch (error: any) {
     const errorMsg = error.response?.data?.detail || t('keys.failedToResetRateLimit')
     appStore.showError(errorMsg)
-  }
-}
-
-const importToCcswitch = (row: ApiKey) => {
-  const platform = row.group?.platform || 'anthropic'
-
-  // For antigravity platform, show client selection dialog
-  if (platform === 'antigravity') {
-    pendingCcsRow.value = row
-    showCcsClientSelect.value = true
-    return
-  }
-
-  // For other platforms, execute directly
-  executeCcsImport(row, platform === 'gemini' ? 'gemini' : 'claude')
-}
-
-const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
-  const baseUrl = resolveApiBaseUrl()
-  const platform = row.group?.platform || 'anthropic'
-  const usageScript = buildCcSwitchUsageScript()
-  const providerName = (publicSettings.value?.site_name || 'sub2api').trim() || 'sub2api'
-  const deeplink = buildCcSwitchImportDeeplink({
-    baseUrl,
-    platform,
-    clientType,
-    providerName,
-    apiKey: row.key,
-    usageScript
-  })
-
-  try {
-    window.open(deeplink, '_self')
-
-    // Check if the protocol handler worked by detecting if we're still focused
-    setTimeout(() => {
-      if (document.hasFocus()) {
-        // Still focused means the protocol handler likely failed
-        appStore.showError(t('keys.ccSwitchNotInstalled'))
-      }
-    }, 100)
-  } catch (error) {
-    appStore.showError(t('keys.ccSwitchNotInstalled'))
-  }
-}
-
-const handleCcsClientSelect = (clientType: CcSwitchClientType) => {
-  if (pendingCcsRow.value) {
-    executeCcsImport(pendingCcsRow.value, clientType)
-  }
-  showCcsClientSelect.value = false
-  pendingCcsRow.value = null
-}
-
-const closeCcsClientSelect = () => {
-  showCcsClientSelect.value = false
-  pendingCcsRow.value = null
-}
-
-function resolveApiBaseUrl(): string {
-  return (publicSettings.value?.api_base_url || window.location.origin).trim().replace(/\/+$/, '')
-}
-
-function sanitizeFileNameSegment(input: string | undefined, fallback: string): string {
-  const normalized = (input || '')
-    .trim()
-    .replace(INVALID_FILE_CHARS_REGEX, '_')
-    .replace(/\s+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '')
-  return normalized || fallback
-}
-
-function buildCockpitToolsCodexImportPayload(row: ApiKey) {
-  const baseUrl = resolveApiBaseUrl()
-  const siteName = (publicSettings.value?.site_name || 'Sub2API').trim() || 'Sub2API'
-  const accountName = row.name?.trim() || siteName
-
-  return {
-    auth_mode: 'apikey',
-    OPENAI_API_KEY: row.key,
-    api_base_url: baseUrl,
-    api_provider_mode: 'custom',
-    api_provider_id: sanitizeFileNameSegment(siteName.toLowerCase(), 'sub2api'),
-    api_provider_name: siteName,
-    email: `api-key-${row.id}@sub2api.local`,
-    account_name: accountName,
-    account_note: t('keys.cockpitToolsImportNote', { siteName }),
-    plan_type: 'API Key',
-    created_at: Math.floor(Date.now() / 1000),
-    last_used: Math.floor(Date.now() / 1000),
-  }
-}
-
-function buildCockpitToolsImportDeeplink(row: ApiKey): string {
-  const params = new URLSearchParams([
-    ['provider', 'codex'],
-    ['payload', JSON.stringify(buildCockpitToolsCodexImportPayload(row))],
-    ['auto_import', 'true'],
-    ['activate', 'true'],
-    ['source', 'sub2api']
-  ])
-  return `cockpit-tools://import?${params.toString()}`
-}
-
-function downloadJsonFile(fileName: string, payload: unknown) {
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(url)
-}
-
-function downloadCockpitToolsImportFile(row: ApiKey) {
-  const name = sanitizeFileNameSegment(row.name, `key-${row.id}`)
-  downloadJsonFile(
-    `cockpit-tools-codex-${name}.json`,
-    buildCockpitToolsCodexImportPayload(row)
-  )
-}
-
-function downloadPendingCockpitToolsImport() {
-  if (!pendingCockpitToolsRow.value) return
-  downloadCockpitToolsImportFile(pendingCockpitToolsRow.value)
-}
-
-function closeCockpitToolsInstallDialog() {
-  showCockpitToolsInstallDialog.value = false
-  pendingCockpitToolsRow.value = null
-}
-
-function importToCockpitTools(row: ApiKey) {
-  try {
-    window.open(buildCockpitToolsImportDeeplink(row), '_self')
-    setTimeout(() => {
-      if (document.hasFocus()) {
-        pendingCockpitToolsRow.value = row
-        showCockpitToolsInstallDialog.value = true
-      }
-    }, 300)
-  } catch (error) {
-    appStore.showError(t('keys.cockpitToolsImportFailed'))
   }
 }
 

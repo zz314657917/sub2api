@@ -1,6 +1,6 @@
 import { buildCodexApiKeyAuthConfig } from './codexAuthConfig'
 
-export const DEFAULT_CODEX_MODEL = 'gpt-6.1-sol'
+export const DEFAULT_CODEX_MODEL = 'gpt-6.3-astra'
 
 export interface CodexConfigOptions {
   model?: string

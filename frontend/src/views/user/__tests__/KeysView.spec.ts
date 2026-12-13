@@ -647,14 +647,18 @@ describe('user KeysView create provider selection', () => {
     const setupFormData = (wrapper.vm as any).$?.setupState.formData
     expect(setupFormData.enable_multi_group_routing).toBe(true)
     expect(setupFormData.multi_group_routes).toHaveLength(1)
-    const routeTimeout = wrapper.find('input[aria-label="keys.firstResponseTimeoutRouteSeconds"]')
-    expect(routeTimeout.exists()).toBe(true)
-    await routeTimeout.setValue('12')
+    expect(wrapper.find('.key-route-row input[type="number"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('keys.firstResponseTimeoutApplyAll')
+    const timeout = wrapper.get<HTMLInputElement>('input[aria-label="keys.firstResponseTimeoutBulkSeconds"]')
+    expect(timeout.element.disabled).toBe(true)
+    await wrapper.get('input[aria-label="keys.firstResponseTimeoutEnable"]').setValue(true)
+    await timeout.setValue('12')
     await wrapper.get('input[value="domestic"]').setValue()
     await formSelect(wrapper).vm.$emit('update:modelValue', 3)
     expect(setupFormData.enable_multi_group_routing).toBe(true)
     expect(setupFormData.multi_group_routes).toHaveLength(1)
-    expect(setupFormData.multi_group_routes[0]).toMatchObject({ group_id: 1, first_response_timeout_seconds: 12 })
+    expect(setupFormData.multi_group_routes[0].group_id).toBe(1)
+    expect(timeout.element.value).toBe('12')
 
     vi.mocked(keysAPI.create).mockResolvedValue(createApiKey())
     await wrapper.get('#key-form').trigger('submit')
@@ -666,7 +670,15 @@ describe('user KeysView create provider selection', () => {
     ])
   })
 
-  it('keeps every authorized group and route timeout when editing', async () => {
+  it('keeps the usage entry without separate import actions', async () => {
+    listKeys.mockResolvedValue({ items: [createApiKey()], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = await mountView()
+    expect(wrapper.text()).toContain('keys.useKey')
+    expect(wrapper.text()).not.toContain('keys.importToCcSwitch')
+    expect(wrapper.text()).not.toContain('keys.importToCockpitTools')
+  })
+
+  it('keeps every authorized group and unifies mixed route timeouts when editing', async () => {
     const key = {
       ...createApiKey(),
       group_id: 1,
@@ -689,7 +701,7 @@ describe('user KeysView create provider selection', () => {
     expect(payload).toMatchObject({ group_id: 1 })
     expect(payload.multi_group_routes).toEqual([
       expect.objectContaining({ group_id: 1, priority: 1, first_response_timeout_seconds: 12 }),
-      expect.objectContaining({ group_id: 4, priority: 2 }),
+      expect.objectContaining({ group_id: 4, priority: 2, first_response_timeout_seconds: 12 }),
     ])
   })
 })

@@ -429,7 +429,7 @@ describe('KeysView create query', () => {
     ))).toBe(true)
   })
 
-  it('preserves mixed first-response timeouts, applies bulk changes, and gives new routes the bulk value', async () => {
+  it('uses one timeout for existing, reordered and newly added routes on save', async () => {
     availableGroups.mockResolvedValue([
       groupFixture(1, 'A', 1),
       groupFixture(2, 'B', 1),
@@ -451,48 +451,39 @@ describe('KeysView create query', () => {
       quota: 0, quota_used: 0, rate_limit_5h: 0, rate_limit_1d: 0, rate_limit_7d: 0, expires_at: null,
     })
 
-    expect(setupState.formData.multi_group_routes.map((route: { first_response_timeout_seconds: number }) => route.first_response_timeout_seconds)).toEqual([15, 0])
-    setupState.handleRouteOrderChanged()
-    expect(setupState.formData.multi_group_routes.map((route: { first_response_timeout_seconds: number }) => route.first_response_timeout_seconds)).toEqual([15, 0])
-
+    expect(setupState.formData.enable_first_response_timeout).toBe(true)
+    expect(setupState.formData.first_response_timeout_seconds).toBe(15)
     setupState.formData.first_response_timeout_seconds = 30
-    setupState.applyFirstResponseTimeoutToRoutes()
     setupState.addMultiGroupRoute()
-    expect(setupState.formData.multi_group_routes.map((route: { first_response_timeout_seconds: number }) => route.first_response_timeout_seconds)).toEqual([30, 30, 30])
+    setupState.formData.multi_group_routes.reverse()
+    setupState.handleRouteOrderChanged()
 
     await setupState.handleSubmit()
     expect(keysUpdate.mock.calls[0][1].multi_group_routes.map((route: { first_response_timeout_seconds?: number }) => route.first_response_timeout_seconds)).toEqual([30, 30, 30])
   })
 
-  it('rejects invalid first-response timeout values before saving', async () => {
+  it.each([0, 601, 1.5, ''])('rejects invalid shared timeout %s only when switching is enabled', async (seconds) => {
+    availableGroups.mockResolvedValue([groupFixture(1, 'A', 1), groupFixture(2, 'B', 1)])
     const wrapper = mountView()
     await flushPromises()
     const setupState = (wrapper.vm as any).$?.setupState
     setupState.openCreateModal()
+    setupState.formData.name = 'Timeout Key'
     setupState.formData.group_id = 1
     setupState.formData.enable_multi_group_routing = true
-    setupState.formData.multi_group_routes = [{ ...routeFormFixture('invalid-timeout', 1), first_response_timeout_seconds: 601 }]
+    setupState.formData.multi_group_routes = [routeFormFixture('first', 1), routeFormFixture('second', 2)]
+    setupState.formData.enable_first_response_timeout = true
+    setupState.formData.first_response_timeout_seconds = seconds
 
     await setupState.handleSubmit()
     expect(keysCreate).not.toHaveBeenCalled()
-  })
 
-  it.each([0, 601, 1.5, ''])('does not change routes when bulk timeout %p is invalid', async (seconds) => {
-    const wrapper = mountView()
-    await flushPromises()
-    const setupState = (wrapper.vm as any).$?.setupState
-    setupState.openCreateModal()
-    setupState.formData.enable_multi_group_routing = true
-    setupState.formData.multi_group_routes = [
-      { ...routeFormFixture('first', 1), first_response_timeout_seconds: 15 },
-      { ...routeFormFixture('second', 2), first_response_timeout_seconds: 45 },
-    ]
-    const before = setupState.formData.multi_group_routes.map((route: { first_response_timeout_seconds: number }) => route.first_response_timeout_seconds)
-    setupState.formData.first_response_timeout_seconds = seconds
-
-    setupState.applyFirstResponseTimeoutToRoutes()
-
-    expect(setupState.formData.multi_group_routes.map((route: { first_response_timeout_seconds: number }) => route.first_response_timeout_seconds)).toEqual(before)
+    setupState.formData.enable_first_response_timeout = false
+    await setupState.handleSubmit()
+    expect(keysCreate).toHaveBeenCalledOnce()
+    for (const route of keysCreate.mock.calls[0][8]) {
+      expect(route).not.toHaveProperty('first_response_timeout_seconds')
+    }
   })
 
   it('does not overwrite a touched default group when rates load after the dialog opens', async () => {
@@ -624,7 +615,6 @@ function routeFormFixture(
     image_only: boolean
     text_only: boolean
     model_patterns: string[]
-    first_response_timeout_seconds: number
   }> = {},
 ) {
   return {
@@ -637,7 +627,6 @@ function routeFormFixture(
     image_only: overrides.image_only ?? false,
     text_only: overrides.text_only ?? false,
     model_patterns: overrides.model_patterns ?? [],
-    first_response_timeout_seconds: overrides.first_response_timeout_seconds ?? 0,
   }
 }
 

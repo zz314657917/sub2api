@@ -151,7 +151,7 @@ ${codexTutorialConfig()}
 \`\`\`
 
 - \`model_provider = "OpenAI"\` 与 \`[model_providers.OpenAI]\` 对应；\`wire_api = "responses"\` 选择 Responses 协议，使用 \`https://ai.3zapi.com\` 根地址，不加 \`/v1\`。
-- \`model\` 和 \`review_model\` 中的 \`gpt-6.1-sol\` 与快速接入生成器的示例一致，不保证所有分组可用；请改为当前密钥有权访问的模型。
+- \`model\` 和 \`review_model\` 中的 \`gpt-6.3-astra\` 与快速接入生成器的示例一致，不保证所有分组可用；请改为当前密钥有权访问的模型。
 - \`requires_openai_auth = true\` 与同目录 auth.json 的 \`OPENAI_API_KEY\` 配套使用。
 
 ## 第三步：创建 auth.json
@@ -286,12 +286,12 @@ $env:ANTHROPIC_BASE_URL="https://ai.3zapi.top"
     content_md: `
 # CC Switch 账号管理
 
-CC Switch 适合需要多工具、多账号切换的用户。可从落叶网络控制台一键导入 Provider，也可以手动添加。
+CC Switch 适合需要在多个工具和账号之间切换的用户。
 
-## 从 API 密钥页导入
+## 手动添加 Provider
 
-1. 打开 [API 密钥页面](/keys)，找到已启用且有目标模型权限的密钥，在该行点击“导入到 CCS”。如果按钮未显示，可在 CC Switch 手动添加对应工具的 Provider。
-2. 在 CC Switch 中确认导入，并检查目标工具、Base URL 和 Provider；选中落叶网络 Provider 后再使用。
+1. 打开 [API 密钥页面](/keys)，找到有目标模型权限的密钥，点击“使用”查看对应工具的配置。
+2. 在 CC Switch 中选择目标工具，添加落叶网络 Provider，填入配置中的 Base URL 和 API 密钥，保存并选中该 Provider。
 
 导入链接和导出的配置可能含有完整 API 密钥。只在可信设备上打开，不要转发或上传。
 
@@ -343,11 +343,10 @@ Cockpit Tools 适合用网页面板管理 Codex 账号和会话。项目地址�
 https://ai.3zapi.top
 [[/command]]
 
-1. 打开 [API 密钥页面](/keys)，找到已启用且有目标模型权限的 OpenAI 密钥，在该行点击“导入 Cockpit”，允许浏览器唤起 Cockpit Tools。
-2. 如果唤起失败，在提示对话框中点击“下载导入 JSON”，再到 Cockpit Tools 的 Codex 页面手动导入该文件。
-3. 在 Cockpit Tools 左侧点击 Codex 图标，检查导入账号的 Base URL，确认并选中落叶网络 Provider。
+1. 打开 [API 密钥页面](/keys)，找到已启用且有目标模型权限的 OpenAI 密钥，点击“使用”查看 Codex 配置。
+2. 在 Cockpit Tools 的 Codex 页面手动添加 API Key 账号，填写配置中的 Base URL 和 API 密钥，保存并选中落叶网络 Provider。
 
-导入链接和 JSON 文件含有 API 密钥，不要分享或上传；导入后妥善保管或删除文件。
+配置中含有 API 密钥，请勿分享或上传。
 
 [[callout type="tip" title="恢复 Codex 会话"]]
 导入账号后，如果 Codex 会话不可见，先确认当前 Provider 已选中落叶网络；具体操作见恢复历史会话教程。

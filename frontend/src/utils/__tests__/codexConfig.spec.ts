@@ -3,10 +3,10 @@ import { buildCodexConfig, DEFAULT_CODEX_MODEL } from '../codexConfig'
 
 describe('Codex configuration export', () => {
   it('preserves unoptioned tutorial defaults and local branding', () => {
-    expect(DEFAULT_CODEX_MODEL).toBe('gpt-6.1-sol')
+    expect(DEFAULT_CODEX_MODEL).toBe('gpt-6.3-astra')
     expect(buildCodexConfig('https://example.test/v1')).toBe(`model_provider = "OpenAI"
-model = "gpt-6.1-sol"
-review_model = "gpt-6.1-sol"
+model = "gpt-6.3-astra"
+review_model = "gpt-6.3-astra"
 model_reasoning_effort = "xhigh"
 
 [model_providers.OpenAI]

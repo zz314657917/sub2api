@@ -88,7 +88,7 @@ describe('UseKeyModal', () => {
     await wrapper.get('input[value="legacy"]').setValue()
     await wrapper.setProps({ platform: 'gemini' }); await wrapper.setProps({ platform: 'openai' })
     expect(config()).toContain('requires_openai_auth = false')
-    expect(config()).toContain('model = "gpt-6.1-sol"')
+    expect(config()).toContain('model = "gpt-6.3-astra"')
     expect(config()).toContain('name = "3Z API"')
   })
 
@@ -188,8 +188,8 @@ describe('UseKeyModal', () => {
     await nextTick()
 
     const assertCurrentDefaults = (config: string) => {
-      expect(config).toContain('model = "gpt-6.1-sol"')
-      expect(config).toContain('review_model = "gpt-6.1-sol"')
+      expect(config).toContain('model = "gpt-6.3-astra"')
+      expect(config).toContain('review_model = "gpt-6.3-astra"')
       expect(config).toContain('model_reasoning_effort = "xhigh"')
       expect(config).toContain('name = "3Z API"')
       expect(config).toContain('wire_api = "responses"')
@@ -297,8 +297,8 @@ describe('UseKeyModal', () => {
       expect(Object.keys(sections)).toEqual(['root', '[model_providers.OpenAI]', '[features]'])
       expect(sections.root).toEqual([
         'model_provider = "OpenAI"',
-        'model = "gpt-6.1-sol"',
-        'review_model = "gpt-6.1-sol"',
+        'model = "gpt-6.3-astra"',
+        'review_model = "gpt-6.3-astra"',
         'model_reasoning_effort = "xhigh"',
         'web_search = "live"'
       ])
@@ -431,6 +431,7 @@ describe('UseKeyModal', () => {
     await nextTick()
 
     const parsed = JSON.parse(wrapper.find('pre code').text())
+    expect(parsed.model).toBe('openai/gpt-6.3-astra')
     const models = parsed.provider.openai.models
     const expectedNames = {
       'gpt-5.6': 'GPT-5.6 (Sol)',
@@ -517,6 +518,7 @@ describe('UseKeyModal', () => {
     expect(wrapper.text()).toContain('keys.useKeyModal.unifiedAccessTitle')
     const codeText = wrapper.findAll('pre code').map((block) => block.text()).join('\n')
     expect(codeText).toContain('/v1/chat/completions')
+    expect(codeText).toContain('"model":"gpt-6.3-astra"')
     expect(codeText).toContain('/v1/images/generations')
     expect(codeText).toContain('/v1/videos/generations')
     expect(codeText).toContain('doubao-seedance-2-0-fast-480p')
@@ -552,6 +554,7 @@ describe('UseKeyModal', () => {
     expect(wrapper.text()).toContain('keys.useKeyModal.unifiedAccessVideoUnavailable')
     const codeText = wrapper.findAll('pre code').map((block) => block.text()).join('\n')
     expect(codeText).toContain('/v1/chat/completions')
+    expect(codeText).toContain('"model":"gpt-6.3-astra"')
     expect(codeText).toContain('/v1/images/generations')
     expect(codeText).not.toContain('/v1/videos/generations')
   })

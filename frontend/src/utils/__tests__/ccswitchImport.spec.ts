@@ -14,7 +14,7 @@ function paramsFromDeeplink(deeplink: string): URLSearchParams {
 
 describe('ccswitchImport utils', () => {
   it('defaults OpenAI CC Switch imports to the current Codex model', () => {
-    expect(OPENAI_CC_SWITCH_CODEX_MODEL).toBe('gpt-6.1-sol')
+    expect(OPENAI_CC_SWITCH_CODEX_MODEL).toBe('gpt-6.3-astra')
   })
 
   it('defaults Grok Build imports to the current Grok model', () => {
@@ -117,7 +117,7 @@ describe('ccswitchImport utils', () => {
     const params = paramsFromDeeplink(buildCcSwitchImportDeeplink({ ...baseInput, apiKey, baseUrl, platform: 'openai', clientType: 'claude' }))
     const bytes = Uint8Array.from(atob(params.get('config') || ''), char => char.charCodeAt(0))
     const payload = JSON.parse(new TextDecoder().decode(bytes)) as { config: string }
-    expect(payload.config).toContain('model = "gpt-6.1-sol"')
+    expect(payload.config).toContain('model = "gpt-6.3-astra"')
     expect(payload.config).toContain('name = "3Z API"')
     expect(payload.config).toContain(`base_url = ${JSON.stringify(baseUrl)}`)
     expect(payload.config).toContain(`experimental_bearer_token = ${JSON.stringify(apiKey)}`)

@@ -217,7 +217,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import { listChatModels } from '@/api/chatStudio'
-import { buildCodexConfig } from '@/utils/codexConfig'
+import { buildCodexConfig, DEFAULT_CODEX_MODEL } from '@/utils/codexConfig'
 import type { GroupPlatform } from '@/types'
 
 interface Props {
@@ -598,7 +598,7 @@ const unifiedAccessFiles = computed((): FileConfig[] => {
       content: `curl ${apiBase}/chat/completions \\
   -H "Authorization: Bearer ${apiKey}" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"gpt-5.4","messages":[{"role":"user","content":"Hello"}]}'`
+  -d '{"model":"${DEFAULT_CODEX_MODEL}","messages":[{"role":"user","content":"Hello"}]}'`
     })
   }
   if (unifiedCapabilityState.value.image) {
@@ -1361,7 +1361,7 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
   const content = JSON.stringify(
     {
       provider,
-      ...(agent ? { agent } : {}),
+      ...(agent ? { model: `openai/${DEFAULT_CODEX_MODEL}`, agent } : {}),
       $schema: 'https://opencode.ai/config.json'
     },
     null,
