@@ -117,13 +117,11 @@ func pelicanReferenceIdentity(value string) bool {
 		strings.TrimSpace(value) == value && !strings.ContainsFunc(value, unicode.IsControl)
 }
 
+// Radar efforts are external catalog IDs, not gateway reasoning options.
+var pelicanReferenceEffortPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
 func pelicanReferenceEffort(value string) bool {
-	switch value {
-	case "low", "medium", "high", "xhigh", "max", "ultra":
-		return true
-	default:
-		return false
-	}
+	return pelicanReferenceEffortPattern.MatchString(value)
 }
 
 func normalizePelicanReferenceSettings(input *PelicanReferenceSettings, aliases map[string]string) (*PelicanReferenceSettings, error) {
@@ -432,8 +430,9 @@ func decodePelicanReferenceSnapshot(body []byte) (*pelicanReferenceSnapshot, err
 	if snapshot.sourceAt, err = parsePelicanReferenceTime(source.Snapshot); err != nil {
 		return nil, errors.New("invalid reference snapshot time")
 	}
-	if len(source.Models) == 0 || len(source.Models) > 128 || len(source.Names) != len(source.Models) || len(source.ModelEfforts) != len(source.Models) ||
-		len(source.Efforts) == 0 || len(source.Efforts) > 6 || source.Rows == nil || len(source.Rows) > 768 {
+	// model_names can retain historical labels. Only current models contribute aliases below.
+	if len(source.Models) == 0 || len(source.Models) > 128 || len(source.ModelEfforts) != len(source.Models) ||
+		len(source.Efforts) == 0 || len(source.Efforts) > 32 || source.Rows == nil || len(source.Rows) > len(source.Models)*len(source.Efforts) {
 		return nil, errors.New("invalid reference catalog bounds")
 	}
 	efforts := map[string]bool{}
@@ -446,7 +445,7 @@ func decodePelicanReferenceSnapshot(body []byte) (*pelicanReferenceSnapshot, err
 	for _, model := range source.Models {
 		name := source.Names[model]
 		declared := source.ModelEfforts[model]
-		if !pelicanReferenceIdentity(model) || !pelicanReferenceIdentity(name) || snapshot.names[model] != "" || len(declared) == 0 || len(declared) > 6 {
+		if !pelicanReferenceIdentity(model) || !pelicanReferenceIdentity(name) || snapshot.names[model] != "" || len(declared) == 0 || len(declared) > len(efforts) {
 			return nil, errors.New("invalid reference model")
 		}
 		if previous, exists := snapshot.aliases[name]; exists && previous != model {

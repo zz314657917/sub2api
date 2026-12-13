@@ -35,7 +35,8 @@ import type { PelicanReferenceCatalog, PelicanReferenceSelection, PelicanReferen
 
 const props = withDefaults(defineProps<{ modelValue: PelicanReferenceSettings; catalog?: PelicanReferenceCatalog | null; loading?: boolean; disabled?: boolean }>(), { catalog: null, loading: false, disabled: false })
 const emit = defineEmits<{ 'update:modelValue': [value: PelicanReferenceSettings]; 'validity-change': [valid: boolean] }>()
-const knownEfforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+const knownEfforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']
+const effortPattern = /^[a-z][a-z0-9_-]{0,31}$/
 const selectionLimit = 64
 const capacityReason = '添加全部档位后将超过 64 个参考组合，请先移除部分组合。'
 function sourceModel(model: string) { return props.catalog?.models.find(item => item.model === model || item.display_name === model) }
@@ -65,7 +66,7 @@ const validationError = computed(() => {
   if (props.modelValue.selections.length > selectionLimit) return '最多选择 64 个参考组合。'
   const identities = new Set<string>()
   for (const selection of props.modelValue.selections) {
-    if (!selection.model || !knownEfforts.includes(selection.effort)) return '请填写模型名称，并选择有效的思考档位。'
+    if (!selection.model || !effortPattern.test(selection.effort)) return '请填写模型名称，并选择有效的思考档位。'
     if (selection.model.trim() !== selection.model || new TextEncoder().encode(selection.model).length > 200 || Array.from(selection.model).some(character => { const code = character.codePointAt(0)!; return code <= 31 || (code >= 127 && code <= 159) })) return '模型名称不能有首尾空格或控制字符，且不能超过 200 字节。'
     const key = JSON.stringify([sourceModel(selection.model)?.model || selection.model, selection.effort])
     if (identities.has(key)) return '模型与档位组合不能重复。'

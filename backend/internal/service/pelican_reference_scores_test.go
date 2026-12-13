@@ -69,6 +69,54 @@ func TestPelicanReferenceSourceOracleAndDynamicWeights(t *testing.T) {
 	}
 }
 
+func TestPelicanReferenceAdditionalEfforts(t *testing.T) {
+	efforts := []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent", "future-v2"}
+	body := pelicanReferenceMutate(t, func(v map[string]any) {
+		v["efforts"] = efforts
+		v["model_efforts"].(map[string]any)["gpt-6.1-sol"] = efforts
+		rows := v["rows"].([]any)
+		for _, effort := range []string{"persistent", "future-v2"} {
+			row := map[string]any{}
+			for k, value := range rows[0].(map[string]any) {
+				row[k] = value
+			}
+			row["effort"] = effort
+			rows = append(rows, row)
+		}
+		v["rows"] = rows
+	})
+	snapshot, err := decodePelicanReferenceSnapshot(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(snapshot.models[0].Efforts, efforts) {
+		t.Fatalf("catalog order: %v", snapshot.models[0].Efforts)
+	}
+	for _, effort := range []string{"low", "persistent", "future-v2"} {
+		key := pelicanReferenceKey{"gpt-6.1-sol", effort}
+		if score := snapshot.scores[key]; score == nil || math.Abs(*score-106.16576086956522) > 1e-10 {
+			t.Fatalf("%s score=%v", effort, score)
+		}
+		settings := &PelicanReferenceSettings{Selections: []PelicanReferenceSelection{{key.model, effort}}}
+		if _, err := normalizePelicanReferenceSettings(settings, nil); err != nil {
+			t.Fatalf("cold settings %s: %v", effort, err)
+		}
+	}
+}
+
+func TestPelicanReferenceIgnoresHistoricalLabels(t *testing.T) {
+	body := pelicanReferenceMutate(t, func(v map[string]any) {
+		v["model_names"].(map[string]any)["gpt-5.6-terra"] = "GPT-5.6 Terra"
+	})
+	snapshot, err := decodePelicanReferenceSnapshot(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.models) != 2 || snapshot.aliases["GPT-5.6 Terra"] != "" || snapshot.names["gpt-5.6-terra"] != "" {
+		t.Fatal("historical labels must not appear in the current catalog or aliases")
+	}
+}
+
 func TestPelicanReferenceSourceRejectsMalformedSnapshot(t *testing.T) {
 	row := func(v map[string]any) map[string]any { return v["rows"].([]any)[0].(map[string]any) }
 	cases := map[string]func(map[string]any){
@@ -101,6 +149,8 @@ func TestPelicanReferenceSourceRejectsMalformedSnapshot(t *testing.T) {
 		"efforts empty":                 func(v map[string]any) { v["efforts"] = []string{} },
 		"efforts duplicate":             func(v map[string]any) { v["efforts"] = []string{"low", "low"} },
 		"effort invalid":                func(v map[string]any) { v["efforts"] = []string{"LOW"} },
+		"effort too long":               func(v map[string]any) { v["efforts"] = append(v["efforts"].([]any), strings.Repeat("a", 33)) },
+		"effort whitespace":             func(v map[string]any) { v["efforts"] = append(v["efforts"].([]any), "high ") },
 		"model efforts unknown":         func(v map[string]any) { v["model_efforts"].(map[string]any)["gpt-6-luna"] = []string{"medium"} },
 		"model efforts duplicate":       func(v map[string]any) { v["model_efforts"].(map[string]any)["gpt-6-luna"] = []string{"low", "low"} },
 		"row undeclared model":          func(v map[string]any) { row(v)["model"] = "unknown" },

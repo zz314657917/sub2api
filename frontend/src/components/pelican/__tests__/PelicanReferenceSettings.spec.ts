@@ -40,7 +40,18 @@ describe('PelicanReferenceSettings', () => {
     expect(wrapper.get('select[aria-label="参考档位 2"]').findAll('option').map(node => node.attributes('value'))).toEqual(['ultra', 'medium', 'max'])
     await wrapper.get('input[aria-label="参考模型 2"]').setValue('custom-two')
     expect(wrapper.get('select[aria-label="参考档位 2"]').element).toHaveProperty('value', 'ultra')
-    expect(wrapper.get('select[aria-label="参考档位 2"]').findAll('option')).toHaveLength(6)
+    expect(wrapper.get('select[aria-label="参考档位 2"]').findAll('option').map(node => node.attributes('value'))).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'])
+  })
+
+  it('accepts persistent and newly published effort IDs even after the catalog goes offline', async () => {
+    const model = { ...catalog.models[0]!, efforts: ['persistent', 'future-v2'] }
+    const wrapper = editor({ enabled: true, selections: [{ model: model.model, effort: 'persistent' }] }, { ...catalog, models: [model] })
+    await wrapper.get('.reference-row-actions button').trigger('click')
+    expect(wrapper.findAll('select').map(node => node.element.value)).toEqual(model.efforts)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    const offline = editor({ enabled: true, selections: [{ model: model.model, effort: 'future-v2' }] }, null)
+    expect(offline.get('select').element.value).toBe('future-v2')
+    expect(offline.find('[role="alert"]').exists()).toBe(false)
   })
 
   it('keeps saved selections editable when the catalog is unavailable', async () => {
