@@ -36,18 +36,16 @@ func TestCafeHandlerMyRoomsAndPublicQueriesRejectInvalidInput(t *testing.T) {
 func TestCafeHandlerLobbyAndMyRoomsRequireAuthenticatedSubject(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.GET("/overview", NewCafeHandler(nil, nil).Overview)
-	router.GET("/lobby-activity", NewCafeHandler(nil, nil).LobbyActivity)
-	router.GET("/my-rooms", NewCafeHandler(nil, nil).MyRooms)
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/overview", nil))
-	require.Equal(t, http.StatusUnauthorized, recorder.Code)
-	recorder = httptest.NewRecorder()
-	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/my-rooms", nil))
-	require.Equal(t, http.StatusUnauthorized, recorder.Code)
-	recorder = httptest.NewRecorder()
-	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/lobby-activity", nil))
-	require.Equal(t, http.StatusUnauthorized, recorder.Code)
+	handler := NewCafeHandler(nil, nil)
+	router.GET("/overview", handler.Overview)
+	router.GET("/availability-badge", handler.AvailabilityBadge)
+	router.GET("/lobby-activity", handler.LobbyActivity)
+	router.GET("/my-rooms", handler.MyRooms)
+	for _, path := range []string{"/overview", "/availability-badge", "/lobby-activity", "/my-rooms"} {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusUnauthorized, recorder.Code, path)
+	}
 }
 
 func TestCafeHandlerRejectsClientOwnedOrderFields(t *testing.T) {

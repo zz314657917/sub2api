@@ -13,8 +13,6 @@ func geminiSameAccountMaxAttempts(cfg *config.Config) int {
 	return cfg.Gateway.MaxSameAccountRetriesGemini + 1
 }
 
-
-
 // These are pinned upstream catalog values, not endpoint capability declarations.
 // Return fresh cards so callers cannot mutate a shared fallback.
 func geminiUpstreamDefaultPricing(model string) (*LiteLLMModelPricing, bool) {

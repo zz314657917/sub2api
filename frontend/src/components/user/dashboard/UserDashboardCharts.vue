@@ -275,16 +275,36 @@ const barOptions = computed(() => {
     interaction: { mode: 'index' as const, intersect: false },
     plugins: {
       legend: { display: tokens, position: 'bottom' as const, labels: { color, boxWidth: 8, font: { size: 11 } } },
-      tooltip: { filter: (item: TooltipItem<'bar'>) => item.raw != null, callbacks: {
-        label: (ctx: TooltipItem<'bar'>) => tokens
-          ? `${ctx.dataset.label}: ${Number(ctx.raw).toLocaleString()}`
-          : dailyModelSpend.value[ctx.dataIndex]?.size
-            ? `${ctx.dataset.label}: ${formatCost(Number(ctx.raw))}`
-            : dailyModelSpend.value[ctx.dataIndex] === null ? t('dashboard.console.modelSpendUnavailable') : '',
-        footer: (items: TooltipItem<'bar'>[]) => !tokens && items.length
-          ? t('dashboard.console.dailySpendTotal', { amount: formatCost(props.trend[items[0].dataIndex].actual_cost) })
-          : ''
-      } }
+      tooltip: {
+        backgroundColor: dark.value ? 'rgba(12, 12, 12, 0.98)' : 'rgba(27, 25, 22, 0.98)',
+        borderColor: dark.value ? 'rgba(214, 183, 157, 0.2)' : 'rgba(214, 183, 157, 0.28)',
+        borderWidth: 1,
+        cornerRadius: 8,
+        padding: { top: 12, right: 13, bottom: 12, left: 13 },
+        titleColor: '#a89f91',
+        titleFont: { size: 11, weight: 'bold' as const },
+        titleMarginBottom: 8,
+        bodyColor: '#fffdf8',
+        bodyFont: { size: 12, weight: 'bold' as const },
+        bodySpacing: 4,
+        boxWidth: 10,
+        boxHeight: 10,
+        boxPadding: 5,
+        footerColor: '#d6b79d',
+        footerFont: { size: 12, weight: 'bold' as const },
+        footerMarginTop: 8,
+        filter: (item: TooltipItem<'bar'>) => item.raw != null,
+        callbacks: {
+          label: (ctx: TooltipItem<'bar'>) => tokens
+            ? `${ctx.dataset.label}: ${Number(ctx.raw).toLocaleString()}`
+            : dailyModelSpend.value[ctx.dataIndex]?.size
+              ? `${ctx.dataset.label}: ${formatCost(Number(ctx.raw))}`
+              : dailyModelSpend.value[ctx.dataIndex] === null ? t('dashboard.console.modelSpendUnavailable') : '',
+          footer: (items: TooltipItem<'bar'>[]) => !tokens && items.length
+            ? t('dashboard.console.dailySpendTotal', { amount: formatCost(props.trend[items[0].dataIndex].actual_cost) })
+            : ''
+        }
+      }
     },
     scales: {
       x: { stacked: true, grid: { display: false }, border: { display: false }, ticks: { color, maxTicksLimit: 7, maxRotation: 0 } },

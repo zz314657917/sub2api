@@ -104,6 +104,7 @@ import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import {
   PAYMENT_RECOVERY_STORAGE_KEY,
   clearPaymentRecoverySnapshot,
+  matchesPaymentRecoveryOrder,
   readPaymentRecoverySnapshot,
 } from '@/components/payment/paymentFlow'
 import { usePaymentStore } from '@/stores/payment'
@@ -111,7 +112,7 @@ import { useAuthStore } from '@/stores/auth'
 import { paymentAPI } from '@/api/payment'
 import type { PublicOrderVerifyResult } from '@/api/payment'
 import type { OrderStatus, PaymentOrder } from '@/types/payment'
-import { formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
+import { formatPaymentAmount, inferPaymentPrincipal, normalizePaymentCurrency, paymentCurrencyFractionDigits } from '@/components/payment/currency'
 import { formatCreditAmount } from '@/utils/credits'
 import { normalizePaymentMethodForDisplay, paymentMethodI18nKey } from './paymentUx'
 
@@ -142,23 +143,29 @@ const STATUS_REFRESH_INTERVAL_MS = 2000
 const STATUS_REFRESH_MAX_ATTEMPTS = 15
 
 let statusRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let disposed = false
 let userBalanceRefreshStarted = false
 const refreshAttempts = ref(0)
+const isActive = () => !disposed
 
-/** 支付基础金额 = pay_amount / (1 + fee_rate/100)，fee_rate=0 时等于 pay_amount */
+/** Subscription and group-buy order.amount is the principal; balance amount is credited currency, not the charge principal. */
 const baseAmount = computed(() => {
   if (!hasAmountFields(order.value)) return 0
   const feeRate = Number(order.value.fee_rate) || 0
-  if (feeRate <= 0) return order.value.pay_amount ?? 0
-  return Math.round((order.value.pay_amount / (1 + feeRate / 100)) * 100) / 100
+  if (feeRate <= 0) return order.value.pay_amount
+  if (order.value.order_type !== 'balance') return order.value.amount
+
+  // Balance amount may include a multiplier/bonus; infer the unique principal from the persisted total.
+  return inferPaymentPrincipal(order.value.pay_amount, feeRate, currency.value)
 })
 
-/** 手续费 = pay_amount - baseAmount */
+/** Fee display is derived from the charged amount in the order's payment currency. */
 const feeAmount = computed(() => {
   if (!hasAmountFields(order.value)) return 0
   const feeRate = Number(order.value.fee_rate) || 0
   if (feeRate <= 0) return 0
-  return Math.round((order.value.pay_amount - baseAmount.value) * 100) / 100
+  const scale = 10 ** paymentCurrencyFractionDigits(currency.value)
+  return Math.round((order.value.pay_amount - baseAmount.value) * scale) / scale
 })
 
 const localeCode = computed(() => {
@@ -318,6 +325,7 @@ async function resolveOrderFromOutTradeNo(outTradeNo: string): Promise<ResolvedO
     const result = await paymentAPI.verifyOrder(outTradeNo)
     return result.data
   } catch (_err: unknown) {
+    if (!isActive()) return null
     try {
       const result = await paymentAPI.verifyOrderPublic(outTradeNo)
       return result.data
@@ -334,30 +342,35 @@ function clearStatusRefreshTimer(): void {
   }
 }
 
-function clearRecoverySnapshot(): void {
-  if (typeof window === 'undefined') return
-  clearPaymentRecoverySnapshot(window.localStorage, PAYMENT_RECOVERY_STORAGE_KEY)
-}
+function clearRecoverySnapshotForTerminalStatus(nextOrder: ResolvedOrder): void {
+  if (!normalizeOrderStatus(nextOrder.status) || isPendingStatus(nextOrder.status) || typeof window === 'undefined') return
 
-function clearRecoverySnapshotForTerminalStatus(status: string | null | undefined): void {
-  if (!status) return
-  if (!isPendingStatus(status)) {
-    clearRecoverySnapshot()
+  // Another checkout may have replaced the snapshot while this request was in flight.
+  const storage = window.localStorage
+  const current = readPaymentRecoverySnapshot(storage.getItem(PAYMENT_RECOVERY_STORAGE_KEY))
+  if (current && matchesPaymentRecoveryOrder(current, {
+    orderId: hasOrderId(nextOrder) ? nextOrder.id : undefined,
+    outTradeNo: nextOrder.out_trade_no,
+  })) {
+    clearPaymentRecoverySnapshot(storage, PAYMENT_RECOVERY_STORAGE_KEY)
   }
 }
 
 function scheduleStatusRefresh(refreshOrder: (() => Promise<ResolvedOrder | null>) | null): void {
   clearStatusRefreshTimer()
-  if (!refreshOrder || !isPending.value || refreshAttempts.value >= STATUS_REFRESH_MAX_ATTEMPTS) {
+  if (!isActive() || !refreshOrder || !isPending.value || refreshAttempts.value >= STATUS_REFRESH_MAX_ATTEMPTS) {
     return
   }
 
   statusRefreshTimer = setTimeout(async () => {
+    statusRefreshTimer = null
+    if (!isActive()) return
     refreshAttempts.value += 1
     const refreshedOrder = await refreshOrder()
+    if (!isActive()) return
     if (refreshedOrder) {
       setResolvedOrder(refreshedOrder)
-      clearRecoverySnapshotForTerminalStatus(refreshedOrder.status)
+      clearRecoverySnapshotForTerminalStatus(refreshedOrder)
     }
 
     if (isPendingStatus(order.value?.status)) {
@@ -390,6 +403,7 @@ onMounted(async () => {
 
   if (resumeToken) {
     const resolvedOrder = await resolveOrderFromResumeToken(resumeToken)
+    if (!isActive()) return
     if (resolvedOrder) {
       setResolvedOrder(resolvedOrder)
       if (!orderId) {
@@ -409,15 +423,14 @@ onMounted(async () => {
   const shouldUsePublicOutTradeNo = outTradeNo !== '' && (hasLegacyFallbackContext || routeOrderId > 0 || orderId > 0)
 
   if (!order.value && orderId && (!resumeToken || routeOrderId > 0)) {
-    try {
-      setResolvedOrder(await paymentStore.pollOrderStatus(orderId))
-    } catch (_err: unknown) {
-      // Order lookup failed, will try legacy fallback below when possible.
-    }
+    const foundOrder = await paymentStore.pollOrderStatus(orderId, isActive)
+    if (!isActive()) return
+    if (foundOrder) setResolvedOrder(foundOrder)
   }
 
   if (!order.value && shouldUsePublicOutTradeNo && (!resumeToken || resumeTokenLookupFailed)) {
     const legacyOrder = await resolveOrderFromOutTradeNo(outTradeNo)
+    if (!isActive()) return
     if (legacyOrder) {
       setResolvedOrder(legacyOrder)
       if (!orderId) {
@@ -436,39 +449,30 @@ onMounted(async () => {
   }
 
   const refreshOrder = async (): Promise<ResolvedOrder | null> => {
+    if (!isActive()) return null
     if (resumeToken) {
       const resolvedOrder = await resolveOrderFromResumeToken(resumeToken)
-      if (resolvedOrder) {
-        return resolvedOrder
-      }
+      if (!isActive()) return null
+      if (resolvedOrder) return resolvedOrder
     }
 
     if (orderId) {
-      try {
-        return await paymentStore.pollOrderStatus(orderId)
-      } catch (_err: unknown) {
-        // Fall through to legacy public verification when order polling is unavailable.
-      }
+      return paymentStore.pollOrderStatus(orderId, isActive)
     }
 
-    if (shouldUsePublicOutTradeNo) {
-      return await resolveOrderFromOutTradeNo(outTradeNo)
-    }
-
-    return null
+    return shouldUsePublicOutTradeNo ? resolveOrderFromOutTradeNo(outTradeNo) : null
   }
 
   if (isPendingStatus(order.value?.status)) {
     scheduleStatusRefresh(refreshOrder)
   } else if (order.value) {
-    clearRecoverySnapshotForTerminalStatus(order.value.status)
-  } else if (returnInfo.value) {
-    clearRecoverySnapshot()
+    clearRecoverySnapshotForTerminalStatus(order.value)
   }
   loading.value = false
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   clearStatusRefreshTimer()
 })
 </script>

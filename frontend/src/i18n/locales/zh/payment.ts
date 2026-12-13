@@ -199,6 +199,7 @@ export default {
       },
     },
     result: {
+      title: '支付结果',
       success: '支付成功',
       subscriptionSuccess: '订阅成功',
       groupBuySuccess: 'Token拼拼拼份额付款成功',

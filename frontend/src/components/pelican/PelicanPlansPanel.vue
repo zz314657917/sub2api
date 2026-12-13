@@ -68,6 +68,10 @@
           <label>连续失败暂停阈值（0 为关闭）<input v-model.number="draft.failure_pause_threshold" required type="number" min="0" max="100" aria-label="连续失败暂停阈值"></label>
           <label>按天保留（0 为关闭）<select v-model="retentionMode" aria-label="按天保留" @change="setRetentionPreset"><option value="0">不按天清理</option><option value="7">保留 7 天</option><option value="30">保留 30 天</option><option value="custom">自定义天数</option></select><input v-if="retentionMode === 'custom'" v-model.number="draft.retention_days" required type="number" min="0" max="3650" aria-label="自定义保留天数"></label>
         </div></div>
+        <div class="form-section">
+          <label class="enabled"><input v-model="draft.home_visible" type="checkbox" aria-label="首页显示"> 首页显示</label>
+          <small>首页展示总开关开启后，访客可查看该计划各模型的分组名、最近成功截图、测试状态、时间和耗时。停用定时执行不会撤回展示。</small>
+        </div>
         <div class="form-actions"><button class="ghost-button" type="button" :disabled="busyId != null" @click="reset">取消</button><button class="primary-button save-plan" type="submit" :disabled="loading || busyId != null || modelsLoading || !!modelError || accountsLoading || !!accountsError || !!unavailableAccountIDs.length || !draft.group_id || !isCurrentModel">{{ editingID ? '保存计划' : '新建计划' }}</button></div>
       <p class="model-estimate">每轮预估 {{ draft.model_ids.length }} 次调用 · 每日预估 {{ dailyEstimate }} 次（按间隔运行，受每日上限限制）</p>
         </fieldset>
@@ -85,7 +89,7 @@
       <article v-for="plan in filteredPlans" :key="plan.id" class="plan-card">
         <header class="plan-card-header">
           <div class="plan-title"><div class="status-line"><span class="status-badge" :class="`status-${planStatus(plan)}`">{{ planStatusLabel(plan) }}</span><strong>{{ plan.group_name }}</strong></div><span class="plan-model">{{ (plan.model_ids?.length ? plan.model_ids : [plan.model_id]).join(' · ') }}</span></div>
-          <div class="plan-schedule"><strong>{{ plan.interval_minutes }} 分钟</strong><span>·</span><span>{{ plan.enabled ? `下次 ${planTime(plan.next_run_at)}` : isAutoPaused(plan) ? '等待恢复' : '定时已停用' }}</span></div>
+          <div class="plan-schedule"><span v-if="plan.home_visible" class="status-enabled">首页显示</span><strong>{{ plan.interval_minutes }} 分钟</strong><span>·</span><span>{{ plan.enabled ? `下次 ${planTime(plan.next_run_at)}` : isAutoPaused(plan) ? '等待恢复' : '定时已停用' }}</span></div>
         </header>
         <div class="plan-metrics">
           <div><span>今日调用</span><strong>{{ plan.daily_calls_used ?? 0 }}<small>{{ plan.daily_call_limit ? ` / ${plan.daily_call_limit}` : ' / 不限' }}</small></strong><em>{{ plan.usage_day || 'UTC+8 当日' }}</em></div>
@@ -133,7 +137,7 @@ let accountsAbort: AbortController | undefined
 let editorSession = 0
 let initializingDraft = false
 const reasoningEffortOptions = [{ value: '', label: '默认' }, { value: 'none', label: '无' }, { value: 'minimal', label: '最低' }, { value: 'low', label: '低' }, { value: 'medium', label: '中' }, { value: 'high', label: '高' }, { value: 'xhigh', label: '极高' }]
-const defaults = (): PelicanPlanInput & { model_ids: string[]; preferred_account_ids: number[] } => ({ group_id: 0, model_id: '', model_ids: [], preferred_account_ids: [], interval_minutes: 60, timeout_seconds: 180, enabled: false, max_results: 5, min_chars: 9366, daily_call_limit: 0, failure_pause_threshold: 0, retention_days: 0, reasoning_effort: '' })
+const defaults = (): PelicanPlanInput & { model_ids: string[]; preferred_account_ids: number[] } => ({ home_visible: false, group_id: 0, model_id: '', model_ids: [], preferred_account_ids: [], interval_minutes: 60, timeout_seconds: 180, enabled: false, max_results: 5, min_chars: 9366, daily_call_limit: 0, failure_pause_threshold: 0, retention_days: 0, reasoning_effort: '' })
 const draft = reactive(defaults())
 const unavailableAccountIDs = computed(() => draft.preferred_account_ids.filter(id => !accounts.value.some(account => account.id === id)))
 const isCurrentModel = computed(() => draft.model_ids.length > 0 && draft.model_ids.length <= 10 && draft.model_ids.every(model => models.value.includes(model)))
@@ -165,7 +169,7 @@ function startEdit(plan: PelicanPlan): void {
   initializingDraft = true
   editingID.value = plan.id
   showEditor.value = true
-  Object.assign(draft, { group_id: plan.group_id, model_id: plan.model_id, model_ids: [...(plan.model_ids?.length ? plan.model_ids : [plan.model_id])], preferred_account_ids: [...(plan.preferred_account_ids ?? [])], interval_minutes: plan.interval_minutes, timeout_seconds: plan.timeout_seconds ?? 180, enabled: plan.pause_reason === 'consecutive_failures' ? false : plan.enabled, max_results: plan.max_results, min_chars: plan.min_chars, daily_call_limit: plan.daily_call_limit ?? 0, failure_pause_threshold: plan.failure_pause_threshold ?? 0, retention_days: plan.retention_days ?? 0, reasoning_effort: plan.reasoning_effort ?? '' })
+  Object.assign(draft, { home_visible: plan.home_visible === true, group_id: plan.group_id, model_id: plan.model_id, model_ids: [...(plan.model_ids?.length ? plan.model_ids : [plan.model_id])], preferred_account_ids: [...(plan.preferred_account_ids ?? [])], interval_minutes: plan.interval_minutes, timeout_seconds: plan.timeout_seconds ?? 180, enabled: plan.pause_reason === 'consecutive_failures' ? false : plan.enabled, max_results: plan.max_results, min_chars: plan.min_chars, daily_call_limit: plan.daily_call_limit ?? 0, failure_pause_threshold: plan.failure_pause_threshold ?? 0, retention_days: plan.retention_days ?? 0, reasoning_effort: plan.reasoning_effort ?? '' })
   initializingDraft = false
   retentionMode.value = [0, 7, 30].includes(draft.retention_days ?? 0) ? String(draft.retention_days ?? 0) : 'custom'
   emit('editor-change', true)
@@ -194,7 +198,7 @@ watch(() => props.saveVersion, () => {
 watch(() => draft.group_id, (groupID, previousGroupID) => {
   if (initializingDraft) return
   clearModels(); clearAccounts()
-  if (groupID !== previousGroupID) { draft.model_id = ''; draft.model_ids = []; draft.preferred_account_ids = [] }
+  if (groupID !== previousGroupID) { draft.home_visible = false; draft.model_id = ''; draft.model_ids = []; draft.preferred_account_ids = [] }
   if (groupID && showEditor.value) { void loadModels(groupID); void loadAccounts(groupID) }
 }, { flush: 'sync' })
 function clearModels(): void { modelsRequestVersion++; modelsAbort?.abort(); models.value = []; modelsLoading.value = false; modelError.value = ''; modelSelectionNotice.value = '' }

@@ -137,12 +137,12 @@
                           </div>
                           <div v-if="feeRate > 0" class="flex items-center justify-between gap-4">
                             <span class="pricing-muted">{{ t('payment.fee') }} ({{ feeRate }}%)</span>
-                            <span class="pricing-strong font-semibold">{{ formatSelectedPaymentAmount(feeAmount) }}</span>
+                            <span class="pricing-strong font-semibold">{{ formatSelectedPaymentAmount(rechargePreview.feeAmount) }}</span>
                           </div>
                           <div class="pricing-divider border-t border-dashed pt-6">
                             <div class="flex items-end justify-between gap-4">
                               <span class="pricing-muted">{{ pt('totalPayable') }}</span>
-                              <span class="min-w-0 break-words text-right text-3xl font-black text-[#a9583e] tabular-nums dark:text-primary-300 sm:text-4xl">{{ formatSelectedPaymentAmount(totalAmount) }}</span>
+                              <span class="min-w-0 break-words text-right text-3xl font-black text-[#a9583e] tabular-nums dark:text-primary-300 sm:text-4xl">{{ formatSelectedPaymentAmount(rechargePreview.totalAmount) }}</span>
                             </div>
                           </div>
                         </div>
@@ -214,10 +214,10 @@
                     <h3 class="pricing-strong mt-5 text-xl font-black">{{ plan.name }}</h3>
                     <p class="pricing-caption mt-2 min-h-[2.5rem] text-sm leading-5">{{ plan.description || pt('planDefaultDesc') }}</p>
                     <div class="mt-6 flex min-w-0 flex-col items-center justify-end gap-2">
-                      <span v-if="plan.original_price" class="pricing-strike min-h-5 text-sm line-through">{{ formatDisplayPaymentAmount(plan.original_price) }}</span>
+                      <span v-if="plan.original_price" class="pricing-strike min-h-5 text-sm line-through">{{ formatSubscriptionAmount(plan.original_price, plan.price) }}</span>
                       <span v-else class="min-h-5"></span>
                       <div class="pricing-plan-price-row flex min-w-0 items-baseline justify-center gap-2 text-center">
-                        <span class="pricing-plan-price min-w-0 break-words text-4xl font-black tabular-nums sm:text-5xl">{{ formatDisplayPaymentAmount(plan.price) }}</span>
+                        <span class="pricing-plan-price min-w-0 break-words text-4xl font-black tabular-nums sm:text-5xl">{{ formatSubscriptionAmount(plan.price, plan.price) }}</span>
                         <span class="pricing-muted shrink-0 text-sm">/{{ planValiditySuffixFor(plan) }}</span>
                       </div>
                     </div>
@@ -441,13 +441,13 @@
                 type="button"
                 class="pricing-method-option rounded-lg border px-3 py-2.5 text-left text-sm transition"
                 :class="[
-                  selectedMethod === method.type
+                  subscriptionMethod === method.type
                     ? 'pricing-method-option--selected'
                     : 'pricing-method-option--idle',
                   method.available ? '' : 'cursor-not-allowed opacity-45'
                 ]"
                 :disabled="!method.available"
-                @click="selectedMethod = method.type"
+                @click="selectedSubscriptionMethod = method.type"
               >
                 <span class="block font-semibold">{{ paymentMethodLabel(method.type) }}</span>
                 <span v-if="method.fee_rate > 0" class="pricing-caption mt-1 block text-xs">{{ t('payment.fee') }} {{ method.fee_rate }}%</span>
@@ -464,7 +464,7 @@
             </div>
             <div class="flex justify-between gap-4">
               <span class="pricing-muted">{{ pt('subtotal') }}</span>
-              <span class="pricing-strong min-w-0 break-words text-right font-semibold">{{ formatDisplayPaymentAmount(selectedPlan.price) }}</span>
+              <span class="pricing-strong min-w-0 break-words text-right font-semibold">{{ formatSubscriptionAmount(selectedPlan.price) }}</span>
             </div>
             <div v-if="planHasPeakRate(selectedPlan)" class="flex justify-between gap-4">
               <span class="pricing-muted">{{ t('payment.planCard.peakRate') }}</span>
@@ -472,17 +472,17 @@
             </div>
             <div v-if="feeRate > 0 && selectedPlan.price > 0" class="flex justify-between gap-4">
               <span class="pricing-muted">{{ t('payment.fee') }} ({{ feeRate }}%)</span>
-              <span class="pricing-strong min-w-0 break-words text-right font-semibold">{{ formatDisplayPaymentAmount(subFeeAmount) }}</span>
+              <span class="pricing-strong min-w-0 break-words text-right font-semibold">{{ formatSubscriptionAmount(subscriptionPreview.feeAmount) }}</span>
             </div>
             <div class="pricing-divider border-t border-dashed pt-5">
               <div class="flex items-end justify-between gap-4">
                 <span class="pricing-muted">{{ pt('totalPayable') }}</span>
-                <span class="min-w-0 break-words text-right text-3xl font-black text-[#a9583e] tabular-nums dark:text-primary-300">{{ formatDisplayPaymentAmount(subTotalAmount) }}</span>
+                <span class="min-w-0 break-words text-right text-3xl font-black text-[#a9583e] tabular-nums dark:text-primary-300">{{ formatSubscriptionAmount(subscriptionPreview.totalAmount) }}</span>
               </div>
             </div>
           </div>
           <div class="mt-6 grid gap-2 sm:grid-cols-2">
-            <button type="button" :class="['btn inline-flex items-center justify-center gap-2 py-3 text-sm font-bold', paymentButtonClass]" :disabled="!canSubmitSubscription || submitting" @click="confirmSubscribe">
+            <button type="button" :class="['btn inline-flex items-center justify-center gap-2 py-3 text-sm font-bold', buttonClassForPaymentMethod(subscriptionMethod)]" :disabled="!canSubmitSubscription || submitting" @click="confirmSubscribe">
               <span v-if="submitting" class="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>
               <Icon v-else name="shield" size="sm" />
               {{ submitting ? t('common.processing') : pt('subscribeCta') }}
@@ -611,7 +611,7 @@ import PaymentStatusPanel from '@/components/payment/PaymentStatusPanel.vue'
 import OrderTable from '@/components/payment/OrderTable.vue'
 import Icon from '@/components/icons/Icon.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { formatPaymentAmountCompact, normalizePaymentCurrency } from '@/components/payment/currency'
+import { calculatePaymentPreview, formatPaymentAmountCompact, normalizePaymentCurrency } from '@/components/payment/currency'
 import { planValiditySuffix } from '@/components/payment/validity'
 import { formatCreditAmount } from '@/utils/credits'
 import { buildPaymentErrorToastMessage, describePaymentScenarioError } from './paymentUx'
@@ -823,6 +823,7 @@ const amount = ref<number | null>(null)
 const selectedRechargePackageId = ref('')
 const selectedMethod = ref('')
 const selectedPlan = ref<SubscriptionPlan | null>(null)
+const selectedSubscriptionMethod = ref('')
 const previewImage = ref('')
 const openFaqIndex = ref<number | null>(null)
 const redeemCode = ref('')
@@ -1159,8 +1160,11 @@ function formatSelectedPaymentAmount(value: number): string {
   return formatPaymentAmountCompact(value, selectedCurrency.value, localeCode.value)
 }
 
-function formatDisplayPaymentAmount(value: number): string {
-  return formatPaymentAmountCompact(value, selectedCurrency.value, localeCode.value)
+function formatSubscriptionAmount(value: number, planPrice?: number): string {
+  const currency = planPrice === undefined
+    ? subscriptionCurrency.value
+    : normalizePaymentCurrency(visibleMethods.value[resolveSubscriptionMethod(planPrice)]?.currency)
+  return formatPaymentAmountCompact(value, currency, localeCode.value)
 }
 
 function formatInvoiceAmount(value: number, currency?: string): string {
@@ -1387,16 +1391,7 @@ const methodOptions = computed<PaymentMethodOption[]>(() =>
 )
 
 const feeRate = computed(() => checkout.value?.recharge_fee_rate ?? 0)
-const feeAmount = computed(() =>
-  feeRate.value > 0 && validAmount.value > 0
-    ? Math.ceil(((validAmount.value * feeRate.value) / 100) * 100) / 100
-    : 0
-)
-const totalAmount = computed(() =>
-  feeRate.value > 0 && validAmount.value > 0
-    ? Math.round((validAmount.value + feeAmount.value) * 100) / 100
-    : validAmount.value
-)
+const rechargePreview = computed(() => calculatePaymentPreview(validAmount.value, feeRate.value, selectedCurrency.value))
 
 const amountError = computed(() => {
   if (validAmount.value <= 0) return ''
@@ -1421,35 +1416,29 @@ const canSubmit = computed(() =>
 )
 
 // Subscription-specific: method options based on plan price
-const subMethodOptions = computed<PaymentMethodOption[]>(() => {
-  const planPrice = selectedPlan.value?.price ?? 0
-  return enabledMethods.value.map((type) => {
-    const ml = visibleMethods.value[type]
-    return {
-      type,
-      fee_rate: ml?.fee_rate ?? 0,
-      available: ml?.available !== false && amountFitsMethod(planPrice, type),
-    }
-  })
-})
+function subscriptionMethodsForPrice(planPrice: number): PaymentMethodOption[] {
+  return enabledMethods.value.map((type) => ({
+    type,
+    fee_rate: feeRate.value,
+    available: visibleMethods.value[type]?.available !== false && amountFitsMethod(planPrice, type),
+  }))
+}
 
-const subFeeAmount = computed(() => {
-  const price = selectedPlan.value?.price ?? 0
-  if (feeRate.value <= 0 || price <= 0) return 0
-  return Math.ceil(((price * feeRate.value) / 100) * 100) / 100
-})
+function resolveSubscriptionMethod(planPrice: number): string {
+  const methods = subscriptionMethodsForPrice(planPrice)
+  const preferred = selectedSubscriptionMethod.value || selectedMethod.value
+  return methods.find(method => method.type === preferred && method.available)?.type
+    ?? methods.find(method => method.available)?.type ?? ''
+}
 
-const subTotalAmount = computed(() => {
-  const price = selectedPlan.value?.price ?? 0
-  if (feeRate.value <= 0 || price <= 0) return price
-  return Math.round((price + subFeeAmount.value) * 100) / 100
-})
-
-const canSubmitSubscription = computed(() =>
-  selectedPlan.value !== null
-    && amountFitsMethod(selectedPlan.value.price, selectedMethod.value)
-    && selectedLimit.value?.available !== false
+const subMethodOptions = computed(() => subscriptionMethodsForPrice(selectedPlan.value?.price ?? 0))
+const subscriptionMethod = computed(() => resolveSubscriptionMethod(selectedPlan.value?.price ?? 0))
+const subscriptionCurrency = computed(() => normalizePaymentCurrency(visibleMethods.value[subscriptionMethod.value]?.currency))
+const subscriptionPreview = computed(() =>
+  calculatePaymentPreview(selectedPlan.value?.price ?? 0, feeRate.value, subscriptionCurrency.value)
 )
+
+const canSubmitSubscription = computed(() => selectedPlan.value !== null && subscriptionMethod.value !== '')
 
 const invoiceTypeOptions = computed<Array<{ value: InvoiceType; label: string }>>(() => [
   { value: 'vat_general', label: t('payment.invoices.types.vat_general') },
@@ -1470,24 +1459,15 @@ watch(() => [validAmount.value, selectedMethod.value] as const, ([amt, method]) 
   if (available) selectedMethod.value = available
 })
 
-watch(() => selectedPlan.value?.price ?? 0, (planPrice) => {
-  if (planPrice <= 0 || amountFitsMethod(planPrice, selectedMethod.value)) return
-  const available = enabledMethods.value.find((method) =>
-    visibleMethods.value[method]?.available !== false && amountFitsMethod(planPrice, method)
-  )
-  if (available) selectedMethod.value = available
-})
-
 // Payment button class: follows selected payment method color
-const paymentButtonClass = computed(() => {
-  const m = selectedMethod.value
-  if (!m) return 'btn-primary'
-  if (m.includes('alipay')) return 'btn-alipay'
-  if (m.includes('wxpay')) return 'btn-wxpay'
-  if (m === 'stripe') return 'btn-stripe'
-  if (m === 'airwallex') return 'btn-airwallex'
+function buttonClassForPaymentMethod(method: string): string {
+  if (method.includes('alipay')) return 'btn-alipay'
+  if (method.includes('wxpay')) return 'btn-wxpay'
+  if (method === 'stripe') return 'btn-stripe'
+  if (method === 'airwallex') return 'btn-airwallex'
   return 'btn-primary'
-})
+}
+const paymentButtonClass = computed(() => buttonClassForPaymentMethod(selectedMethod.value))
 
 // Renewal modal state
 const showRenewalModal = ref(false)
@@ -1578,8 +1558,8 @@ async function handleSubmitRecharge() {
 }
 
 async function confirmSubscribe() {
-  if (!selectedPlan.value || submitting.value) return
-  await createOrder(selectedPlan.value.price, 'subscription', selectedPlan.value.id)
+  if (!selectedPlan.value || !canSubmitSubscription.value || submitting.value) return
+  await createOrder(selectedPlan.value.price, 'subscription', selectedPlan.value.id, { paymentType: subscriptionMethod.value })
 }
 
 async function createOrder(orderAmount: number, orderType: OrderType, planId?: number, options: CreateOrderOptions = {}) {

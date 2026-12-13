@@ -14,6 +14,12 @@ export const useWelfareStore = defineStore('welfare', () => {
   let activePromise: Promise<WelfareOverview | null> | null = null
   let mutationVersion = 0
 
+  const canJoinDraw = computed(() => {
+    const current = overview.value
+    const draw = current?.recharge_draw
+    return Boolean(current?.enabled && draw?.eligible && draw.round && !draw.round.settled_at && !draw.entry)
+  })
+
   const hasClaimableReward = computed(() => {
     const current = overview.value
     if (!current?.enabled) return false
@@ -124,6 +130,7 @@ export const useWelfareStore = defineStore('welfare', () => {
     loading,
     loaded,
     hasClaimableReward,
+    canJoinDraw,
     fetchOverview,
     setOverview,
     updateDaily,

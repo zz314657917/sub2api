@@ -253,6 +253,23 @@ export function clearPaymentRecoverySnapshot(
   storage.removeItem(key)
 }
 
+// Compare every available common identifier; one match is enough only if none conflict.
+export function matchesPaymentRecoveryOrder(
+  snapshot: PaymentRecoverySnapshot,
+  order: { orderId?: number; outTradeNo?: string },
+): boolean {
+  let matched = false
+  if (order.orderId && order.orderId > 0 && snapshot.orderId > 0) {
+    if (order.orderId !== snapshot.orderId) return false
+    matched = true
+  }
+  if (order.outTradeNo && snapshot.outTradeNo) {
+    if (order.outTradeNo !== snapshot.outTradeNo) return false
+    matched = true
+  }
+  return matched
+}
+
 export function readPaymentRecoverySnapshot(
   raw: string | null | undefined,
   options: { now?: number; resumeToken?: string } = {},

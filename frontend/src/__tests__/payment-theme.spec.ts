@@ -16,9 +16,9 @@ describe('payment page theme', () => {
   })
 
   it('keeps subscription prices compact and aligned', () => {
-    expect(paymentView).toMatch(/function formatDisplayPaymentAmount\(value: number\): string \{[^}]*return formatPaymentAmountCompact\(value, selectedCurrency\.value, localeCode\.value\)/)
+    expect(paymentView).toMatch(/function formatSubscriptionAmount\(value: number, planPrice\?: number\): string \{[^}]*return formatPaymentAmountCompact\(value, currency, localeCode\.value\)/)
     expect(paymentView).toMatch(/class="pricing-plan-price-row [^"]*\bitems-baseline\b[^"]*"/)
-    expect(paymentView).toContain('{{ formatDisplayPaymentAmount(plan.price) }}')
-    expect(paymentView).toContain('{{ formatDisplayPaymentAmount(selectedPlan.price) }}')
+    expect(paymentView).toContain('{{ formatSubscriptionAmount(plan.price, plan.price) }}')
+    expect(paymentView).toContain('{{ formatSubscriptionAmount(selectedPlan.price) }}')
   })
 })

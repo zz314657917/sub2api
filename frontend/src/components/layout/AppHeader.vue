@@ -42,17 +42,6 @@
             <span class="hidden md:inline">{{ t('home.navTutorial') }}</span>
           </router-link>
 
-          <router-link
-            v-if="modelPlazaEnabled"
-            to="/models"
-            class="console-header-shortcut console-icon-button"
-            :aria-label="t('home.navModels')"
-            :title="t('home.navModels')"
-          >
-            <Icon name="cube" size="sm" />
-            <span class="hidden md:inline">{{ t('home.navModels') }}</span>
-          </router-link>
-
           <button
             v-if="hasSupportButton"
             type="button"
@@ -239,11 +228,6 @@ const docUrl = computed(() => appStore.docUrl)
 const avatarUrl = computed(() => user.value?.avatar_url?.trim() || '')
 const hasSupportButton = computed(() =>
   hasSupportContent(appStore.cachedPublicSettings, appStore.contactInfo)
-)
-const modelPlazaEnabled = computed(
-  () =>
-    appStore.cachedPublicSettings?.model_plaza_enabled === true &&
-    (!appStore.backendModeEnabled || authStore.isAdmin)
 )
 const headerAnnouncements = computed(() => announcementStore.announcements)
 

@@ -199,6 +199,7 @@ export default {
       },
     },
     result: {
+      title: 'Payment Result',
       success: 'Payment Successful',
       subscriptionSuccess: 'Subscription Successful',
       groupBuySuccess: 'Token Pin Share Paid',

@@ -2289,6 +2289,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	wsAttemptMessage := append([]byte(nil), firstMessage...)
 
 	for {
+		// A full-history failover replay is independent of the original chain.
+		attemptPreviousID := strings.TrimSpace(gjson.GetBytes(wsAttemptMessage, "previous_response_id").String())
+		strictOwner := requestPlatform == service.PlatformOpenAI && attemptPreviousID != ""
 		reqLog.Debug("openai.websocket_account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
 		requiredAccountCapability := service.AccountCapabilityChat
 		if imageIntent {
@@ -2297,7 +2300,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForMediaCapabilityForUser(
 			ctx,
 			apiKey.GroupID,
-			previousResponseID,
+			attemptPreviousID,
 			sessionHash,
 			reqModel,
 			failedAccountIDs,
@@ -2308,6 +2311,15 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			subject.UserID,
 			requestPlatform,
 		)
+		if strictOwner && !scheduleDecision.StickyPreviousHit && (err == nil || errors.Is(err, service.ErrNoAvailableAccounts) || errors.Is(err, service.ErrCafeAccountUnavailable)) {
+			if selection != nil && selection.ReleaseFunc != nil {
+				selection.ReleaseFunc()
+			}
+			reqLog.Warn("openai.websocket_previous_response_not_found", zap.String("schedule_layer", scheduleDecision.Layer))
+			writePreviousResponseNotFoundWSError(ctx, wsConn)
+			closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "previous_response_not_found")
+			return
+		}
 		if err != nil {
 			reqLog.Warn("openai.websocket_account_select_failed",
 				zap.Error(openAICompatibleSelectionErrorForLog(err, requestPlatform)),
@@ -2524,11 +2536,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		if channelMappingWS.Mapped {
 			wsFirstMessage = h.gatewayService.ReplaceModelInBody(wsAttemptMessage, channelMappingWS.MappedModel)
 		}
-		// 切组/会话失配防护：previous_response_id 未在当前分组命中粘连账号（StickyPreviousHit=false），
-		// 说明该会话链不属于本次调度到的账号，原样转发会触发上游会话链鉴权失败（“鉴权失败，请检查 API Key”）。
-		// 故剥离首包里的 previous_response_id，改用首包内 input 重建上下文；带 function_call_output 的
-		// 工具续链无法重建，保持原样。仅作用于首轮首包，后续 turn 的续链由 WS 转发层既有逻辑处理。
-		if previousResponseID != "" && !scheduleDecision.StickyPreviousHit &&
+		// Grok retains its existing full-input fallback on a sticky miss.
+		if requestPlatform != service.PlatformOpenAI && attemptPreviousID != "" && !scheduleDecision.StickyPreviousHit &&
 			!service.ValidateFunctionCallOutputContextBytes(wsFirstMessage).HasFunctionCallOutput {
 			wsFirstMessage = service.RemovePreviousResponseIDFromBody(wsFirstMessage)
 			reqLog.Debug("openai.websocket_previous_response_id_stripped_cross_group",
@@ -2548,7 +2557,6 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				}
 				wsAttemptMessage = nextAttemptMessage
 				if retryCurrentTurn {
-					previousResponseID = ""
 					reqLog.Warn("openai.websocket_current_turn_failover_retry",
 						zap.Int64("account_id", account.ID),
 						zap.Int("upstream_status", failoverErr.StatusCode),
@@ -3145,6 +3153,13 @@ func closeOpenAIWSFailoverExhausted(c *gin.Context, conn *coderws.Conn, failover
 	_ = errorCode // local failure type carries no structured reason yet.
 	service.MarkOpsStreamError(c, errorType, message, intendedStatus)
 	closeOpenAIClientWS(conn, closeStatus, message)
+}
+
+func writePreviousResponseNotFoundWSError(ctx context.Context, conn *coderws.Conn) {
+	const payload = `{"event_id":"evt_previous_response_not_found","type":"error","status":400,"error":{"type":"invalid_request_error","code":"previous_response_not_found","message":"找不到上一次响应，请重新连接并发送完整的输入历史"}}`
+	writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_ = conn.Write(writeCtx, coderws.MessageText, []byte(payload))
 }
 
 func writeContentModerationWSError(ctx context.Context, conn *coderws.Conn, decision *service.ContentModerationDecision) {

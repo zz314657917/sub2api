@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -185,6 +186,131 @@ func TestCafePublicServiceOverviewOrdersByPriorityInsteadOfFeatured(t *testing.T
 	require.True(t, overview.Rooms[1].Featured)
 	require.Len(t, overview.Zones, 1)
 	require.Equal(t, 2, overview.Zones[0].RoomCount)
+}
+
+func TestCafePublicServiceSelectsLatestEligibleRoundPerRoom(t *testing.T) {
+	ctx := context.Background()
+	client := newCafePublicTestClient(t, "cafe_public_latest_round")
+	planID := createCafePublicTestPlan(t, ctx, client)
+	first := createCafePublicTestRoom(t, ctx, client, planID, 1)
+	second := createCafePublicTestRoom(t, ctx, client, planID, 2)
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+	createCafePublicTestRound(t, ctx, client, first, CafeRoundStatusOpen, now.Add(-time.Hour), 1)
+	createCafePublicTestRound(t, ctx, client, first, GroupBuyRoundStatusRefunded, now, 0)
+	latestFirst := createCafePublicTestRound(t, ctx, client, first, CafeRoundStatusOpen, now, 3)
+	createCafePublicTestRound(t, ctx, client, first, GroupBuyRoundStatusCancelled, now.Add(time.Hour), 1)
+	latestSecond := createCafePublicTestRound(t, ctx, client, second, CafeRoundStatusOpen, now, 2)
+	// An older timestamp loses even if inserted later (a higher ID).
+	createCafePublicTestRound(t, ctx, client, second, GroupBuyRoundStatusRefunded, now.Add(-time.Minute), 1)
+
+	svc := NewCafePublicService(client, cafePublicSettingsStub{enabled: true})
+	svc.now = func() time.Time { return now }
+	t.Run("list", func(t *testing.T) {
+		rooms, _, err := svc.List(ctx, 1, CafePublicListParams{})
+		require.NoError(t, err)
+		require.Len(t, rooms, 2)
+		for i, expected := range []*dbent.GroupBuyRound{latestFirst, latestSecond} {
+			require.NotNil(t, rooms[i].Round, "room %d should have its own current round", rooms[i].ID)
+			require.Equal(t, expected.ID, rooms[i].Round.ID)
+			require.Equal(t, "available", rooms[i].PurchaseState)
+		}
+	})
+	t.Run("zones", func(t *testing.T) {
+		overview, err := svc.Overview(ctx, 1, 1)
+		require.NoError(t, err)
+		require.Len(t, overview.Zones, 1)
+		require.Equal(t, 2, overview.Zones[0].RoomCount)
+		require.Equal(t, 5, overview.Zones[0].OpenShareCount)
+	})
+	t.Run("detail", func(t *testing.T) {
+		for i, room := range []*dbent.CafeRoom{first, second} {
+			detail, err := svc.Get(ctx, 1, room.ID)
+			require.NoError(t, err)
+			require.NotNil(t, detail.Room.Round)
+			require.Equal(t, []*dbent.GroupBuyRound{latestFirst, latestSecond}[i].ID, detail.Room.Round.ID)
+		}
+	})
+}
+
+func TestCafePublicServiceAvailabilityBeyondOverviewLimit(t *testing.T) {
+	ctx := context.Background()
+	client := newCafePublicTestClient(t, "cafe_public_availability")
+	planID := createCafePublicTestPlan(t, ctx, client)
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var last *dbent.CafeRoom
+	for i := 1; i <= 25; i++ {
+		last = createCafePublicTestRoom(t, ctx, client, planID, i)
+		if i < 25 {
+			createCafePublicTestRound(t, ctx, client, last, GroupBuyRoundStatusActive, now.Add(time.Minute), 0)
+		}
+	}
+	round := createCafePublicTestRound(t, ctx, client, last, CafeRoundStatusOpen, now, 3)
+	member := createGroupBuyTestUser(t, ctx, client, "cafe-badge-member@example.com")
+	visitor := createGroupBuyTestUser(t, ctx, client, "cafe-badge-visitor@example.com")
+	svc := NewCafePublicService(client, cafePublicSettingsStub{enabled: true})
+	svc.now = func() time.Time { return now }
+
+	// Reproduce the old sidebar's blind spot without changing the overview contract.
+	overview, err := svc.Overview(ctx, visitor.ID, 100)
+	require.NoError(t, err)
+	require.Len(t, overview.Rooms, 24)
+	for _, room := range overview.Rooms {
+		require.Equal(t, "active", room.PurchaseState)
+	}
+	assertBadge := func(userID int64, want bool) {
+		t.Helper()
+		got, err := svc.HasAvailableRoom(ctx, userID)
+		require.NoError(t, err)
+		require.Equal(t, want, got, "badge for user %d", userID)
+	}
+	assertBadge(visitor.ID, true)
+
+	_, err = client.GroupBuyRound.UpdateOneID(round.ID).SetStatus(CafeRoundStatusReserving).
+		SetMaxBuyers(1).SetReservedShares(1).SetCafeFulfillmentVersion("membership_share").Save(ctx)
+	require.NoError(t, err)
+	_, err = client.CafeRoundMembership.Create().SetRoundID(round.ID).SetUserID(member.ID).
+		SetReservedShares(1).Save(ctx)
+	require.NoError(t, err)
+	assertBadge(member.ID, true)
+	assertBadge(visitor.ID, false)
+
+	// A newer closed round must win even though the older reservation still exists.
+	createCafePublicTestRound(t, ctx, client, last, GroupBuyRoundStatusActive, now.Add(time.Minute), 0)
+	assertBadge(member.ID, false)
+
+	// An available round in a hidden room does not count.
+	hidden := createCafePublicTestRoom(t, ctx, client, planID, 26)
+	createCafePublicTestRound(t, ctx, client, hidden, CafeRoundStatusOpen, now, 3)
+	_, err = client.CafeRoom.UpdateOneID(hidden.ID).SetStatus(CafeRoomStatusDisabled).Save(ctx)
+	require.NoError(t, err)
+	assertBadge(visitor.ID, false)
+}
+
+func createCafePublicTestPlan(t *testing.T, ctx context.Context, client *dbent.Client) int64 {
+	t.Helper()
+	groupID := createGroupBuyTestGroup(t, ctx, client, 1, 100)
+	plan := createGroupBuyTestPlan(t, ctx, client, groupID, GroupBuyLaunchModeManual, 3)
+	_, err := client.GroupBuyPlan.UpdateOneID(plan.ID).SetFulfillmentMode(CafeRoomFulfillmentMode).Save(ctx)
+	require.NoError(t, err)
+	return plan.ID
+}
+
+func createCafePublicTestRoom(t *testing.T, ctx context.Context, client *dbent.Client, planID int64, order int) *dbent.CafeRoom {
+	t.Helper()
+	room, err := client.CafeRoom.Create().SetCode(fmt.Sprintf("CAFE-%03d", order)).SetName("Test room").
+		SetPlanID(planID).SetStatus(CafeRoomStatusEnabled).SetZoneKey("openai").SetSortOrder(order).Save(ctx)
+	require.NoError(t, err)
+	return room
+}
+
+func createCafePublicTestRound(t *testing.T, ctx context.Context, client *dbent.Client, room *dbent.CafeRoom, status string, createdAt time.Time, remaining int) *dbent.GroupBuyRound {
+	t.Helper()
+	round, err := client.GroupBuyRound.Create().SetPlanID(room.PlanID).SetCafeRoomID(room.ID).SetStatus(status).
+		SetCreatedAt(createdAt).SetDeadlineAt(createdAt.Add(time.Hour)).SetTotalShares(3).SetTotalSeats(3).
+		SetPaidShares(3 - remaining).Save(ctx)
+	require.NoError(t, err)
+	return round
 }
 
 func TestCafePublicServiceFailsClosedWhenFeatureIsDisabled(t *testing.T) {

@@ -1,0 +1,7 @@
+*
+!package.json
+!package-lock.json
+!browser.mjs
+!document.mjs
+!server.mjs
+!Dockerfile

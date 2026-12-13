@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1387,6 +1389,199 @@ func (s *openAIWSUsageHandlerChannelRepoStub) GetGroupPlatforms(ctx context.Cont
 		}
 	}
 	return out, nil
+}
+
+// Exercise the real WS ingress and scheduler with the existing account, slot and HTTP fixtures.
+type wsAffinityFixture struct {
+	*retryHandlerFixture
+	url  string
+	done chan struct{}
+}
+
+func newWSAffinityFixture(t *testing.T, accounts int, platform string) *wsAffinityFixture {
+	t.Helper()
+	base := newRetryHandlerFixture(t, accounts, 2, false)
+	t.Cleanup(base.h.billingCacheService.Stop)
+	ws := &base.cfg.Gateway.OpenAIWS
+	ws.Enabled, ws.APIKeyEnabled, ws.OAuthEnabled, ws.ResponsesWebsocketsV2, ws.ModeRouterV2Enabled = true, true, true, true, true
+	ws.HTTPBridgeEnabled, ws.HTTPBridgeThresholdBytes = true, 1
+	for i := range base.repo.accounts {
+		a := &base.repo.accounts[i]
+		a.Platform = platform
+		a.Extra["openai_apikey_responses_websockets_v2_mode"] = service.OpenAIWSIngressModeCtxPool
+		a.Extra["openai_oauth_responses_websockets_v2_mode"] = service.OpenAIWSIngressModeCtxPool
+	}
+	f := &wsAffinityFixture{retryHandlerFixture: base, done: make(chan struct{}, 2)}
+	base.router.GET("/v1/responses", func(c *gin.Context) {
+		// Copy the fixture key so a reconnect can exercise a different group.
+		original, _ := middleware.GetAPIKeyFromContext(c)
+		key, group := *original, *original.Group
+		group.Platform = platform
+		if c.GetHeader("X-Test-Group") == "other" {
+			group.ID++
+		}
+		key.Group, key.GroupID = &group, &group.ID
+		c.Set(string(middleware.ContextKeyAPIKey), &key)
+		base.h.ResponsesWebSocket(c)
+		f.done <- struct{}{}
+	})
+	srv := httptest.NewServer(base.router)
+	t.Cleanup(srv.Close)
+	f.url = "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/responses"
+	return f
+}
+
+func (f *wsAffinityFixture) dial(t *testing.T, group string) *coderws.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := coderws.Dial(ctx, f.url, &coderws.DialOptions{HTTPHeader: http.Header{"X-Test-Group": {group}}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	return conn
+}
+
+func wsAffinityTurn(t *testing.T, conn *coderws.Conn, payload string) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, conn.Write(ctx, coderws.MessageText, []byte(payload)))
+	for {
+		kind, frame, err := conn.Read(ctx)
+		require.NoError(t, err)
+		require.Equal(t, coderws.MessageText, kind)
+		switch gjson.GetBytes(frame, "type").String() {
+		case "response.completed", "error", "response.failed":
+			return frame
+		}
+	}
+}
+
+func (f *wsAffinityFixture) finished(t *testing.T) {
+	t.Helper()
+	select {
+	case <-f.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("WS handler did not return")
+	}
+}
+
+const wsAffinityContinuation = `{"type":"response.create","model":"gpt-5.1","previous_response_id":"resp_success","input":[{"type":"message","role":"user","content":"next"}]}`
+
+func requireWSAffinityMiss(t *testing.T, conn *coderws.Conn, event []byte) {
+	t.Helper()
+	require.Equal(t, "error", gjson.GetBytes(event, "type").String(), string(event))
+	require.EqualValues(t, 400, gjson.GetBytes(event, "status").Int())
+	require.Equal(t, "previous_response_not_found", gjson.GetBytes(event, "error.code").String())
+	require.Equal(t, "invalid_request_error", gjson.GetBytes(event, "error.type").String())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err := conn.Read(ctx)
+	var closed coderws.CloseError
+	require.ErrorAs(t, err, &closed)
+	require.Equal(t, coderws.StatusPolicyViolation, closed.Code)
+	require.Equal(t, "previous_response_not_found", closed.Reason)
+}
+
+func TestOpenAIResponsesWebSocket_OwnerMiss(t *testing.T) {
+	for _, typ := range []string{service.AccountTypeAPIKey, service.AccountTypeOAuth} {
+		t.Run(typ, func(t *testing.T) {
+			f := newWSAffinityFixture(t, 1, service.PlatformOpenAI)
+			f.repo.accounts[0].Type = typ
+			var dials atomic.Int32
+			trap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { dials.Add(1); w.WriteHeader(http.StatusBadGateway) }))
+			defer trap.Close()
+			f.repo.accounts[0].Credentials["base_url"] = trap.URL
+			conn := f.dial(t, "")
+			requireWSAffinityMiss(t, conn, wsAffinityTurn(t, conn, wsAffinityContinuation))
+			f.finished(t)
+			require.Zero(t, dials.Load())
+			require.Empty(t, f.up.ids)
+			require.Equal(t, 1, f.slots.acquired)
+			require.Equal(t, 1, f.slots.released)
+		})
+	}
+}
+
+func TestOpenAIResponsesWebSocket_OwnerReconnect(t *testing.T) {
+	f := newWSAffinityFixture(t, 2, service.PlatformOpenAI)
+	f.repo.accounts[0].Schedulable = false
+	f.up.respond = func(*http.Request, int64, int) *http.Response { return retryHandlerResponse(retryHandlerSuccess) }
+	seed := f.dial(t, "")
+	event := wsAffinityTurn(t, seed, `{"type":"response.create","model":"gpt-5.1","input":"seed"}`)
+	require.Equal(t, "resp_success", gjson.GetBytes(event, "response.id").String(), string(event))
+	require.NoError(t, seed.Close(coderws.StatusNormalClosure, "done"))
+	f.finished(t)
+	require.Equal(t, []int64{2}, f.up.ids)
+	f.repo.accounts[0].Schedulable = true // better priority, but does not own this response
+	other := f.dial(t, "other")
+	requireWSAffinityMiss(t, other, wsAffinityTurn(t, other, wsAffinityContinuation))
+	f.finished(t)
+	body := make(chan []byte, 1)
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := coderws.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		_, payload, err := conn.Read(r.Context())
+		if err != nil {
+			return
+		}
+		body <- payload
+		_ = conn.Write(r.Context(), coderws.MessageText, []byte(`{"type":"response.completed","response":{"id":"resp_next","usage":{"input_tokens":1,"output_tokens":1}}}`))
+	}))
+	defer owner.Close()
+	f.repo.accounts[1].Credentials["base_url"] = owner.URL
+	conn := f.dial(t, "")
+	event = wsAffinityTurn(t, conn, wsAffinityContinuation)
+	require.Equal(t, "resp_next", gjson.GetBytes(event, "response.id").String(), string(event))
+	require.Equal(t, "resp_success", gjson.GetBytes(<-body, "previous_response_id").String())
+	require.NoError(t, conn.Close(coderws.StatusNormalClosure, "done"))
+	f.finished(t)
+}
+
+func TestOpenAIResponsesWebSocket_OwnerFullReplayCanReselect(t *testing.T) {
+	f := newWSAffinityFixture(t, 2, service.PlatformOpenAI)
+	// Local HTTP bridge accepts the first frame without an ID, and builds the
+	// full replay when a subsequent continuation fails before client output.
+	f.repo.accounts[1].Type = service.AccountTypeOAuth
+	f.repo.accounts[1].Credentials = map[string]any{"access_token": "test-token"}
+	var replay []byte
+	f.up.respond = func(req *http.Request, id int64, n int) *http.Response {
+		if n == 2 {
+			return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"60"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"type":"usage_limit_reached","message":"limited"}}`))}
+		}
+		if id == 2 {
+			replay, _ = io.ReadAll(req.Body)
+			return retryHandlerResponse(strings.ReplaceAll(retryHandlerSuccess, "resp_success", "resp_replay"))
+		}
+		return retryHandlerResponse(retryHandlerSuccess)
+	}
+	conn := f.dial(t, "")
+	event := wsAffinityTurn(t, conn, `{"type":"response.create","model":"gpt-5.1","input":[{"type":"message","role":"user","content":"seed"}]}`)
+	require.Equal(t, "resp_success", gjson.GetBytes(event, "response.id").String(), string(event))
+	event = wsAffinityTurn(t, conn, wsAffinityContinuation)
+	require.Equal(t, "resp_replay", gjson.GetBytes(event, "response.id").String(), string(event))
+	require.NoError(t, conn.Close(coderws.StatusNormalClosure, "done"))
+	f.finished(t)
+	require.Equal(t, []int64{1, 1, 2}, f.up.ids)
+	require.False(t, gjson.GetBytes(replay, "previous_response_id").Exists())
+	require.Contains(t, gjson.GetBytes(replay, "input").Raw, "seed")
+	require.Contains(t, gjson.GetBytes(replay, "input").Raw, "next")
+}
+
+func TestOpenAIResponsesWebSocket_OwnerGrokUnchanged(t *testing.T) {
+	f := newWSAffinityFixture(t, 1, service.PlatformGrok)
+	f.repo.accounts[0].Type = service.AccountTypeOAuth
+	f.repo.accounts[0].Credentials = map[string]any{"access_token": "test-token"}
+	f.up.respond = func(*http.Request, int64, int) *http.Response { return retryHandlerResponse(retryHandlerSuccess) }
+	conn := f.dial(t, "")
+	event := wsAffinityTurn(t, conn, strings.Replace(wsAffinityContinuation, "gpt-5.1", "grok-4.3", 1))
+	require.Equal(t, "resp_success", gjson.GetBytes(event, "response.id").String(), string(event))
+	require.NoError(t, conn.Close(coderws.StatusNormalClosure, "done"))
+	f.finished(t)
+	require.Equal(t, []int64{1}, f.up.ids)
 }
 
 func TestOpenAIResponsesWebSocket_FailoverOnUpstreamUsageLimitEvent(t *testing.T) {

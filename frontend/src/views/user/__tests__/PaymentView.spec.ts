@@ -288,6 +288,52 @@ describe('PaymentView WeChat JSAPI flow', () => {
     }
   })
 
+  it.each([
+    { currency: 'CNY', amount: 100, rate: 1.1, expectedFee: 1.1, expectedTotal: 101.1 },
+    { currency: 'CNY', amount: 7, rate: 1, expectedFee: 0.07, expectedTotal: 7.07 },
+    { currency: 'JPY', amount: 7, rate: 1, expectedFee: 1, expectedTotal: 8 },
+    { currency: 'IQD', amount: 7.001, rate: 1, expectedFee: 0.071, expectedTotal: 7.072 },
+  ])('uses the same backend fee for a $currency recharge and subscription ($amount at $rate%)', async ({
+    currency, amount, rate, expectedFee, expectedTotal,
+  }) => {
+    routeState.query = {}
+    const { data } = checkoutInfoWithPlansFixture()
+    getCheckoutInfo.mockResolvedValue({ data: {
+      ...data,
+      methods: { wxpay: { ...data.methods.wxpay, currency } },
+      plans: [{ ...data.plans[0], price: amount }],
+      recharge_fee_rate: rate,
+      recharge_packages: [{ id: 'pack', pay_amount: amount, credited_amount: amount, sort_order: 1 }],
+    } })
+    const wrapper = shallowMount(PaymentView, {
+      global: { stubs: {
+        AppLayout: { template: '<div><slot /></div>' },
+        BaseDialog: { template: '<div class="test-subscription-dialog"><slot /></div>' },
+      } },
+    })
+    const amountLabel = (value: number) => new Intl.NumberFormat(undefined, {
+      style: 'currency', currency, currencyDisplay: 'narrowSymbol',
+      minimumFractionDigits: 0, maximumFractionDigits: currency === 'IQD' ? 3 : currency === 'JPY' ? 0 : 2,
+    }).format(value)
+    try {
+      await flushPromises()
+      await wrapper.get('button.pricing-preset').trigger('click')
+      const recharge = wrapper.get('.pricing-recharge-summary')
+      await wrapper.get('.pricing-plan-card button').trigger('click')
+      const subscription = wrapper.get('.test-subscription-dialog .pricing-summary')
+      for (const summary of [recharge, subscription]) {
+        const rows = summary.findAll('div').filter(div => div.element.children.length === 2 &&
+          Array.from(div.element.children).every(child => child.tagName === 'SPAN'))
+        expect.soft(rows.map(row => row.findAll('span').map(span => span.text()))).toEqual(expect.arrayContaining([
+          [`payment.fee (${rate}%)`, amountLabel(expectedFee)],
+          ['Total due', amountLabel(expectedTotal)],
+        ]))
+      }
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it.each([false, true])('shows the loaded transaction count and scrolls with reduced motion=%s', async (reduceMotion) => {
     routeState.query = {}
     getMyOrders.mockResolvedValue({ data: { items: [{ id: 11 }, { id: 12 }], total: 42 } })
@@ -709,10 +755,58 @@ describe('PaymentView pricing layout', () => {
     }
   })
 
+  it('prices and submits a subscription in its fallback currency without changing the limited recharge choice', async () => {
+    routeState.query = {}
+    window.localStorage.clear()
+    createOrder.mockReset()
+    getMembershipStatus.mockResolvedValue({ data: null })
+    getMyOrders.mockResolvedValue({ data: { items: [], total: 0 } })
+    getBalanceChanges.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 10, pages: 0 })
+    const { data } = checkoutInfoWithPlansFixture()
+    const method = data.methods.wxpay
+    getCheckoutInfo.mockResolvedValue({ data: {
+      ...data,
+      balance_recharge_multiplier: 5,
+      recharge_fee_rate: 2,
+      methods: {
+        stripe: { ...method, currency: 'USD' },
+        wxpay: { ...method, currency: 'CNY', single_max: 100 },
+      },
+    } })
+    createOrder.mockResolvedValue({ ...jsapiOrderFixture('sub-token'), payment_type: 'stripe', result_type: 'qr_code', qr_code: 'mock-qr' })
+    const wrapper = shallowMount(PaymentView, {
+      global: { stubs: {
+        AppLayout: { template: '<div><slot /></div>' },
+        BaseDialog: { template: '<div class="test-subscription-dialog"><slot /></div>' },
+      } },
+    })
+    try {
+      await flushPromises()
+      const wxpay = wrapper.findAll('.pricing-recharge-card .pricing-method-option').find(button => button.text().includes('payment.methods.wxpay'))
+      expect(wxpay).toBeDefined()
+      await wxpay!.trigger('click')
+      expect(wxpay!.classes()).toContain('pricing-method-option--selected')
+      expect(wrapper.get('.pricing-plan-price').text()).toContain('$128')
+      await wrapper.get('.pricing-plan-card button').trigger('click')
+      const dialog = wrapper.get('.test-subscription-dialog')
+      expect(dialog.text()).toContain('$128')
+      expect(dialog.text()).toContain('$2.56')
+      expect(dialog.text()).toContain('$130.56')
+      expect(wxpay!.classes()).toContain('pricing-method-option--selected')
+      await dialog.get('button.btn-stripe').trigger('click')
+      await flushPromises()
+      expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({
+        order_type: 'subscription', amount: 128, plan_id: 7, payment_type: 'stripe',
+      }))
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('keeps subscription checkout amount independent from the balance recharge multiplier', () => {
     const source = readFileSync(resolve(process.cwd(), 'src/views/user/PaymentView.vue'), 'utf8')
 
-    expect(source).toContain("await createOrder(selectedPlan.value.price, 'subscription', selectedPlan.value.id)")
+    expect(source).toContain("await createOrder(selectedPlan.value.price, 'subscription', selectedPlan.value.id, { paymentType: subscriptionMethod.value })")
     expect(source).toContain('balance_recharge_multiplier')
     expect(source).not.toContain("selectedPlan.value.price * checkout.value.balance_recharge_multiplier")
     expect(source).not.toContain("selectedPlan.value.price * checkout.balance_recharge_multiplier")

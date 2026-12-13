@@ -2,7 +2,169 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { describe, expect, it } from 'vitest'
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import { nextTick, reactive } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import AppSidebar from '../AppSidebar.vue'
+
+const api = vi.hoisted(() => ({
+  overview: vi.fn(),
+  availabilityBadge: vi.fn(),
+  unread: vi.fn(),
+  invoice: vi.fn(),
+  admin: vi.fn(),
+  welfare: vi.fn(),
+  resetWelfare: vi.fn(),
+}))
+
+const auth = reactive({ isAuthenticated: true, isAdmin: false, isSimpleMode: false, user: { id: 1 } })
+const app = reactive({ cachedPublicSettings: { pixel_cafe_enabled: true, welfare_enabled: true } })
+const route = reactive({ path: '/dashboard' })
+vi.mock('@/stores', () => ({
+  useAppStore: () => app,
+  useAuthStore: () => auth,
+  useAdminSettingsStore: () => ({ customMenuItems: [], fetch: vi.fn() }),
+  useOnboardingStore: () => ({}),
+  useWelfareStore: () => ({ fetchOverview: api.welfare, reset: api.resetWelfare }),
+  usePelicanMetadataStore: () => ({ load: async () => {}, reset: vi.fn() }),
+}))
+vi.mock('@/stores/app', () => ({ useAppStore: () => app }))
+vi.mock('@/api', () => ({ studioBridgeAPI: {} }))
+vi.mock('@/api/cafe', () => ({ cafeAPI: { overview: api.overview, availabilityBadge: api.availabilityBadge } }))
+vi.mock('@/api/tickets', () => ({ ticketsAPI: { unreadSummary: api.unread } }))
+vi.mock('@/api/payment', () => ({ paymentAPI: { getInvoiceClaimSummary: api.invoice } }))
+vi.mock('@/api/admin/tickets', () => ({ adminTicketsAPI: { list: api.admin } }))
+vi.mock('vue-i18n', async (original) => ({
+  ...await original<typeof import('vue-i18n')>(),
+  useI18n: () => ({ t: (key: string) => key }),
+}))
+vi.mock('vue-router', async (original) => ({
+  ...await original<typeof import('vue-router')>(),
+  useRoute: () => route,
+  useRouter: () => ({}),
+}))
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}
+
+function mountSidebar() {
+  return shallowMount(AppSidebar, { global: { stubs: { RouterLink: true }, renderStubDefaultSlot: true } })
+}
+
+describe('AppSidebar badge polling', () => {
+  let visibility: DocumentVisibilityState
+  let sidebar: ReturnType<typeof mountSidebar> | undefined
+
+  function setVisibility(state: DocumentVisibilityState) {
+    visibility = state
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    visibility = 'visible'
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
+    auth.user = { id: 1 }
+    route.path = '/dashboard'
+    api.overview.mockReset().mockResolvedValue({ data: { rooms: [] } })
+    api.availabilityBadge.mockReset().mockResolvedValue({ data: { has_available_room: true } })
+    api.unread.mockReset().mockResolvedValue({ total_unread: 0 })
+    api.invoice.mockReset().mockResolvedValue({ data: { claimable_count: 0 } })
+    api.welfare.mockReset().mockResolvedValue(null)
+    api.resetWelfare.mockClear()
+  })
+
+  afterEach(() => {
+    sidebar?.unmount()
+    sidebar = undefined
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('uses the badge endpoint and pauses hidden startup, route, event and interval triggers', async () => {
+    setVisibility('hidden')
+    sidebar = mountSidebar()
+    route.path = '/group-buy'
+    window.dispatchEvent(new Event('sub2api:ticket-unread-updated'))
+    vi.advanceTimersByTime(120_000)
+    await flushPromises()
+    for (const request of [api.overview, api.availabilityBadge, api.unread, api.invoice, api.welfare]) {
+      expect(request).not.toHaveBeenCalled()
+    }
+
+    setVisibility('visible')
+    await flushPromises()
+    expect(api.overview).not.toHaveBeenCalled()
+    for (const request of [api.availabilityBadge, api.unread, api.invoice, api.welfare]) {
+      expect(request).toHaveBeenCalledTimes(1)
+    }
+    expect(sidebar.find('.sidebar-cafe-available-badge').text()).toBe('可拼')
+
+    vi.advanceTimersByTime(59_999)
+    for (const request of [api.availabilityBadge, api.unread, api.invoice, api.welfare]) {
+      expect(request).toHaveBeenCalledTimes(1)
+    }
+    vi.advanceTimersByTime(1)
+    await flushPromises()
+    for (const request of [api.availabilityBadge, api.unread, api.invoice, api.welfare]) {
+      expect(request).toHaveBeenCalledTimes(2)
+    }
+  })
+
+  it('shares pending badge requests across visibility, interval, route and event triggers', async () => {
+    const unread = deferred<{ total_unread: number }>()
+    const invoice = deferred<{ data: { claimable_count: number } }>()
+    const cafe = deferred<{ data: { has_available_room: boolean } }>()
+    api.unread.mockReturnValue(unread.promise)
+    api.invoice.mockReturnValue(invoice.promise)
+    api.availabilityBadge.mockReturnValue(cafe.promise)
+    sidebar = mountSidebar()
+    setVisibility('hidden')
+    setVisibility('visible')
+    vi.advanceTimersByTime(60_000)
+    route.path = '/tickets'
+    await nextTick()
+    window.dispatchEvent(new Event('sub2api:ticket-unread-updated'))
+    for (const request of [api.availabilityBadge, api.unread, api.invoice]) {
+      expect(request).toHaveBeenCalledTimes(1)
+    }
+    unread.resolve({ total_unread: 4 })
+    invoice.resolve({ data: { claimable_count: 1 } })
+    cafe.resolve({ data: { has_available_room: true } })
+    await flushPromises()
+    expect(sidebar.find('.sidebar-unread-badge:not(.sidebar-cafe-available-badge)').text()).toBe('4')
+    expect(sidebar.find('.sidebar-invoice-claim-badge').exists()).toBe(true)
+  })
+
+  it('refreshes for the new account and ignores older successes and failures', async () => {
+    const oldUnread = deferred<{ total_unread: number }>()
+    const oldInvoice = deferred<{ data: { claimable_count: number } }>()
+    const oldCafe = deferred<{ data: { has_available_room: boolean } }>()
+    api.unread.mockReturnValueOnce(oldUnread.promise).mockResolvedValue({ total_unread: 7 })
+    api.invoice.mockReturnValueOnce(oldInvoice.promise).mockResolvedValue({ data: { claimable_count: 2 } })
+    api.availabilityBadge.mockReturnValueOnce(oldCafe.promise).mockResolvedValue({ data: { has_available_room: true } })
+    sidebar = mountSidebar()
+    auth.user = { id: 2 }
+    await flushPromises()
+    expect(api.resetWelfare).toHaveBeenCalledOnce()
+    expect(api.unread).toHaveBeenCalledTimes(2)
+    expect(sidebar.find('.sidebar-unread-badge:not(.sidebar-cafe-available-badge)').text()).toBe('7')
+    oldUnread.resolve({ total_unread: 33 })
+    oldInvoice.reject(new Error('old invoice request failed'))
+    oldCafe.resolve({ data: { has_available_room: false } })
+    await flushPromises()
+    expect(sidebar.find('.sidebar-unread-badge:not(.sidebar-cafe-available-badge)').text()).toBe('7')
+    expect(sidebar.find('.sidebar-invoice-claim-badge').exists()).toBe(true)
+    expect(sidebar.find('.sidebar-cafe-available-badge').text()).toBe('可拼')
+  })
+})
 
 const componentPath = resolve(dirname(fileURLToPath(import.meta.url)), '../AppSidebar.vue')
 const componentSource = readFileSync(componentPath, 'utf8')
@@ -214,7 +376,6 @@ describe('AppSidebar self navigation groups', () => {
     expect(componentSource).toContain('ticketsAPI.unreadSummary()')
     expect(componentSource).toContain('paymentAPI.getInvoiceClaimSummary()')
     expect(componentSource).toContain('const invoiceClaimTotal = ref(0)')
-    expect(componentSource).toContain('function refreshInvoiceClaimBadge')
     expect(componentSource).toContain('.sidebar-unread-badge')
     expect(componentSource).toContain('.sidebar-invoice-claim-badge')
     expect(componentSource).toContain('const primarySelfItems')

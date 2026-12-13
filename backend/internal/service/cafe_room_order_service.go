@@ -67,13 +67,13 @@ type CafeRoomReservationInput struct {
 }
 
 type CafeRoomReservationResponse struct {
-	RoomID       int64  `json:"room_id"`
-	RoundID      int64  `json:"round_id"`
-	ReservationID int64 `json:"reservation_id"`
-	ShareCount   int    `json:"share_count"`
-	Status       string `json:"status"`
-	TotalShares  int    `json:"total_shares"`
-	ReservedShares int  `json:"reserved_shares"`
+	RoomID         int64  `json:"room_id"`
+	RoundID        int64  `json:"round_id"`
+	ReservationID  int64  `json:"reservation_id"`
+	ShareCount     int    `json:"share_count"`
+	Status         string `json:"status"`
+	TotalShares    int    `json:"total_shares"`
+	ReservedShares int    `json:"reserved_shares"`
 }
 
 // CafeRoomOrderService owns the Room-specific order and seat-lock transaction.
@@ -219,54 +219,116 @@ func (s *CafeRoomOrderService) CreateOrder(ctx context.Context, input CafeRoomOr
 // not create a payment order or call a provider; payment begins only after the
 // round reaches awaiting_payment.
 func (s *CafeRoomOrderService) ReserveShares(ctx context.Context, input CafeRoomReservationInput) (*CafeRoomReservationResponse, error) {
-	if err := s.requireEnabled(ctx); err != nil { return nil, err }
-	if input.UserID <= 0 || input.RoomID <= 0 || input.ShareCount <= 0 { return nil, infraerrors.BadRequest("CAFE_INVALID_RESERVATION", "room and share count are required") }
-	if !input.AgreementAccepted { return nil, ErrCafeAgreementNeeded }
-	tx, err := s.entClient.Tx(ctx); if err != nil { return nil, fmt.Errorf("begin cafe reservation transaction: %w", err) }
+	if err := s.requireEnabled(ctx); err != nil {
+		return nil, err
+	}
+	if input.UserID <= 0 || input.RoomID <= 0 || input.ShareCount <= 0 {
+		return nil, infraerrors.BadRequest("CAFE_INVALID_RESERVATION", "room and share count are required")
+	}
+	if !input.AgreementAccepted {
+		return nil, ErrCafeAgreementNeeded
+	}
+	tx, err := s.entClient.Tx(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin cafe reservation transaction: %w", err)
+	}
 	defer func() { _ = tx.Rollback() }()
 	txCtx := dbent.NewTxContext(ctx, tx)
 	room, err := s.cafeRoomForUpdate(tx.CafeRoom.Query().Where(caferoom.IDEQ(input.RoomID), caferoom.DeletedAtIsNil())).Only(txCtx)
-	if err != nil { if dbent.IsNotFound(err) { return nil, ErrCafeRoomNotFound }; return nil, err }
-	if room.Status != CafeRoomStatusEnabled { return nil, ErrCafeOrderUnavailable }
-		plan, err := s.groupBuySvc.groupBuyPlanForUpdate(tx.GroupBuyPlan.Query().Where(groupbuyplan.IDEQ(room.PlanID), groupbuyplan.DeletedAtIsNil()).WithTargetGroup()).Only(txCtx)
-	if err != nil { return nil, ErrCafePlanNotFound }
-	if !isCafeOperationalPlanEntity(plan) { return nil, ErrCafeOrderUnavailable }
+	if err != nil {
+		if dbent.IsNotFound(err) {
+			return nil, ErrCafeRoomNotFound
+		}
+		return nil, err
+	}
+	if room.Status != CafeRoomStatusEnabled {
+		return nil, ErrCafeOrderUnavailable
+	}
+	plan, err := s.groupBuySvc.groupBuyPlanForUpdate(tx.GroupBuyPlan.Query().Where(groupbuyplan.IDEQ(room.PlanID), groupbuyplan.DeletedAtIsNil()).WithTargetGroup()).Only(txCtx)
+	if err != nil {
+		return nil, ErrCafePlanNotFound
+	}
+	if !isCafeOperationalPlanEntity(plan) {
+		return nil, ErrCafeOrderUnavailable
+	}
 	round, err := s.groupBuySvc.groupBuyRoundForUpdate(tx.GroupBuyRound.Query().Where(groupbuyround.CafeRoomIDEQ(room.ID), groupbuyround.StatusIn(CafeRoundStatusOpen, CafeRoundStatusReserving), groupbuyround.DeadlineAtGT(s.now()))).Only(txCtx)
-	if err != nil { if dbent.IsNotFound(err) { return nil, ErrCafeRoundNotOpen }; return nil, err }
-	if round.PlanID != plan.ID || round.CafeFulfillmentVersion != "membership_share" { return nil, ErrCafeOrderUnavailable }
-	if round.TotalShares-round.PaidShares-round.ReservedShares < input.ShareCount { return nil, ErrCafeShareUnavailable }
+	if err != nil {
+		if dbent.IsNotFound(err) {
+			return nil, ErrCafeRoundNotOpen
+		}
+		return nil, err
+	}
+	if round.PlanID != plan.ID || round.CafeFulfillmentVersion != "membership_share" {
+		return nil, ErrCafeOrderUnavailable
+	}
+	if round.TotalShares-round.PaidShares-round.ReservedShares < input.ShareCount {
+		return nil, ErrCafeShareUnavailable
+	}
 	membership, mErr := tx.CafeRoundMembership.Query().Where(caferoundmembership.RoundIDEQ(round.ID), caferoundmembership.UserIDEQ(input.UserID)).Only(txCtx)
-	if mErr != nil && !dbent.IsNotFound(mErr) { return nil, mErr }
+	if mErr != nil && !dbent.IsNotFound(mErr) {
+		return nil, mErr
+	}
 	if dbent.IsNotFound(mErr) {
 		buyers, err := tx.CafeRoundMembership.Query().Where(caferoundmembership.RoundIDEQ(round.ID), caferoundmembership.Or(caferoundmembership.PaidSharesGT(0), caferoundmembership.ReservedSharesGT(0))).Count(txCtx)
-		if err != nil { return nil, err }
-		if round.MaxBuyers != nil && buyers >= *round.MaxBuyers { return nil, ErrCafeBuyerLimit }
+		if err != nil {
+			return nil, err
+		}
+		if round.MaxBuyers != nil && buyers >= *round.MaxBuyers {
+			return nil, ErrCafeBuyerLimit
+		}
 		membership, err = tx.CafeRoundMembership.Create().SetRoundID(round.ID).SetUserID(input.UserID).SetStatus(GroupBuySeatStatusLocked).Save(txCtx)
-		if err != nil { return nil, err }
+		if err != nil {
+			return nil, err
+		}
 	} else if membership.PaidShares == 0 && membership.ReservedShares == 0 {
 		// A previously cancelled reservation leaves its membership as an audit
 		// anchor. It must not bypass the distinct-buyer limit on re-entry.
 		buyers, err := tx.CafeRoundMembership.Query().Where(caferoundmembership.RoundIDEQ(round.ID), caferoundmembership.Or(caferoundmembership.PaidSharesGT(0), caferoundmembership.ReservedSharesGT(0))).Count(txCtx)
-		if err != nil { return nil, err }
-		if round.MaxBuyers != nil && buyers >= *round.MaxBuyers { return nil, ErrCafeBuyerLimit }
+		if err != nil {
+			return nil, err
+		}
+		if round.MaxBuyers != nil && buyers >= *round.MaxBuyers {
+			return nil, ErrCafeBuyerLimit
+		}
 	}
-	maxPerUser := round.TotalShares; if round.MaxSharesPerUser != nil { maxPerUser = *round.MaxSharesPerUser }
-	if membership.PaidShares+membership.ReservedShares+input.ShareCount > maxPerUser { return nil, ErrCafeUserShareLimit }
-		seat, seatErr := s.groupBuySvc.groupBuySeatForUpdate(tx.GroupBuySeat.Query().Where(groupbuyseat.RoundIDEQ(round.ID), groupbuyseat.UserIDEQ(input.UserID), groupbuyseat.StatusEQ(GroupBuySeatStatusLocked), groupbuyseat.OrderIDIsNil())).Only(txCtx)
+	maxPerUser := round.TotalShares
+	if round.MaxSharesPerUser != nil {
+		maxPerUser = *round.MaxSharesPerUser
+	}
+	if membership.PaidShares+membership.ReservedShares+input.ShareCount > maxPerUser {
+		return nil, ErrCafeUserShareLimit
+	}
+	seat, seatErr := s.groupBuySvc.groupBuySeatForUpdate(tx.GroupBuySeat.Query().Where(groupbuyseat.RoundIDEQ(round.ID), groupbuyseat.UserIDEQ(input.UserID), groupbuyseat.StatusEQ(GroupBuySeatStatusLocked), groupbuyseat.OrderIDIsNil())).Only(txCtx)
 	if dbent.IsNotFound(seatErr) {
-		seat, seatErr = tx.GroupBuySeat.Create().SetRoundID(round.ID).SetPlanID(plan.ID).SetUserID(input.UserID).SetStatus(GroupBuySeatStatusLocked).SetMembershipID(membership.ID).SetShareCount(input.ShareCount).SetPolicySnapshot(buildGroupBuyPolicySnapshot(plan, s.now())).SetLockedUntil(s.now().Add(2*time.Hour)).Save(txCtx)
+		seat, seatErr = tx.GroupBuySeat.Create().SetRoundID(round.ID).SetPlanID(plan.ID).SetUserID(input.UserID).SetStatus(GroupBuySeatStatusLocked).SetMembershipID(membership.ID).SetShareCount(input.ShareCount).SetPolicySnapshot(buildGroupBuyPolicySnapshot(plan, s.now())).SetLockedUntil(s.now().Add(2 * time.Hour)).Save(txCtx)
 	} else if seatErr == nil {
-		seat, seatErr = tx.GroupBuySeat.UpdateOneID(seat.ID).SetShareCount(seat.ShareCount + input.ShareCount).SetLockedUntil(s.now().Add(2*time.Hour)).SetUpdatedAt(s.now()).Save(txCtx)
+		seat, seatErr = tx.GroupBuySeat.UpdateOneID(seat.ID).SetShareCount(seat.ShareCount + input.ShareCount).SetLockedUntil(s.now().Add(2 * time.Hour)).SetUpdatedAt(s.now()).Save(txCtx)
 	}
-	if seatErr != nil { return nil, translateCafeSeatCreateError(seatErr) }
-	if _, err = tx.CafeRoundMembership.UpdateOneID(membership.ID).AddReservedShares(input.ShareCount).SetUpdatedAt(s.now()).Save(txCtx); err != nil { return nil, err }
-	status := round.Status; reserved := round.ReservedShares + input.ShareCount
+	if seatErr != nil {
+		return nil, translateCafeSeatCreateError(seatErr)
+	}
+	if _, err = tx.CafeRoundMembership.UpdateOneID(membership.ID).AddReservedShares(input.ShareCount).SetUpdatedAt(s.now()).Save(txCtx); err != nil {
+		return nil, err
+	}
+	status := round.Status
+	reserved := round.ReservedShares + input.ShareCount
 	update := tx.GroupBuyRound.UpdateOneID(round.ID).AddReservedShares(input.ShareCount).AddReservedSeats(input.ShareCount).SetUpdatedAt(s.now())
-	if status == CafeRoundStatusOpen { status = CafeRoundStatusReserving; update.SetStatus(CafeRoundStatusReserving) }
-	if round.PaidShares+reserved >= round.TotalShares { status = CafeRoundStatusAwaitingPayment; update.SetStatus(CafeRoundStatusAwaitingPayment) }
-	round, err = update.Save(txCtx); if err != nil { return nil, err }
+	if status == CafeRoundStatusOpen {
+		status = CafeRoundStatusReserving
+		update.SetStatus(CafeRoundStatusReserving)
+	}
+	if round.PaidShares+reserved >= round.TotalShares {
+		status = CafeRoundStatusAwaitingPayment
+		update.SetStatus(CafeRoundStatusAwaitingPayment)
+	}
+	round, err = update.Save(txCtx)
+	if err != nil {
+		return nil, err
+	}
 	s.groupBuySvc.createEventTx(txCtx, tx.Client(), &groupBuyEventInput{PlanID: &plan.ID, RoundID: &round.ID, SeatID: &seat.ID, UserID: &input.UserID, EventType: groupBuyEventSharesLocked, Message: "用户预约像素网吧份额", Metadata: map[string]any{"share_count": input.ShareCount, "reservation": true}})
-	if err := tx.Commit(); err != nil { return nil, err }
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	if s.paymentSvc != nil && s.paymentSvc.systemTicketSvc != nil {
 		members, listErr := s.entClient.CafeRoundMembership.Query().Where(caferoundmembership.RoundIDEQ(round.ID)).All(ctx)
 		if listErr == nil {
@@ -354,7 +416,9 @@ func (s *CafeRoomOrderService) lockSeatAndCreateOrder(ctx context.Context, req C
 			groupbuyseat.ShareCountEQ(shareCount),
 		)).Only(txCtx)
 		if err != nil {
-			if dbent.IsNotFound(err) { return nil, nil, ErrCafeOrderUnavailable }
+			if dbent.IsNotFound(err) {
+				return nil, nil, ErrCafeOrderUnavailable
+			}
 			return nil, nil, fmt.Errorf("lock cafe reservation: %w", err)
 		}
 	} else if shareCount <= 0 || shareCount > round.TotalShares || round.PaidShares+round.ReservedShares+shareCount > round.TotalShares {
@@ -362,7 +426,7 @@ func (s *CafeRoomOrderService) lockSeatAndCreateOrder(ctx context.Context, req C
 	}
 	if reservationSeat == nil {
 		if err := s.checkConcurrentRoomCapTx(txCtx, tx, req.UserID, lockedRoom.ID); err != nil {
-		return nil, nil, err
+			return nil, nil, err
 		}
 	}
 	membershipQuery := tx.CafeRoundMembership.Query().Where(caferoundmembership.RoundIDEQ(round.ID), caferoundmembership.UserIDEQ(req.UserID))
@@ -454,29 +518,31 @@ func (s *CafeRoomOrderService) lockSeatAndCreateOrder(ctx context.Context, req C
 	seat := reservationSeat
 	if seat == nil {
 		seat, err = tx.GroupBuySeat.Create().
-		SetRoundID(round.ID).
-		SetPlanID(lockedPlan.ID).
-		SetUserID(req.UserID).
-		SetOrderID(order.ID).
-		SetStatus(GroupBuySeatStatusLocked).
-		SetMembershipID(membership.ID).
-		SetShareCount(shareCount).
-		SetPolicySnapshot(buildGroupBuyPolicySnapshot(lockedPlan, s.now())).
-		SetLockedUntil(expiresAt).
-		Save(txCtx)
+			SetRoundID(round.ID).
+			SetPlanID(lockedPlan.ID).
+			SetUserID(req.UserID).
+			SetOrderID(order.ID).
+			SetStatus(GroupBuySeatStatusLocked).
+			SetMembershipID(membership.ID).
+			SetShareCount(shareCount).
+			SetPolicySnapshot(buildGroupBuyPolicySnapshot(lockedPlan, s.now())).
+			SetLockedUntil(expiresAt).
+			Save(txCtx)
 		if err != nil {
 			return nil, nil, translateCafeSeatCreateError(err)
 		}
 	} else {
 		seat, err = tx.GroupBuySeat.UpdateOneID(seat.ID).SetOrderID(order.ID).SetLockedUntil(expiresAt).SetUpdatedAt(s.now()).Save(txCtx)
-		if err != nil { return nil, nil, fmt.Errorf("attach payment to cafe reservation: %w", err) }
+		if err != nil {
+			return nil, nil, fmt.Errorf("attach payment to cafe reservation: %w", err)
+		}
 	}
 	if reservationSeat == nil {
 		round, err = tx.GroupBuyRound.UpdateOneID(round.ID).
-		AddReservedShares(shareCount).
-		AddReservedSeats(shareCount).
-		SetUpdatedAt(s.now()).
-		Save(txCtx)
+			AddReservedShares(shareCount).
+			AddReservedSeats(shareCount).
+			SetUpdatedAt(s.now()).
+			Save(txCtx)
 		if err != nil {
 			return nil, nil, fmt.Errorf("reserve cafe room seat: %w", err)
 		}
@@ -492,7 +558,7 @@ func (s *CafeRoomOrderService) lockSeatAndCreateOrder(ctx context.Context, req C
 	})
 	if reservationSeat == nil {
 		if _, err := tx.CafeRoundMembership.UpdateOneID(membership.ID).AddReservedShares(shareCount).SetUpdatedAt(s.now()).Save(txCtx); err != nil {
-		return nil, nil, fmt.Errorf("reserve cafe membership shares: %w", err)
+			return nil, nil, fmt.Errorf("reserve cafe membership shares: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {

@@ -385,10 +385,10 @@ func TestPelicanMixedSelectorNonOpenAILeaseReleasedExactlyOnce(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name       string
-		cache      *pelicanLeaseCache
-		candidate  *Account
-		acquires   int
+		name      string
+		cache     *pelicanLeaseCache
+		candidate *Account
+		acquires  int
 	}{
 		{name: "busy slot", cache: &pelicanLeaseCache{}, candidate: account, acquires: 1},
 		{name: "ineligible account", cache: &pelicanLeaseCache{acquire: true}, candidate: func() *Account { copy := *account; copy.Schedulable = false; return &copy }(), acquires: 0},
@@ -442,6 +442,8 @@ func TestPelicanPlatformAccountTypeSupportMatrix(t *testing.T) {
 		{PlatformZhipu, AccountTypeOAuth, false},
 		{PlatformDeepseek, AccountTypeAPIKey, true},
 		{PlatformDeepseek, AccountTypeOAuth, false},
+		{PlatformMiniMax, AccountTypeAPIKey, true},
+		{PlatformMiniMax, AccountTypeOAuth, false},
 	} {
 		t.Run(tc.platform+"/"+tc.account, func(t *testing.T) {
 			if got := pelicanPlatformAccountTypeSupported(tc.platform, tc.account); got != tc.want {
@@ -496,6 +498,7 @@ func TestPelicanPlanModelsProvidesCNProviderDefaultsWithoutMapping(t *testing.T)
 		{PlatformKimi, "kimi-k2.6"},
 		{PlatformZhipu, "glm-5.3"},
 		{PlatformDeepseek, "deepseek-chat"},
+		{PlatformMiniMax, "MiniMax-M3"},
 	} {
 		t.Run(tc.platform, func(t *testing.T) {
 			group := &Group{ID: 12, Platform: tc.platform, Status: StatusActive}

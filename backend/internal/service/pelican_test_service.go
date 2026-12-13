@@ -40,21 +40,25 @@ const legacyPelicanPrompt = "请生成一个精致、完整、独立的中文海
 const PelicanTestSettingsKey = "pelican_test_settings"
 
 type PelicanTestSettings struct {
-	DisplayName string                    `json:"display_name"`
-	Prompt      string                    `json:"prompt"`
-	Enabled     bool                      `json:"enabled"`
-	Radar       *PelicanReferenceSettings `json:"radar,omitempty"`
-	GroupOrder  []int64                   `json:"group_order,omitempty"`
+	HomePublicEnabled  bool                      `json:"home_public_enabled"`
+	HomePublicGroupIDs []int64                   `json:"home_public_group_ids"`
+	DisplayName        string                    `json:"display_name"`
+	Prompt             string                    `json:"prompt"`
+	Enabled            bool                      `json:"enabled"`
+	Radar              *PelicanReferenceSettings `json:"radar,omitempty"`
+	GroupOrder         []int64                   `json:"group_order,omitempty"`
 }
 
 // PelicanTestSettingsUpdate keeps enabled presence-aware: an older client that
 // omits it must not accidentally turn the plaza off.
 type PelicanTestSettingsUpdate struct {
-	DisplayName string                    `json:"display_name"`
-	Prompt      string                    `json:"prompt"`
-	Enabled     *bool                     `json:"enabled"`
-	Radar       *PelicanReferenceSettings `json:"radar,omitempty"`
-	GroupOrder  *[]int64                  `json:"group_order,omitempty"`
+	HomePublicEnabled  *bool                     `json:"home_public_enabled"`
+	HomePublicGroupIDs *[]int64                  `json:"home_public_group_ids"`
+	DisplayName        string                    `json:"display_name"`
+	Prompt             string                    `json:"prompt"`
+	Enabled            *bool                     `json:"enabled"`
+	Radar              *PelicanReferenceSettings `json:"radar,omitempty"`
+	GroupOrder         *[]int64                  `json:"group_order,omitempty"`
 }
 
 type PelicanTestMetadata struct {
@@ -68,16 +72,17 @@ type pelicanPromptSnapshot struct {
 }
 
 var (
-	ErrPelicanConflict        = errors.New("pelican test is already running")
-	ErrPelicanNotFound        = errors.New("pelican test not found")
-	ErrPelicanInvalid         = errors.New("invalid pelican test request")
-	ErrPelicanPaused          = errors.New("pelican plan is paused after consecutive failures")
-	ErrPelicanQuota           = errors.New("pelican plan daily call limit reached")
-	ErrPelicanDisabled        = errors.New("pelican tests are disabled")
-	ErrPelicanUpstreamClosed  = errors.New("pelican upstream stream closed")
-	ErrPelicanUpstreamRequest = errors.New("pelican upstream request failed")
-	ErrPelicanUpstreamTimeout = errors.New("pelican upstream timeout")
-	ErrPelicanIncompleteHTML  = errors.New("pelican incomplete html")
+	ErrPelicanSettingsConflict = errors.New("pelican settings changed concurrently")
+	ErrPelicanConflict         = errors.New("pelican test is already running")
+	ErrPelicanNotFound         = errors.New("pelican test not found")
+	ErrPelicanInvalid          = errors.New("invalid pelican test request")
+	ErrPelicanPaused           = errors.New("pelican plan is paused after consecutive failures")
+	ErrPelicanQuota            = errors.New("pelican plan daily call limit reached")
+	ErrPelicanDisabled         = errors.New("pelican tests are disabled")
+	ErrPelicanUpstreamClosed   = errors.New("pelican upstream stream closed")
+	ErrPelicanUpstreamRequest  = errors.New("pelican upstream request failed")
+	ErrPelicanUpstreamTimeout  = errors.New("pelican upstream timeout")
+	ErrPelicanIncompleteHTML   = errors.New("pelican incomplete html")
 )
 
 type PelicanAuthorization struct {
@@ -85,6 +90,7 @@ type PelicanAuthorization struct {
 	Admin    bool
 }
 type PelicanPlan struct {
+	HomeVisible           bool       `json:"home_visible"`
 	PreferredAccountIDs   []int64    `json:"preferred_account_ids"`
 	TimeoutSeconds        int        `json:"timeout_seconds"`
 	ID                    int64      `json:"id"`
@@ -114,6 +120,7 @@ type PelicanPlan struct {
 	UpdatedAt             time.Time  `json:"updated_at"`
 }
 type PelicanPlanInput struct {
+	HomeVisible           *bool    `json:"home_visible"`
 	PreferredAccountIDs   []int64  `json:"preferred_account_ids"`
 	TimeoutSeconds        int      `json:"timeout_seconds"`
 	GroupID               int64    `json:"group_id"`
@@ -406,26 +413,28 @@ func (s pelicanMixedSelector) SelectPelicanAccount(ctx context.Context, groupID 
 }
 
 type PelicanTestService struct {
-	repo      PelicanTestRepository
-	accounts  AccountRepository
-	groups    GroupRepository
-	tester    PelicanTestExecutor
-	selector  PelicanAccountSelector
-	settings  SettingRepository
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
-	mu        sync.Mutex
-	rootCtx   context.Context
-	planGate  chan struct{}
-	started   bool
-	stopped   bool
-	stopOnce  sync.Once
-	done      chan struct{}
-	reference *pelicanReferenceCache
+	repo       PelicanTestRepository
+	accounts   AccountRepository
+	groups     GroupRepository
+	tester     PelicanTestExecutor
+	selector   PelicanAccountSelector
+	settings   SettingRepository
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
+	mu         sync.Mutex
+	rootCtx    context.Context
+	planGate   chan struct{}
+	started    bool
+	stopped    bool
+	stopOnce   sync.Once
+	done       chan struct{}
+	reference  *pelicanReferenceCache
+	homeWake   chan struct{}
+	settingsMu sync.Mutex
 }
 
 func NewPelicanTestService(r PelicanTestRepository, a AccountRepository, g GroupRepository, t PelicanTestExecutor) *PelicanTestService {
-	return &PelicanTestService{repo: r, accounts: a, groups: g, tester: t, planGate: make(chan struct{}, 4), done: make(chan struct{}), reference: newPelicanReferenceCache()}
+	return &PelicanTestService{repo: r, accounts: a, groups: g, tester: t, planGate: make(chan struct{}, 4), done: make(chan struct{}), reference: newPelicanReferenceCache(), homeWake: make(chan struct{}, 1)}
 }
 func (s *PelicanTestService) SetAccountSelector(selector PelicanAccountSelector) {
 	s.selector = selector
@@ -433,12 +442,22 @@ func (s *PelicanTestService) SetAccountSelector(selector PelicanAccountSelector)
 func (s *PelicanTestService) SetSettingsRepository(repo SettingRepository) { s.settings = repo }
 
 func defaultPelicanTestSettings() PelicanTestSettings {
-	return PelicanTestSettings{DisplayName: "鹈鹕测试", Prompt: PelicanPrompt, Enabled: true}
+	return PelicanTestSettings{DisplayName: "鹈鹕测试", Prompt: PelicanPrompt, Enabled: true, HomePublicGroupIDs: []int64{}}
 }
 
 func validatePelicanTestSettings(settings PelicanTestSettings) error {
 	if strings.TrimSpace(settings.DisplayName) == "" || utf8.RuneCountInString(settings.DisplayName) > 40 || strings.TrimSpace(settings.Prompt) == "" || utf8.RuneCountInString(settings.Prompt) > 20000 {
 		return ErrPelicanInvalid
+	}
+	if len(settings.HomePublicGroupIDs) > 5 {
+		return ErrPelicanInvalid
+	}
+	public := make(map[int64]bool, len(settings.HomePublicGroupIDs))
+	for _, id := range settings.HomePublicGroupIDs {
+		if id <= 0 || public[id] {
+			return ErrPelicanInvalid
+		}
+		public[id] = true
 	}
 	if len(settings.GroupOrder) > 1000 {
 		return ErrPelicanInvalid
@@ -465,6 +484,12 @@ func (s *PelicanTestService) GetSettings(ctx context.Context) (PelicanTestSettin
 	if err != nil {
 		return PelicanTestSettings{}, fmt.Errorf("get pelican test settings: %w", err)
 	}
+	return decodePelicanSettings(raw)
+}
+
+func decodePelicanSettings(raw string) (PelicanTestSettings, error) {
+	defaults := defaultPelicanTestSettings()
+	var err error
 	// Seed defaults before decoding so legacy JSON with no enabled property is
 	// compatible and resolves to enabled=true.
 	settings := defaults
@@ -488,9 +513,25 @@ func (s *PelicanTestService) GetSettings(ctx context.Context) (PelicanTestSettin
 }
 
 func (s *PelicanTestService) UpdateSettings(ctx context.Context, input PelicanTestSettingsUpdate) (PelicanTestSettings, error) {
-	settings, err := s.GetSettings(ctx)
-	if err != nil {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	if s.settings == nil {
+		return PelicanTestSettings{}, errors.New("pelican settings repository unavailable")
+	}
+	previous, err := s.settings.GetValue(ctx, PelicanTestSettingsKey)
+	missing := errors.Is(err, ErrSettingNotFound)
+	settings := defaultPelicanTestSettings()
+	if !missing && err == nil {
+		settings, err = decodePelicanSettings(previous)
+	}
+	if !missing && err != nil {
 		return PelicanTestSettings{}, err
+	}
+	if input.HomePublicEnabled != nil {
+		settings.HomePublicEnabled = *input.HomePublicEnabled
+	}
+	if input.HomePublicGroupIDs != nil {
+		settings.HomePublicGroupIDs = append([]int64{}, (*input.HomePublicGroupIDs)...)
 	}
 	settings.DisplayName = strings.TrimSpace(input.DisplayName)
 	settings.Prompt = input.Prompt
@@ -509,16 +550,39 @@ func (s *PelicanTestService) UpdateSettings(ctx context.Context, input PelicanTe
 	if err := validatePelicanTestSettings(settings); err != nil {
 		return PelicanTestSettings{}, err
 	}
-	if s.settings == nil {
-		return PelicanTestSettings{}, errors.New("pelican settings repository unavailable")
+	if (input.HomePublicGroupIDs != nil || (input.HomePublicEnabled != nil && *input.HomePublicEnabled)) && len(settings.HomePublicGroupIDs) > 0 {
+		if s.repo == nil {
+			return PelicanTestSettings{}, ErrPelicanInvalid
+		}
+		plans, err := s.repo.ListPlans(ctx)
+		if err != nil {
+			return PelicanTestSettings{}, err
+		}
+		available := make(map[int64]bool, len(plans))
+		for _, plan := range plans {
+			available[plan.GroupID] = true
+		}
+		for _, id := range settings.HomePublicGroupIDs {
+			if !available[id] {
+				return PelicanTestSettings{}, ErrPelicanInvalid
+			}
+		}
 	}
 	raw, err := json.Marshal(settings)
 	if err != nil {
 		return PelicanTestSettings{}, fmt.Errorf("encode pelican test settings: %w", err)
 	}
-	if err := s.settings.Set(ctx, PelicanTestSettingsKey, string(raw)); err != nil {
+	if writer, ok := s.repo.(interface {
+		CompareAndSetPelicanSettings(context.Context, string, bool, string) error
+	}); ok {
+		err = writer.CompareAndSetPelicanSettings(ctx, previous, missing, string(raw))
+	} else {
+		err = s.settings.Set(ctx, PelicanTestSettingsKey, string(raw))
+	}
+	if err != nil {
 		return PelicanTestSettings{}, fmt.Errorf("save pelican test settings: %w", err)
 	}
+	s.notifyHomeWorker()
 	return settings, nil
 }
 
@@ -768,7 +832,7 @@ func pelicanPlatformAccountTypeSupported(platform, accountType string) bool {
 		return accountType == AccountTypeOAuth
 	case PlatformAntigravity:
 		return accountType == AccountTypeAPIKey || accountType == AccountTypeOAuth
-	case PlatformKimi, PlatformZhipu, PlatformDeepseek:
+	case PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax:
 		return accountType == AccountTypeAPIKey
 	default:
 		return false
@@ -777,7 +841,7 @@ func pelicanPlatformAccountTypeSupported(platform, accountType string) bool {
 
 func pelicanPlatformSupported(platform string) bool {
 	switch strings.ToLower(strings.TrimSpace(platform)) {
-	case PlatformOpenAI, PlatformAnthropic, PlatformGemini, PlatformGrok, PlatformAntigravity, PlatformKimi, PlatformZhipu, PlatformDeepseek:
+	case PlatformOpenAI, PlatformAnthropic, PlatformGemini, PlatformGrok, PlatformAntigravity, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax:
 		return true
 	default:
 		return false
@@ -811,6 +875,8 @@ func pelicanDefaultModelIDs(platform string) []string {
 		return []string{"glm-5.3", "glm-5.2", "glm-4.7", "glm-4.5-air"}
 	case PlatformDeepseek:
 		return []string{"deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro", "deepseek-v4-flash"}
+	case PlatformMiniMax:
+		return MiniMaxDefaultModels()
 	default:
 		return nil
 	}
@@ -1264,6 +1330,8 @@ func (s *PelicanTestService) save(c context.Context, p *PelicanPlan, id int64, x
 	defer cancel()
 	if err := s.repo.SaveResult(ctx, &r, p.MaxResults, p.RunGeneration); err != nil {
 		log.Printf("pelican plan %d account %d: result save failed", p.ID, id)
+	} else if r.Status == "success" && p.HomeVisible {
+		s.notifyHomeWorker()
 	}
 }
 
@@ -1288,6 +1356,7 @@ func (s *PelicanTestService) Start(c context.Context) {
 	s.cancel = cancel
 	s.started = true
 	s.rootCtx = ctx
+	s.startHomeWorker(ctx)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()

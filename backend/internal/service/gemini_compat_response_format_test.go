@@ -2,11 +2,11 @@ package service
 
 import (
 	"bytes"
-	"net/http/httptest"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -169,5 +169,15 @@ func TestGeminiForwardAsChatCompletions_CodeAssistKeepsResponseSchemaBytes(t *te
 	require.Equal(t, `{"reasoning":"r","answer":"a"}`, gjson.Get(recorder.Body.String(), "choices.0.message.content").String())
 }
 
-func newAntigravityCompatContext(method,path string,body []byte)(*gin.Context,*httptest.ResponseRecorder){w:=httptest.NewRecorder(); c,_:=gin.CreateTestContext(w); c.Request=httptest.NewRequest(method,path,bytes.NewReader(body));return c,w}
-func optionalStringValue(v *string) string { if v == nil { return "" }; return *v }
+func newAntigravityCompatContext(method, path string, body []byte) (*gin.Context, *httptest.ResponseRecorder) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(method, path, bytes.NewReader(body))
+	return c, w
+}
+func optionalStringValue(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}

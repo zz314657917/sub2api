@@ -408,6 +408,24 @@ describe('PelicanTestsView', () => {
     } finally { wrapper.unmount() }
   })
 
+  it('controls homepage publication globally without granting access to a whole group', async () => {
+    api.saveSettings.mockImplementation(async input => ({ ...input }))
+    const w = await view()
+    try {
+      await w.findAll('.admin-toggle')[0]!.trigger('click'); await flushPromises()
+      const picker = w.get('.home-publication')
+      expect(picker.find('select').exists()).toBe(false)
+      const toggle = picker.get('input')
+      expect(toggle.element.checked).toBe(false)
+      const save = w.findAll('button').find(b => b.text() === '保存设置')!
+      for (const value of [true, false]) {
+        await toggle.setValue(value)
+        await save.trigger('click'); await flushPromises()
+        expect(api.saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({ home_public_enabled: value, home_public_group_ids: [] }))
+      }
+    } finally { w.unmount() }
+  })
+
   it('preserves unavailable priorities and ignores a late admin group directory after role change', async () => {
     let finish!: (value: unknown) => void
     api.groups.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))

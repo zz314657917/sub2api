@@ -3756,10 +3756,13 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 
 		parts := make([]any, 0)
 		type toolResultTail struct {
-			position int
-			parts    []any
+			position         int
+			parts            []any
+			legacyPDFResult  map[string]any
+			legacyPDFContent any
 		}
 		var toolTails []toolResultTail
+		toolResultCount := 0
 		lastToolResponse := -1
 		hasToolPDF := false
 		droppedThinking := false
@@ -3838,9 +3841,15 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 						response["parts"] = responseParts
 					}
 					parts = append(parts, map[string]any{"functionResponse": response})
+					toolResultCount++
 					lastToolResponse = len(parts)
 					if len(attachments) > 0 {
-						toolTails = append(toolTails, toolResultTail{position: lastToolResponse, parts: attachments})
+						tail := toolResultTail{position: lastToolResponse, parts: attachments}
+						if !multimodalToolResults && hasPDF {
+							tail.legacyPDFResult = result
+							tail.legacyPDFContent = bm["content"]
+						}
+						toolTails = append(toolTails, tail)
 					}
 
 				case "image":
@@ -3879,7 +3888,21 @@ func convertClaudeMessagesToGeminiContents(messages any, toolUseIDToName map[str
 					position = lastToolResponse
 				}
 				withTails = append(withTails, parts[start:position]...)
-				withTails = append(withTails, tail.parts...)
+				if toolResultCount > 1 && tail.legacyPDFResult != nil {
+					// PDF media must stay at turn level, but text must remain attributable
+					// to this result when several responses share the same media tail.
+					if text := extractClaudeContentText(tail.legacyPDFContent); text != "" {
+						tail.legacyPDFResult["content"] = text
+					}
+					for _, part := range tail.parts {
+						pm, _ := part.(map[string]any)
+						if _, isText := pm["text"]; !isText {
+							withTails = append(withTails, part)
+						}
+					}
+				} else {
+					withTails = append(withTails, tail.parts...)
+				}
 				start = position
 			}
 			parts = append(withTails, parts[start:]...)

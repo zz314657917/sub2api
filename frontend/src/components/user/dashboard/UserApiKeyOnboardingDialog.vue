@@ -30,7 +30,7 @@
         <article>
           <h4><span class="tool-mark desktop-mark" aria-hidden="true"><Icon name="sparkles" size="md" /></span>{{ t('dashboard.onboarding.luoyeName') }}</h4>
           <div class="download-actions">
-            <a href="/downloads/luoyeai-windows-x64.exe" download="LuoyeAI-0.9.1-Windows-x64-Setup.exe" class="btn btn-primary"><Icon name="download" size="sm" />{{ t('dashboard.onboarding.downloadDesktop') }}</a>
+            <a href="/downloads/luoyeai-windows-x64.exe" download="LuoyeAI-0.9.1-Windows-x64-Setup.exe" class="btn btn-primary desktop-download"><Icon name="download" size="sm" />{{ t('dashboard.onboarding.downloadDesktop') }}</a>
           </div>
           <p>{{ t('dashboard.guide.connectHint') }}</p>
         </article>
@@ -165,6 +165,28 @@ article .btn { align-self: start; justify-self: start; }
 .benefit { margin-top: 1rem; }
 .setup-footer { width: 100%; justify-content: space-between; }
 .setup-footer button:hover { text-decoration: underline; }
+
+/* BaseDialog teleports to body, outside the console shell's palette. */
+.dark .step-title span,
+.dark .key-row code {
+  background: var(--console-control-surface-soft, #292621);
+  color: var(--console-control-text, #f3efe7);
+}
+.dark .key-row,
+.dark article { border-color: var(--console-control-border, #51493f); }
+.dark article p,
+.dark article small,
+.dark .benefit,
+.dark .setup-footer { color: var(--console-control-muted, #b9b3a8); }
+.dark .helper-mark { color: #a8d2ea; background: #283a46; }
+.dark .desktop-mark { color: #a9d8bb; background: #283d34; }
+.dark .desktop-download {
+  background: var(--console-control-accent, #e3a58c);
+  border-color: var(--console-control-accent, #e3a58c);
+  color: #141413;
+}
+.dark .desktop-download:hover { filter: brightness(1.08); }
+
 @media (max-width: 639px) {
   .tool-grid { grid-template-columns: minmax(0, 1fr); }
   article { grid-template-rows: auto; grid-row: auto; gap: .6rem; }

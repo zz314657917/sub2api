@@ -70,6 +70,22 @@ func (h *CafeHandler) Overview(c *gin.Context) {
 	response.Success(c, overview)
 }
 
+func (h *CafeHandler) AvailabilityBadge(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	hasAvailableRoom, err := h.service.HasAvailableRoom(c.Request.Context(), subject.UserID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, struct {
+		HasAvailableRoom bool `json:"has_available_room"`
+	}{HasAvailableRoom: hasAvailableRoom})
+}
+
 func (h *CafeHandler) LobbyActivity(c *gin.Context) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok {

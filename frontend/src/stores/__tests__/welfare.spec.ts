@@ -65,6 +65,25 @@ describe('useWelfareStore', () => {
     vi.mocked(welfareAPI.getWelfareOverview).mockReset()
   })
 
+  it('shows the draw badge only for an eligible user who has not entered the open round', () => {
+    const store = useWelfareStore()
+    const round = { id: 1, minimum_net_recharge: 100, capacity: 20, joined_count: 0, winner_count: 5, reward_amount: 10, opened_at: '2026-12-01' }
+    const draw = { round, net_recharge: 100, eligible: true, participation_count: 0, win_count: 0, recent_winners: [], my_wins: [], history: [] }
+    store.setOverview(baseOverview({ recharge_draw: draw }))
+    expect(store.canJoinDraw).toBe(true)
+    for (const overview of [
+      baseOverview(),
+      baseOverview({ enabled: false, recharge_draw: draw }),
+      baseOverview({ recharge_draw: { ...draw, round: undefined } }),
+      baseOverview({ recharge_draw: { ...draw, eligible: false } }),
+      baseOverview({ recharge_draw: { ...draw, round: { ...round, settled_at: '2026-12-02' } } }),
+      baseOverview({ recharge_draw: { ...draw, entry: { round_id: 1, minimum_net_recharge: 100, joined_at: '2026-12-01', reward_amount: 0 } } }),
+    ]) {
+      store.setOverview(overview)
+      expect(store.canJoinDraw).toBe(false)
+    }
+  })
+
   it('marks daily checkin as claimable', () => {
     const store = useWelfareStore()
     store.setOverview(baseOverview({

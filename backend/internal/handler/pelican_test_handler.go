@@ -38,6 +38,8 @@ func pelicanError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, service.ErrPelicanNotFound):
 		response.NotFound(c, "Test result or plan not found")
+	case errors.Is(err, service.ErrPelicanSettingsConflict):
+		response.Error(c, http.StatusConflict, "Settings changed; reload before saving")
 	case errors.Is(err, service.ErrPelicanConflict):
 		response.Error(c, http.StatusConflict, "Test plan is already running")
 	case errors.Is(err, service.ErrPelicanInvalid):

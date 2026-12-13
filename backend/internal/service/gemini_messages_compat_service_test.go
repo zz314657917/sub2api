@@ -141,6 +141,52 @@ func TestConvertClaudeMessagesToGeminiGenerateContent_ToolResultPDF(t *testing.T
 				require.JSONEq(t, `{"role":"user","parts":[{"functionResponse":{"name":"Read","response":{"content":"[document attached below]"}}},{"functionResponse":{"name":"Lookup","response":{"content":"found"}}}]}`, string(turns[1]))
 				require.JSONEq(t, `{"role":"user","parts":[`+pdfPart+`,{"text":"continue"}]}`, string(turns[2]))
 			})
+			t.Run("parallel_pdf_explanations_stay_with_their_tool", func(t *testing.T) {
+				const otherPDF = `{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0xLjUK"}}`
+				const otherPDFPart = `{"inlineData":{"mimeType":"application/pdf","data":"JVBERi0xLjUK"}}`
+				results := `{"type":"tool_result","tool_use_id":"pdf-id","content":[` + pdf + `,{"type":"text","text":"first PDF note"},` + png + `]},` +
+					`{"type":"tool_result","tool_use_id":"lookup-id","is_error":true,"content":[{"type":"text","text":"found: "},` + otherPDF + `,{"type":"text","text":"second PDF note"},{"type":"text","text":"; done"}]},` +
+					`{"type":"text","text":"continue"}`
+				readResponse := `{"functionResponse":{"name":"Read","response":{"content":"first PDF note"}}}`
+				tail := pdfPart + `,` + pngPart + `,` + otherPDFPart + `,{"text":"continue"}`
+				if model != "gemini-2.5-flash" {
+					readResponse = `{"functionResponse":{"name":"Read","response":{"content":"first PDF note"},"parts":[` + pngPart + `]}}`
+					tail = pdfPart + `,` + otherPDFPart + `,{"text":"continue"}`
+				}
+				responses := readResponse + `,{"functionResponse":{"name":"Lookup","response":{"content":"found: second PDF note; done","is_error":true}}}`
+
+				// Responses stay in source order even when the calls were in a different order.
+				turns := convert(t, lookup+`,`+read, results, "")
+				require.Len(t, turns, 3)
+				require.JSONEq(t, `{"role":"user","parts":[`+responses+`]}`, string(turns[1]))
+				require.JSONEq(t, `{"role":"user","parts":[`+tail+`]}`, string(turns[2]))
+
+				turns = convert(t, lookup+`,`+read, results, `,{"role":"assistant","content":"Done"}`)
+				require.Len(t, turns, 3)
+				require.JSONEq(t, `{"role":"user","parts":[`+responses+`,`+tail+`]}`, string(turns[1]))
+
+				// Two calls to the same tool still have distinct results and explanations.
+				sameName := strings.Replace(lookup, `"name":"Lookup"`, `"name":"Read"`, 1)
+				turns = convert(t, sameName+`,`+read, results, "")
+				require.Len(t, turns, 3)
+				want := strings.Replace(responses, `"name":"Lookup"`, `"name":"Read"`, 1)
+				require.JSONEq(t, `{"role":"user","parts":[`+want+`]}`, string(turns[1]))
+				require.JSONEq(t, `{"role":"user","parts":[`+tail+`]}`, string(turns[2]))
+			})
+			t.Run("parallel_non_pdf_tail_keeps_existing_shape", func(t *testing.T) {
+				results := `{"type":"tool_result","tool_use_id":"pdf-id","content":[` + pdf + `,{"type":"text","text":"PDF note"}]},` +
+					`{"type":"tool_result","tool_use_id":"lookup-id","content":[` + png + `,{"type":"text","text":"image note"}]}`
+				turns := convert(t, read+`,`+lookup, results, "")
+				require.Len(t, turns, 3)
+				lookupResponse := `{"functionResponse":{"name":"Lookup","response":{"content":"[image attached below]"}}}`
+				tail := pdfPart + `,` + pngPart + `,{"text":"image note"}`
+				if model != "gemini-2.5-flash" {
+					lookupResponse = `{"functionResponse":{"name":"Lookup","response":{"content":"image note"},"parts":[` + pngPart + `]}}`
+					tail = pdfPart
+				}
+				require.JSONEq(t, `{"role":"user","parts":[{"functionResponse":{"name":"Read","response":{"content":"PDF note"}}},`+lookupResponse+`]}`, string(turns[1]))
+				require.JSONEq(t, `{"role":"user","parts":[`+tail+`]}`, string(turns[2]))
+			})
 			t.Run("unsupported_documents_keep_existing_behavior", func(t *testing.T) {
 				turns := convert(t, read, `{"type":"tool_result","tool_use_id":"pdf-id","content":[
 					{"type":"document","source":{"type":"url","media_type":"application/pdf","url":"https://example.test/a.pdf"}},

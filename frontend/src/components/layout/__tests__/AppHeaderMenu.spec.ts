@@ -50,12 +50,12 @@ function setup() {
   })
 }
 describe('console header shortcuts and account panel', () => {
-  it('exposes tutorial, models and support directly without opening a menu', async () => {
+  it('exposes tutorial and support directly without duplicating the sidebar model link', async () => {
     const onSupport = vi.fn()
     window.addEventListener('sub2api:open-support-popup', onSupport)
     const wrapper = setup()
     expect(wrapper.get('.console-header-shortcuts a[href="/tutorial"]').text()).toContain('home.navTutorial')
-    expect(wrapper.get('.console-header-shortcuts a[href="/models"]').text()).toContain('home.navModels')
+    expect(wrapper.find('.console-header-shortcuts a[href="/models"]').exists()).toBe(false)
     await wrapper.get('.console-header-shortcuts button[aria-label="common.contactSupport"]').trigger('click')
     expect(onSupport).toHaveBeenCalledOnce()
     expect(wrapper.find('[aria-controls="console-help-panel"]').exists()).toBe(false)

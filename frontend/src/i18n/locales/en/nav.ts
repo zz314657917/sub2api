@@ -14,6 +14,7 @@ export default {
     leaderboard: 'Leaderboard',
     welfare: 'Welfare',
     claimQuota: 'Claim',
+    drawAvailable: 'Enter draw',
     claimInvoice: 'Invoice',
     creationCenter: 'Creation Center',
     chatCreator: 'AI Chat',

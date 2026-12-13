@@ -14,6 +14,22 @@ const openCreate = async (wrapper: ReturnType<typeof mount>) => wrapper.findAll(
 describe('PelicanPlansPanel', () => {
   beforeEach(() => models.mockReset())
   afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()) })
+  it('loads homepage consent per plan and clears it for new plans and group changes', async () => {
+    models.mockResolvedValue(['gpt-test'])
+    const wrapper = mountPanel()
+    await wrapper.setProps({ plans: [{ ...plan, home_visible: true }], openEditorOnLoad: true })
+    await flushPromises()
+    const toggle = () => wrapper.get<HTMLInputElement>('input[aria-label="首页显示"]')
+    expect(toggle().element.checked).toBe(true)
+    await toggle().setValue(false)
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')?.[0]).toEqual([7, expect.objectContaining({ home_visible: false })])
+    await toggle().setValue(true)
+    await wrapper.get('select[aria-label="分组"]').setValue('4')
+    expect(toggle().element.checked).toBe(false)
+    await wrapper.get('select[aria-label="当前计划"]').setValue('')
+    expect(toggle().element.checked).toBe(false)
+  })
   it('opens the loaded plan directly and switches plans within the same editor', async () => {
     models.mockResolvedValue(['gpt-test'])
     const wrapper = mountPanel()

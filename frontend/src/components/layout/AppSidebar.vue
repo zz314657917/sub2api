@@ -132,6 +132,7 @@
               </span>
               <span class="sidebar-label sidebar-label-flex" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">
                 <span class="min-w-0 truncate">{{ item.label }}</span>
+                <span v-if="item.path === '/welfare' && welfareStore.canJoinDraw" class="sidebar-claim-badge">{{ t('nav.drawAvailable') }}</span>
                 <span v-if="showWelfareClaimBadge(item)" class="sidebar-claim-badge">{{ t('nav.claimQuota') }}</span>
                 <span v-if="showInvoiceClaimBadge(item)" class="sidebar-claim-badge sidebar-invoice-claim-badge">{{ t('nav.claimInvoice') }}</span>
                 <span v-if="showCafeAvailableBadge(item)" class="sidebar-unread-badge sidebar-cafe-available-badge">可拼</span>
@@ -195,6 +196,7 @@
                   </span>
                   <span class="sidebar-label-flex min-w-0 flex-1">
                     <span class="min-w-0 truncate">{{ child.label }}</span>
+                    <span v-if="child.path === '/welfare' && welfareStore.canJoinDraw" class="sidebar-claim-badge">{{ t('nav.drawAvailable') }}</span>
                     <span v-if="showWelfareClaimBadge(child)" class="sidebar-claim-badge">{{ t('nav.claimQuota') }}</span>
                     <span v-if="showInvoiceClaimBadge(child)" class="sidebar-claim-badge sidebar-invoice-claim-badge">{{ t('nav.claimInvoice') }}</span>
                     <span v-if="showCafeAvailableBadge(child)" class="sidebar-unread-badge sidebar-cafe-available-badge">可拼</span>
@@ -220,6 +222,7 @@
               </span>
               <span class="sidebar-label sidebar-label-flex" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">
                 <span class="min-w-0 truncate">{{ item.label }}</span>
+                <span v-if="item.path === '/welfare' && welfareStore.canJoinDraw" class="sidebar-claim-badge">{{ t('nav.drawAvailable') }}</span>
                 <span v-if="showWelfareClaimBadge(item)" class="sidebar-claim-badge">{{ t('nav.claimQuota') }}</span>
                 <span v-if="showInvoiceClaimBadge(item)" class="sidebar-claim-badge sidebar-invoice-claim-badge">{{ t('nav.claimInvoice') }}</span>
                 <span v-if="showCafeAvailableBadge(item)" class="sidebar-unread-badge sidebar-cafe-available-badge">可拼</span>
@@ -282,6 +285,7 @@
                   </span>
                   <span class="sidebar-label-flex min-w-0 flex-1">
                     <span class="min-w-0 truncate">{{ child.label }}</span>
+                    <span v-if="child.path === '/welfare' && welfareStore.canJoinDraw" class="sidebar-claim-badge">{{ t('nav.drawAvailable') }}</span>
                     <span v-if="showWelfareClaimBadge(child)" class="sidebar-claim-badge">{{ t('nav.claimQuota') }}</span>
                     <span v-if="showInvoiceClaimBadge(child)" class="sidebar-claim-badge sidebar-invoice-claim-badge">{{ t('nav.claimInvoice') }}</span>
                     <span v-if="showCafeAvailableBadge(child)" class="sidebar-unread-badge sidebar-cafe-available-badge">可拼</span>
@@ -307,6 +311,7 @@
               </span>
               <span class="sidebar-label sidebar-label-flex" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">
                 <span class="min-w-0 truncate">{{ item.label }}</span>
+                <span v-if="item.path === '/welfare' && welfareStore.canJoinDraw" class="sidebar-claim-badge">{{ t('nav.drawAvailable') }}</span>
                 <span v-if="showWelfareClaimBadge(item)" class="sidebar-claim-badge">{{ t('nav.claimQuota') }}</span>
                 <span v-if="showInvoiceClaimBadge(item)" class="sidebar-claim-badge sidebar-invoice-claim-badge">{{ t('nav.claimInvoice') }}</span>
                 <span v-if="showCafeAvailableBadge(item)" class="sidebar-unread-badge sidebar-cafe-available-badge">可拼</span>
@@ -364,7 +369,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore, usePelicanMetadataStore, useWelfareStore } from '@/stores'
@@ -520,16 +525,14 @@ const welfareClaimBadgeVisible = computed(() => welfareStore.hasClaimableReward)
 const ticketUnreadTotal = ref(0)
 const adminTicketUnreadTotal = ref(0)
 const invoiceClaimTotal = ref(0)
-const cafeAvailableRoomTotal = ref(0)
+const cafeHasAvailableRoom = ref(false)
 const ticketUnreadBadgeLabel = computed(() => (ticketUnreadTotal.value > 99 ? '99+' : String(ticketUnreadTotal.value)))
 const adminTicketAttentionBadgeLabel = computed(() => (adminTicketUnreadTotal.value > 99 ? '99+' : String(adminTicketUnreadTotal.value)))
 const flagOpsMonitoring = () => adminSettingsStore.opsMonitoringEnabled
 const flagAdminPayment = () => adminSettingsStore.paymentEnabled
 const flagGroupBuyUser = () => flagPayment() !== false && flagGroupBuy() !== false
 const flagGroupBuyOrPixelCafe = () => pixelCafeEnabled.value ? flagPixelCafe() : flagGroupBuyUser()
-const WELFARE_BADGE_REFRESH_MS = 60_000
-const TICKET_UNREAD_BADGE_REFRESH_MS = 60_000
-const CAFE_AVAILABLE_BADGE_REFRESH_MS = 60_000
+const SIDEBAR_BADGE_REFRESH_MS = 60_000
 const SIDEBAR_TOUR_TARGET_EVENT = 'sub2api:sidebar-tour-target'
 const TICKET_UNREAD_BADGE_REFRESH_EVENT = 'sub2api:ticket-unread-updated'
 const sidebarTourTargetGroups: Record<string, string[]> = {
@@ -868,7 +871,7 @@ function showTicketUnreadBadge(item: NavItem): boolean {
 }
 
 function showCafeAvailableBadge(item: NavItem): boolean {
-  return item.path === '/group-buy' && cafeAvailableRoomTotal.value > 0
+  return item.path === '/group-buy' && cafeHasAvailableRoom.value
 }
 
 function showInvoiceClaimBadge(item: NavItem): boolean {
@@ -903,132 +906,105 @@ function canRefreshWelfareBadge(): boolean {
   return authStore.isAuthenticated && flagWelfare() && !authStore.isSimpleMode
 }
 
-function refreshWelfareBadge(force = false): void {
-  if (!canRefreshWelfareBadge()) {
-    welfareStore.reset()
-    return
-  }
-  void welfareStore.fetchOverview(force)
-}
-
-let welfareBadgeRefreshTimer: ReturnType<typeof setInterval> | null = null
-let ticketUnreadBadgeRefreshTimer: ReturnType<typeof setInterval> | null = null
-let cafeAvailableBadgeRefreshTimer: ReturnType<typeof setInterval> | null = null
-
-function startWelfareBadgeRefreshTimer(): void {
-  if (welfareBadgeRefreshTimer) return
-  welfareBadgeRefreshTimer = setInterval(() => {
-    refreshWelfareBadge(true)
-  }, WELFARE_BADGE_REFRESH_MS)
-}
-
-function stopWelfareBadgeRefreshTimer(): void {
-  if (!welfareBadgeRefreshTimer) return
-  clearInterval(welfareBadgeRefreshTimer)
-  welfareBadgeRefreshTimer = null
-}
-
-function handleWelfareBadgeVisibilityChange(): void {
-  if (document.visibilityState === 'visible') {
-    refreshWelfareBadge(true)
-    void refreshTicketUnreadBadge()
-    void refreshCafeAvailableBadge()
-  }
-}
-
 function canRefreshTicketUnreadBadge(): boolean {
   return authStore.isAuthenticated && !authStore.isAdmin && !authStore.isSimpleMode
 }
 
 function canRefreshCafeAvailableBadge(): boolean {
-  return authStore.isAuthenticated && !authStore.isAdmin && !authStore.isSimpleMode && pixelCafeEnabled.value && flagPixelCafe() !== false
-}
-
-async function refreshCafeAvailableBadge(): Promise<void> {
-  if (!canRefreshCafeAvailableBadge()) {
-    cafeAvailableRoomTotal.value = 0
-    return
-  }
-  try {
-    const response = await cafeAPI.overview({ room_limit: 100 })
-    cafeAvailableRoomTotal.value = response.data.rooms.filter((room) => room.purchase_state === 'available' || room.purchase_state === 'reserved').length
-  } catch {
-    cafeAvailableRoomTotal.value = 0
-  }
-}
-
-async function refreshInvoiceClaimBadge(): Promise<void> {
-  if (!canRefreshTicketUnreadBadge()) {
-    invoiceClaimTotal.value = 0
-    return
-  }
-  try {
-    const response = await paymentAPI.getInvoiceClaimSummary()
-    invoiceClaimTotal.value = Math.max(0, Number(response.data.claimable_count) || 0)
-  } catch {
-    invoiceClaimTotal.value = 0
-  }
+  return canRefreshTicketUnreadBadge() && pixelCafeEnabled.value && flagPixelCafe() !== false
 }
 
 function canRefreshAdminTicketAttentionBadge(): boolean {
   return authStore.isAuthenticated && authStore.isAdmin && !authStore.isSimpleMode
 }
 
-async function refreshTicketUnreadBadge(): Promise<void> {
-  if (canRefreshTicketUnreadBadge()) {
-    try {
-      const summary = await ticketsAPI.unreadSummary()
-      ticketUnreadTotal.value = Math.max(0, Number(summary.total_unread) || 0)
-    } catch {
-      ticketUnreadTotal.value = 0
-    }
-  } else {
-    ticketUnreadTotal.value = 0
-  }
-  await refreshInvoiceClaimBadge()
-
-  if (canRefreshAdminTicketAttentionBadge()) {
-    try {
-      const response = await adminTicketsAPI.list({
-        page: 1,
-        page_size: 1,
-        unread_only: true,
-        sort_by: 'unread_first',
-        sort_order: 'desc',
-      })
-      adminTicketUnreadTotal.value = Math.max(0, Number(response.total) || 0)
-    } catch {
-      adminTicketUnreadTotal.value = 0
-    }
-  } else {
-    adminTicketUnreadTotal.value = 0
+function refreshWelfareBadge(force = false): void {
+  if (canRefreshWelfareBadge() && document.visibilityState === 'visible') {
+    // The shared store already coalesces requests and invalidates responses on reset.
+    void welfareStore.fetchOverview(force)
   }
 }
 
-function startTicketUnreadBadgeRefreshTimer(): void {
-  if (ticketUnreadBadgeRefreshTimer) return
-  ticketUnreadBadgeRefreshTimer = setInterval(() => {
-    void refreshTicketUnreadBadge()
-  }, TICKET_UNREAD_BADGE_REFRESH_MS)
+function sidebarBadge<T>(value: Ref<T>, empty: T, enabled: () => boolean, load: () => Promise<T>) {
+  let pending: Promise<T> | undefined
+
+  function reset() {
+    pending = undefined
+    value.value = empty
+  }
+
+  async function refresh() {
+    if (pending || !enabled() || document.visibilityState !== 'visible') return
+    const request = load()
+    pending = request
+    try {
+      const next = await request
+      if (pending === request) value.value = next
+    } catch {
+      if (pending === request) value.value = empty
+    } finally {
+      if (pending === request) pending = undefined
+    }
+  }
+
+  return { refresh, reset }
 }
 
-function stopTicketUnreadBadgeRefreshTimer(): void {
-  if (!ticketUnreadBadgeRefreshTimer) return
-  clearInterval(ticketUnreadBadgeRefreshTimer)
-  ticketUnreadBadgeRefreshTimer = null
+const cafeBadge = sidebarBadge(cafeHasAvailableRoom, false, canRefreshCafeAvailableBadge, async () => {
+  const { data } = await cafeAPI.availabilityBadge()
+  return data.has_available_room === true
+})
+const unreadBadge = sidebarBadge(ticketUnreadTotal, 0, canRefreshTicketUnreadBadge, async () => {
+  const summary = await ticketsAPI.unreadSummary()
+  return Math.max(0, Number(summary.total_unread) || 0)
+})
+const invoiceBadge = sidebarBadge(invoiceClaimTotal, 0, canRefreshTicketUnreadBadge, async () => {
+  const { data } = await paymentAPI.getInvoiceClaimSummary()
+  return Math.max(0, Number(data.claimable_count) || 0)
+})
+const adminBadge = sidebarBadge(adminTicketUnreadTotal, 0, canRefreshAdminTicketAttentionBadge, async () => {
+  const response = await adminTicketsAPI.list({
+    page: 1,
+    page_size: 1,
+    unread_only: true,
+    sort_by: 'unread_first',
+    sort_order: 'desc',
+  })
+  return Math.max(0, Number(response.total) || 0)
+})
+
+function refreshTicketUnreadBadge(): void {
+  void unreadBadge.refresh()
+  void invoiceBadge.refresh()
+  void adminBadge.refresh()
 }
 
-function startCafeAvailableBadgeRefreshTimer(): void {
-  if (cafeAvailableBadgeRefreshTimer) return
-  cafeAvailableBadgeRefreshTimer = setInterval(() => {
-    void refreshCafeAvailableBadge()
-  }, CAFE_AVAILABLE_BADGE_REFRESH_MS)
+function refreshSidebarBadges(): void {
+  refreshWelfareBadge(true)
+  refreshTicketUnreadBadge()
+  void cafeBadge.refresh()
 }
 
-function stopCafeAvailableBadgeRefreshTimer(): void {
-  if (!cafeAvailableBadgeRefreshTimer) return
-  clearInterval(cafeAvailableBadgeRefreshTimer)
-  cafeAvailableBadgeRefreshTimer = null
+let badgeRefreshTimer: ReturnType<typeof setInterval> | null = null
+
+function startBadgeRefreshTimer(): void {
+  if (badgeRefreshTimer !== null) return
+  badgeRefreshTimer = setInterval(refreshSidebarBadges, SIDEBAR_BADGE_REFRESH_MS)
+}
+
+function stopBadgeRefreshTimer(): void {
+  if (badgeRefreshTimer === null) return
+  clearInterval(badgeRefreshTimer)
+  badgeRefreshTimer = null
+}
+
+function handleBadgeVisibilityChange(): void {
+  if (document.visibilityState !== 'visible') {
+    stopBadgeRefreshTimer()
+  } else if (badgeRefreshTimer === null) {
+    startBadgeRefreshTimer()
+    refreshSidebarBadges()
+  }
 }
 
 function isActive(path: string, exact = false): boolean {
@@ -1102,31 +1078,24 @@ watch(
 )
 
 watch(
-  () => [authStore.isAuthenticated, flagWelfare(), authStore.isSimpleMode, route.path] as const,
-  ([authenticated, welfareEnabled, simpleMode]) => {
-    if (!authenticated || !welfareEnabled || simpleMode) {
-      refreshWelfareBadge()
-      return
+  [() => authStore.user?.id, () => authStore.isAuthenticated, () => authStore.isAdmin,
+    () => authStore.isSimpleMode, canRefreshWelfareBadge, canRefreshCafeAvailableBadge, () => route.path],
+  ([userID, authenticated, admin, simpleMode, welfareEnabled, cafeEnabled, path],
+    [oldUserID, oldAuthenticated, oldAdmin, oldSimpleMode, oldWelfareEnabled, oldCafeEnabled, oldPath]) => {
+    const initial = oldAuthenticated === undefined
+    const identityChanged = userID !== oldUserID || authenticated !== oldAuthenticated || admin !== oldAdmin || simpleMode !== oldSimpleMode
+    if (!welfareEnabled || (!initial && identityChanged)) welfareStore.reset()
+    if (identityChanged) {
+      unreadBadge.reset()
+      invoiceBadge.reset()
+      adminBadge.reset()
     }
-    refreshWelfareBadge()
+    if (identityChanged || !cafeEnabled) cafeBadge.reset()
+    if (identityChanged || path !== oldPath || welfareEnabled !== oldWelfareEnabled) refreshWelfareBadge()
+    if (identityChanged || path !== oldPath) refreshTicketUnreadBadge()
+    if (identityChanged || cafeEnabled !== oldCafeEnabled) void cafeBadge.refresh()
   },
   { immediate: true }
-)
-
-watch(
-  () => [authStore.isAuthenticated, authStore.isAdmin, authStore.isSimpleMode, route.path] as const,
-  () => {
-    void refreshTicketUnreadBadge()
-  },
-  { immediate: true }
-)
-
-watch(
-  () => [authStore.isAuthenticated, authStore.isAdmin, authStore.isSimpleMode, pixelCafeEnabled.value, flagPixelCafe()] as const,
-  () => {
-    void refreshCafeAvailableBadge()
-  },
-  { immediate: true },
 )
 
 watch([() => authStore.user?.id, () => authStore.isAuthenticated, () => authStore.isAdmin], (_identity, previousIdentity) => {
@@ -1139,19 +1108,19 @@ onMounted(() => {
   if (isAdmin.value) {
     adminSettingsStore.fetch()
   }
-  startWelfareBadgeRefreshTimer()
-  startTicketUnreadBadgeRefreshTimer()
-  startCafeAvailableBadgeRefreshTimer()
-  document.addEventListener('visibilitychange', handleWelfareBadgeVisibilityChange)
+  if (document.visibilityState === 'visible') startBadgeRefreshTimer()
+  document.addEventListener('visibilitychange', handleBadgeVisibilityChange)
   window.addEventListener(SIDEBAR_TOUR_TARGET_EVENT, handleSidebarTourTarget)
   window.addEventListener(TICKET_UNREAD_BADGE_REFRESH_EVENT, refreshTicketUnreadBadge)
 })
 
 onUnmounted(() => {
-  stopWelfareBadgeRefreshTimer()
-  stopTicketUnreadBadgeRefreshTimer()
-  stopCafeAvailableBadgeRefreshTimer()
-  document.removeEventListener('visibilitychange', handleWelfareBadgeVisibilityChange)
+  stopBadgeRefreshTimer()
+  unreadBadge.reset()
+  invoiceBadge.reset()
+  adminBadge.reset()
+  cafeBadge.reset()
+  document.removeEventListener('visibilitychange', handleBadgeVisibilityChange)
   window.removeEventListener(SIDEBAR_TOUR_TARGET_EVENT, handleSidebarTourTarget)
   window.removeEventListener(TICKET_UNREAD_BADGE_REFRESH_EVENT, refreshTicketUnreadBadge)
 })

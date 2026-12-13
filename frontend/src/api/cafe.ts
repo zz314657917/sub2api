@@ -30,6 +30,10 @@ export const cafeAPI = {
     return apiClient.get<CafePublicOverview>('/cafe/overview', { params })
   },
 
+  availabilityBadge() {
+    return apiClient.get<{ has_available_room: boolean }>('/cafe/availability-badge')
+  },
+
   lobbyActivity() {
     return apiClient.get<CafeLobbyActivity>('/cafe/lobby-activity')
   },

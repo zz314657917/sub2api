@@ -1240,6 +1240,43 @@ func (s *OpenAIGatewayService) SelectAccountWithSchedulerForMediaCapabilityForUs
 	if requiredAccountCapability == "" {
 		requiredAccountCapability = defaultAccountCapabilityForOpenAIEndpoint(requiredCapability)
 	}
+	if previousResponseID != "" && platform == PlatformOpenAI && requiredTransport == OpenAIUpstreamTransportResponsesWebsocketV2 {
+		// A continuation is not a load-balancing hint, even when the advanced
+		// scheduler is disabled. Resolve its group-scoped owner before pool preference.
+		ownerID, err := s.getOpenAIWSStateStore().GetResponseAccount(ctx, derefGroupID(groupID), previousResponseID)
+		if err != nil {
+			return nil, OpenAIAccountScheduleDecision{}, err
+		}
+		pinnedID, pinned := pinnedAccountIDFromContext(ctx)
+		if ownerID > 0 && (!pinned || pinnedID == ownerID) {
+			ownerCtx := s.withOpenAIQuotaAutoPauseContext(ctx)
+			if s.checkChannelPricingRestriction(ownerCtx, groupID, requestedModel) {
+				return nil, OpenAIAccountScheduleDecision{}, ErrNoAvailableAccounts
+			}
+			return selectOpenAIAccountByImageSizePasses(ownerCtx, func(passCtx context.Context) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+				passCtx = withOpenAIImageSizeStickyAccount(passCtx, ownerID)
+				selection, err := s.selectPinnedOpenAIAccount(passCtx, ownerID, groupID, requestedModel, excludedIDs, requiredTransport, requiredCapability, "", requiredAccountCapability, requireCompact, platform)
+				if err != nil || selection == nil || selection.Account == nil {
+					return nil, OpenAIAccountScheduleDecision{}, err
+				}
+				account := selection.Account
+				allowed := pinned || accountAllowedByAPIKeyPoolStrategy(passCtx, account, sub2apiUserID) ||
+					(accountPoolStrategyIsPrivateFirst(passCtx) && accountIsOwnedPrivatePoolAccount(account, sub2apiUserID))
+				scheduler := defaultOpenAIAccountScheduler{service: s}
+				req := OpenAIAccountScheduleRequest{GroupID: groupID, RequestedModel: requestedModel, RequiredCapability: requiredCapability, RequiredAccountCapability: requiredAccountCapability, RequireCompact: requireCompact}
+				if !allowed || !scheduler.parentHealthy(account, passCtx) || !scheduler.isAccountRequestCompatible(passCtx, account, req) {
+					if selection.ReleaseFunc != nil {
+						selection.ReleaseFunc()
+					}
+					return nil, OpenAIAccountScheduleDecision{}, ErrNoAvailableAccounts
+				}
+				return selection, OpenAIAccountScheduleDecision{Layer: openAIAccountScheduleLayerPreviousResponse, StickyPreviousHit: true, SelectedAccountID: account.ID, SelectedAccountType: account.Type}, nil
+			})
+		}
+		// No matching owner. Ordinary scheduling may acquire a slot, but must
+		// never report a previous-response hit for this attempt.
+		previousResponseID = ""
+	}
 	if accountPoolStrategyIsPrivateFirst(ctx) {
 		selection, decision, err := s.selectAccountWithSchedulerForUser(withAccountPoolStrategy(ctx, AccountPoolStrategyPrivateOnly), groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, "", requiredAccountCapability, requireCompact, sub2apiUserID, platform)
 		if err == nil {

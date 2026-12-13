@@ -285,6 +285,7 @@ type OpenAIForwardResult struct {
 	ResponseBody                 []byte
 	wsReplayInput                []json.RawMessage
 	wsReplayInputExists          bool
+	wsReplayOutputsComplete      bool
 	wsAccountFailoverReplayInput []json.RawMessage
 	wsHTTPBridgeParentEligible   bool
 }

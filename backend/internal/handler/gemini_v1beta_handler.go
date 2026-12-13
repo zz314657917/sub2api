@@ -355,7 +355,10 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 	// 解析渠道级模型映射
 	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, modelName)
 	reqModel := modelName // 保存映射前的原始模型名
-	if action != "countTokens" && geminiImageGenerationRejected(c, apiKey, body, reqModel, channelMapping.MappedModel) { googleError(c,http.StatusBadRequest,service.ImageGenerationPermissionMessage()); return }
+	if action != "countTokens" && geminiImageGenerationRejected(c, apiKey, body, reqModel, channelMapping.MappedModel) {
+		googleError(c, http.StatusBadRequest, service.ImageGenerationPermissionMessage())
+		return
+	}
 	if channelMapping.Mapped {
 		modelName = channelMapping.MappedModel
 	}
@@ -419,11 +422,15 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 	}
 
 	cachedContentBinding, body, ok := h.resolveGeminiCachedContentBinding(c, reqLog, apiKey, modelName, body)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	sessionHash := ""
 	if cachedContentBinding == nil {
 		sessionHash = extractGeminiCLISessionHash(c, body)
-		if sessionHash == "" { sessionHash = service.GenerateGeminiContentSessionHash(apiKey.ID, reqModel, body) }
+		if sessionHash == "" {
+			sessionHash = service.GenerateGeminiContentSessionHash(apiKey.ID, reqModel, body)
+		}
 	}
 	sessionKey := sessionHash
 	if sessionHash != "" {
@@ -520,8 +527,12 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		maxAccountSwitches = 0
 		sessionBoundAccountID = cachedContentBinding.AccountID
 		c.Request = c.Request.WithContext(service.WithGeminiCachedContentBound(c.Request.Context()))
-		cacheExclusions, err = h.gatewayService.GeminiExplicitCacheExclusions(c.Request.Context(),apiKey.GroupID,cachedContentBinding.AccountID)
-		if err != nil { reqLog.Warn("gemini.cached_content.list_accounts_failed",zap.Error(err)); googleError(c,http.StatusServiceUnavailable,geminiCachedContentUnavailableMessage); return }
+		cacheExclusions, err = h.gatewayService.GeminiExplicitCacheExclusions(c.Request.Context(), apiKey.GroupID, cachedContentBinding.AccountID)
+		if err != nil {
+			reqLog.Warn("gemini.cached_content.list_accounts_failed", zap.Error(err))
+			googleError(c, http.StatusServiceUnavailable, geminiCachedContentUnavailableMessage)
+			return
+		}
 	}
 	fs := NewFailoverState(maxAccountSwitches, hasBoundSession)
 
@@ -534,12 +545,35 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 
 	for {
 		excluded := fs.FailedAccountIDs
-		if cacheExclusions != nil { excluded=make(map[int64]struct{},len(cacheExclusions)+len(fs.FailedAccountIDs)); for id := range cacheExclusions { excluded[id]=struct{}{} }; for id := range fs.FailedAccountIDs { excluded[id]=struct{}{} } }
+		if cacheExclusions != nil {
+			excluded = make(map[int64]struct{}, len(cacheExclusions)+len(fs.FailedAccountIDs))
+			for id := range cacheExclusions {
+				excluded[id] = struct{}{}
+			}
+			for id := range fs.FailedAccountIDs {
+				excluded[id] = struct{}{}
+			}
+		}
 		selection, err := h.gatewayService.SelectAccountWithLoadAwareness(c.Request.Context(), apiKey.GroupID, sessionKey, modelName, excluded, "", int64(0)) // Gemini 不使用会话限制
-		if err == nil && cachedContentBinding != nil && selection.Account.ID != cachedContentBinding.AccountID { if selection.Acquired && selection.ReleaseFunc != nil { selection.ReleaseFunc() }; err=service.ErrNoAvailableAccounts }
+		if err == nil && cachedContentBinding != nil && selection.Account.ID != cachedContentBinding.AccountID {
+			if selection.Acquired && selection.ReleaseFunc != nil {
+				selection.ReleaseFunc()
+			}
+			err = service.ErrNoAvailableAccounts
+		}
 		if err != nil {
-			if failoverClientGone(c) { return }
-			if cachedContentBinding != nil { if fs.LastFailoverErr != nil { h.handleGeminiCachedContentFailoverExhausted(c, fs.LastFailoverErr); return }; markOpsRoutingCapacityLimited(c); googleError(c,http.StatusServiceUnavailable,geminiCachedContentUnavailableMessage); return }
+			if failoverClientGone(c) {
+				return
+			}
+			if cachedContentBinding != nil {
+				if fs.LastFailoverErr != nil {
+					h.handleGeminiCachedContentFailoverExhausted(c, fs.LastFailoverErr)
+					return
+				}
+				markOpsRoutingCapacityLimited(c)
+				googleError(c, http.StatusServiceUnavailable, geminiCachedContentUnavailableMessage)
+				return
+			}
 			if len(fs.FailedAccountIDs) == 0 {
 				cls := classifyNoAccountErrorFromGin(c, h.gatewayService, apiKey, modelName, modelName, service.PlatformGemini)
 				if !cls.ModelNotFound {
@@ -664,11 +698,14 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 				case FailoverContinue:
 					continue
 				case FailoverExhausted:
-					if cachedContentBinding != nil { h.handleGeminiCachedContentFailoverExhausted(c,fs.LastFailoverErr); return }
+					if cachedContentBinding != nil {
+						h.handleGeminiCachedContentFailoverExhausted(c, fs.LastFailoverErr)
+						return
+					}
 					h.handleGeminiFailoverExhausted(c, fs.LastFailoverErr)
 					return
 				case FailoverCanceled:
-				failoverClientGone(c)
+					failoverClientGone(c)
 					return
 				}
 			}
@@ -682,7 +719,9 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 			return
 		}
 
-		if action == "countTokens" { return }
+		if action == "countTokens" {
+			return
+		}
 		forceCacheBilling := fs.ForceCacheBilling
 		// 捕获请求信息（用于异步记录，避免在 goroutine 中访问 gin.Context）
 		userAgent := c.GetHeader("User-Agent")
@@ -958,7 +997,9 @@ func googlePlatformError(c *gin.Context, status int, message string) {
 }
 
 func googleErrorWithType(c *gin.Context, status int, errType, code, message string) {
-	if errType != "" { c.Set("ops_gemini_local_error_type", errType) }
+	if errType != "" {
+		c.Set("ops_gemini_local_error_type", errType)
+	}
 	c.JSON(status, gin.H{
 		"error": gin.H{
 			"code":    status,

@@ -1,0 +1,41 @@
+# Optional overlay for deploy/docker-compose.yml or docker-compose.local.yml.
+# Use the Playwright v1.63.0 utils/docker/seccomp_profile.json (Docker default
+# profile plus user namespace syscalls). Set PELICAN_RENDERER_SECCOMP_PROFILE
+# to its absolute local path. The host must permit unprivileged user namespaces.
+# https://raw.githubusercontent.com/microsoft/playwright/v1.63.0/utils/docker/seccomp_profile.json
+# SHA-256: cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849
+# Missing sandbox support is a deployment failure; do not disable either sandbox.
+# Validate only: docker compose -f docker-compose.yml -f docker-compose.pelican-renderer.yml config --quiet
+services:
+  sub2api:
+    environment:
+      PELICAN_RENDERER_URL: http://pelican-renderer:8080/render
+    networks:
+      - sub2api-network
+      - pelican-render
+
+  pelican-renderer:
+    build: ./pelican-renderer
+    user: '1000:1000'
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=${PELICAN_RENDERER_SECCOMP_PROFILE:?absolute path to Playwright v1.63.0 seccomp_profile.json required}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=128m,mode=1777
+    shm_size: 96m
+    pids_limit: 192
+    mem_limit: 640m
+    memswap_limit: 640m
+    cpus: 1.0
+    networks:
+      - pelican-render
+    # No ports, host mounts, application env_file, DB network or credentials.
+
+networks:
+  pelican-render:
+    driver: bridge
+    internal: true

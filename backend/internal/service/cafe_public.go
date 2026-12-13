@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/apikey"
 	"github.com/Wei-Shaw/sub2api/ent/caferoom"
@@ -109,20 +110,20 @@ type CafePublicSeatVisual struct {
 }
 
 type CafePublicRoom struct {
-	ID            int64                    `json:"id"`
-	Code          string                   `json:"code"`
-	Name          string                   `json:"name"`
-	ZoneKey       string                   `json:"zone_key"`
-	ThemeKey      string                   `json:"theme_key"`
-	SceneSlotKey  string                   `json:"scene_slot_key"`
-	Featured      bool                     `json:"featured"`
-	Plan          CafePublicPlan           `json:"plan"`
-	Round         *CafePublicRound         `json:"round,omitempty"`
-	MemberAvatars []CafePublicMemberAvatar `json:"member_avatars"`
-	PurchaseState string                   `json:"purchase_state"`
-	MyPaidShares  int                      `json:"my_paid_shares,omitempty"`
-	MyReservedShares int                    `json:"my_reserved_shares,omitempty"`
-	SeatVisuals   []CafePublicSeatVisual   `json:"-"`
+	ID               int64                    `json:"id"`
+	Code             string                   `json:"code"`
+	Name             string                   `json:"name"`
+	ZoneKey          string                   `json:"zone_key"`
+	ThemeKey         string                   `json:"theme_key"`
+	SceneSlotKey     string                   `json:"scene_slot_key"`
+	Featured         bool                     `json:"featured"`
+	Plan             CafePublicPlan           `json:"plan"`
+	Round            *CafePublicRound         `json:"round,omitempty"`
+	MemberAvatars    []CafePublicMemberAvatar `json:"member_avatars"`
+	PurchaseState    string                   `json:"purchase_state"`
+	MyPaidShares     int                      `json:"my_paid_shares,omitempty"`
+	MyReservedShares int                      `json:"my_reserved_shares,omitempty"`
+	SeatVisuals      []CafePublicSeatVisual   `json:"-"`
 }
 
 type CafePublicZone struct {
@@ -173,20 +174,20 @@ type CafeMyRoomsListParams struct {
 }
 
 type CafeMyRoom struct {
-	MembershipID  int64                    `json:"membership_id"`
-	Status        string                   `json:"status"`
-	PaidShares    int                      `json:"paid_shares"`
-	ReservedShares int                      `json:"reserved_shares"`
-	CancellableReservationID *int64         `json:"cancellable_reservation_id,omitempty"`
-	ActivatedAt   *time.Time               `json:"activated_at,omitempty"`
-	ExpiresAt     *time.Time               `json:"expires_at,omitempty"`
-	Room          CafeMyRoomRoom           `json:"room"`
-	MemberAvatars []CafePublicMemberAvatar `json:"member_avatars"`
-	Account       *CafeMyRoomAccount       `json:"account,omitempty"`
-	Plan          CafeMyRoomPlan           `json:"plan"`
-	Round         CafeMyRoomRound          `json:"round"`
-	ManagedAPIKey *CafeMyRoomManagedKey    `json:"managed_api_key"`
-	Seat          CafeMyRoomSeat           `json:"-"`
+	MembershipID             int64                    `json:"membership_id"`
+	Status                   string                   `json:"status"`
+	PaidShares               int                      `json:"paid_shares"`
+	ReservedShares           int                      `json:"reserved_shares"`
+	CancellableReservationID *int64                   `json:"cancellable_reservation_id,omitempty"`
+	ActivatedAt              *time.Time               `json:"activated_at,omitempty"`
+	ExpiresAt                *time.Time               `json:"expires_at,omitempty"`
+	Room                     CafeMyRoomRoom           `json:"room"`
+	MemberAvatars            []CafePublicMemberAvatar `json:"member_avatars"`
+	Account                  *CafeMyRoomAccount       `json:"account,omitempty"`
+	Plan                     CafeMyRoomPlan           `json:"plan"`
+	Round                    CafeMyRoomRound          `json:"round"`
+	ManagedAPIKey            *CafeMyRoomManagedKey    `json:"managed_api_key"`
+	Seat                     CafeMyRoomSeat           `json:"-"`
 }
 
 type CafeMyRoomRoom struct {
@@ -257,7 +258,7 @@ func (s *CafePublicService) Overview(ctx context.Context, userID int64, roomLimi
 	if err != nil {
 		return nil, err
 	}
-	zones, err := s.listZones(ctx, userID)
+	zones, err := s.listZones(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +269,49 @@ func (s *CafePublicService) Overview(ctx context.Context, userID int64, roomLimi
 		Rooms:      rooms,
 		Lobby:      s.lobbyActivity(ctx),
 	}, nil
+}
+
+// HasAvailableRoom checks all visible rooms for the current user without building room cards.
+func (s *CafePublicService) HasAvailableRoom(ctx context.Context, userID int64) (bool, error) {
+	if err := s.requireEnabled(ctx); err != nil {
+		return false, err
+	}
+	if s.entClient == nil {
+		return false, ErrCafePublicUnavailable
+	}
+	rooms, err := s.visibleRoomQuery().Select(caferoom.FieldPlanID).
+		WithPlan(func(query *dbent.GroupBuyPlanQuery) {
+			query.Select(groupbuyplan.FieldTotalShares, groupbuyplan.FieldSeatCount, groupbuyplan.FieldMaxBuyers)
+		}).WithRounds(func(query *dbent.GroupBuyRoundQuery) {
+		// Only these states can show a badge. Still compare against the latest
+		// round of any eligible status, so a newer closed round wins.
+		query.Where(latestCafeRound, groupbuyround.StatusIn(CafeRoundStatusOpen, CafeRoundStatusReserving)).
+			Select(groupbuyround.FieldStatus, groupbuyround.FieldTotalShares, groupbuyround.FieldPaidShares,
+				groupbuyround.FieldReservedShares, groupbuyround.FieldMaxBuyers, groupbuyround.FieldCafeFulfillmentVersion).
+			WithSeats(func(query *dbent.GroupBuySeatQuery) {
+				query.Select(groupbuyseat.FieldUserID, groupbuyseat.FieldStatus, groupbuyseat.FieldLockedUntil, groupbuyseat.FieldShareCount)
+			}).WithCafeMemberships(func(query *dbent.CafeRoundMembershipQuery) {
+			query.Select(caferoundmembership.FieldUserID, caferoundmembership.FieldPaidShares, caferoundmembership.FieldReservedShares)
+		})
+	}).All(ctx)
+	if err != nil {
+		return false, fmt.Errorf("check public cafe room availability: %w", err)
+	}
+	now := s.now()
+	for _, room := range rooms {
+		if room.Edges.Plan == nil || len(room.Edges.Rounds) == 0 {
+			continue
+		}
+		round := room.Edges.Rounds[0]
+		_, _, maxBuyers, _ := publicCafePlanPolicy(room.Edges.Plan)
+		joinedBuyers, _, _, isParticipant := publicCafeMembershipCounts(round, userID, now)
+		remaining, _, slots := publicCafeRoundCapacity(round, maxBuyers, joinedBuyers)
+		state := publicCafePurchaseState(round, remaining, slots, isParticipant)
+		if state == "available" || state == "reserved" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // LobbyActivity returns an anonymous availability projection without affecting room discovery.
@@ -534,16 +578,16 @@ func cafeMyRoomFromMembership(membership *dbent.CafeRoundMembership, keys map[in
 	room := round.Edges.CafeRoom
 	plan := round.Edges.Plan
 	item := CafeMyRoom{
-		MembershipID:  membership.ID,
-		Status:        membership.Status,
-		PaidShares:    membership.PaidShares,
+		MembershipID:   membership.ID,
+		Status:         membership.Status,
+		PaidShares:     membership.PaidShares,
 		ReservedShares: membership.ReservedShares,
-		ActivatedAt:   membership.ActivatedAt,
-		ExpiresAt:     membership.ExpiresAt,
-		Room:          CafeMyRoomRoom{ID: room.ID, Code: room.Code, Name: room.Name, ZoneKey: room.ZoneKey, ThemeKey: room.ThemeKey},
-		MemberAvatars: publicCafeMemberAvatars(round),
-		Plan:          CafeMyRoomPlan{ID: plan.ID, Title: plan.Title, SubscriptionTier: cafeRoundSubscriptionTier(round), ValidityDays: cafeRoundValidityDays(round, plan.ValidityDays)},
-		Round:         CafeMyRoomRound{ID: round.ID, Status: round.Status, PaidShares: round.PaidShares, TotalShares: round.TotalShares},
+		ActivatedAt:    membership.ActivatedAt,
+		ExpiresAt:      membership.ExpiresAt,
+		Room:           CafeMyRoomRoom{ID: room.ID, Code: room.Code, Name: room.Name, ZoneKey: room.ZoneKey, ThemeKey: room.ThemeKey},
+		MemberAvatars:  publicCafeMemberAvatars(round),
+		Plan:           CafeMyRoomPlan{ID: plan.ID, Title: plan.Title, SubscriptionTier: cafeRoundSubscriptionTier(round), ValidityDays: cafeRoundValidityDays(round, plan.ValidityDays)},
+		Round:          CafeMyRoomRound{ID: round.ID, Status: round.Status, PaidShares: round.PaidShares, TotalShares: round.TotalShares},
 	}
 	item.CancellableReservationID = cafeMyRoomCancellableReservationID(membership)
 	if round.Status == GroupBuyRoundStatusActive && membership.Status == GroupBuySeatStatusActive {
@@ -760,8 +804,12 @@ func (s *CafePublicService) listVisibleRoomEntities(ctx context.Context, page, p
 	return rooms, nil
 }
 
-func (s *CafePublicService) listZones(ctx context.Context, userID int64) ([]CafePublicZone, error) {
-	rooms, err := s.visibleRoomQuery().WithRounds(currentCafeRoundQuery).All(ctx)
+func (s *CafePublicService) listZones(ctx context.Context) ([]CafePublicZone, error) {
+	rooms, err := s.visibleRoomQuery().Select(caferoom.FieldZoneKey).
+		WithRounds(func(query *dbent.GroupBuyRoundQuery) {
+			query.Where(latestCafeRound).
+				Select(groupbuyround.FieldTotalShares, groupbuyround.FieldPaidShares, groupbuyround.FieldReservedShares)
+		}).All(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list public cafe zones: %w", err)
 	}
@@ -824,11 +872,23 @@ func (s *CafePublicService) requireEnabled(ctx context.Context) error {
 }
 
 func currentCafeRoundQuery(query *dbent.GroupBuyRoundQuery) {
-	query.Where(groupbuyround.StatusIn(CafeRoundStatusOpen, CafeRoundStatusReserving, CafeRoundStatusAwaitingPayment, GroupBuyRoundStatusAwaitingAccount, GroupBuyRoundStatusActivating, GroupBuyRoundStatusActive, GroupBuyRoundStatusRefunding, GroupBuyRoundStatusRefunded)).
-		Order(dbent.Desc(groupbuyround.FieldCreatedAt), dbent.Desc(groupbuyround.FieldID)).
-		Limit(1).
-		WithSeats().
-		WithCafeMemberships()
+	query.Where(latestCafeRound).WithSeats().WithCafeMemberships()
+}
+
+// Ent eager loads the rounds of all requested rooms in one query. A top-level
+// LIMIT would select a single round across that entire batch, not one per room.
+func latestCafeRound(selector *entsql.Selector) {
+	dialect := entsql.Dialect(selector.Dialect())
+	candidate := dialect.Table(groupbuyround.Table).As("cafe_round_candidate")
+	latest := dialect.Select(candidate.C(groupbuyround.FieldID)).From(candidate).
+		Where(entsql.ColumnsEQ(candidate.C(groupbuyround.FieldCafeRoomID), selector.C(groupbuyround.FieldCafeRoomID)))
+	groupbuyround.StatusIn(CafeRoundStatusOpen, CafeRoundStatusReserving, CafeRoundStatusAwaitingPayment,
+		GroupBuyRoundStatusAwaitingAccount, GroupBuyRoundStatusActivating, GroupBuyRoundStatusActive,
+		GroupBuyRoundStatusRefunding, GroupBuyRoundStatusRefunded)(latest)
+	groupbuyround.ByCreatedAt(entsql.OrderDesc())(latest)
+	groupbuyround.ByID(entsql.OrderDesc())(latest)
+	latest.Limit(1)
+	selector.Where(entsql.EQ(selector.C(groupbuyround.FieldID), latest))
 }
 
 func publicCafeRoom(room *dbent.CafeRoom, userID int64, now time.Time) CafePublicRoom {
@@ -870,19 +930,8 @@ func publicCafeRoom(room *dbent.CafeRoom, userID int64, now time.Time) CafePubli
 		return result
 	}
 	round := room.Edges.Rounds[0]
-	remaining := round.TotalShares - round.PaidShares - round.ReservedShares
-	if remaining < 0 {
-		remaining = 0
-	}
 	joinedBuyers, myPaidShares, myReservedShares, isParticipant := publicCafeMembershipCounts(round, userID, now)
-	roundMaxBuyers := maxBuyers
-	if round.MaxBuyers != nil {
-		roundMaxBuyers = *round.MaxBuyers
-	}
-	remainingBuyerSlots := roundMaxBuyers - joinedBuyers
-	if remainingBuyerSlots < 0 {
-		remainingBuyerSlots = 0
-	}
+	remaining, roundMaxBuyers, remainingBuyerSlots := publicCafeRoundCapacity(round, maxBuyers, joinedBuyers)
 	result.Round = &CafePublicRound{ID: round.ID, Status: round.Status, PaidShares: round.PaidShares, ReservedShares: round.ReservedShares, RemainingShares: remaining, MaxBuyers: roundMaxBuyers, JoinedBuyers: joinedBuyers, RemainingBuyerSlots: remainingBuyerSlots, DeadlineAt: round.DeadlineAt, FulfillmentDeadlineAt: round.FulfillmentDeadlineAt, ActivatedAt: round.ActivatedAt, ExpiresAt: round.EntitlementExpiresAt}
 	result.MemberAvatars = publicCafeMemberAvatars(round)
 	result.SeatVisuals = publicCafeSeatVisuals(round, userID, now)
@@ -890,6 +939,14 @@ func publicCafeRoom(room *dbent.CafeRoom, userID int64, now time.Time) CafePubli
 	result.MyReservedShares = myReservedShares
 	result.PurchaseState = publicCafePurchaseState(round, remaining, remainingBuyerSlots, isParticipant)
 	return result
+}
+
+func publicCafeRoundCapacity(round *dbent.GroupBuyRound, planMaxBuyers, joinedBuyers int) (remaining, maxBuyers, slots int) {
+	maxBuyers = planMaxBuyers
+	if round.MaxBuyers != nil {
+		maxBuyers = *round.MaxBuyers
+	}
+	return max(0, round.TotalShares-round.PaidShares-round.ReservedShares), maxBuyers, max(0, maxBuyers-joinedBuyers)
 }
 
 func publicCafeMembershipCounts(round *dbent.GroupBuyRound, userID int64, now time.Time) (joinedBuyers, myPaidShares, myReservedShares int, isParticipant bool) {

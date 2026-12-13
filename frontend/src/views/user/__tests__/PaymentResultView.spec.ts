@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import type { PaymentOrder } from '@/types/payment'
+import { usePaymentStore } from '@/stores/payment'
 
 const routeState = vi.hoisted(() => ({
   query: {} as Record<string, unknown>,
 }))
 
 const routerPush = vi.hoisted(() => vi.fn())
-const pollOrderStatus = vi.hoisted(() => vi.fn())
+const getOrder = vi.hoisted(() => vi.fn())
 const verifyOrder = vi.hoisted(() => vi.fn())
 const verifyOrderPublic = vi.hoisted(() => vi.fn())
 const resolveOrderPublicByResumeToken = vi.hoisted(() => vi.fn())
@@ -31,12 +34,6 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
-vi.mock('@/stores/payment', () => ({
-  usePaymentStore: () => ({
-    pollOrderStatus,
-  }),
-}))
-
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
     refreshUser,
@@ -45,6 +42,7 @@ vi.mock('@/stores/auth', () => ({
 
 vi.mock('@/api/payment', () => ({
   paymentAPI: {
+    getOrder,
     verifyOrder,
     verifyOrderPublic,
     resolveOrderPublicByResumeToken,
@@ -54,6 +52,7 @@ vi.mock('@/api/payment', () => ({
 import PaymentResultView from '../PaymentResultView.vue'
 import { PAYMENT_RECOVERY_STORAGE_KEY } from '@/components/payment/paymentFlow'
 import { formatPaymentAmount } from '@/components/payment/currency'
+import { formatCreditAmount } from '@/utils/credits'
 
 const orderFactory = (status: string) => ({
   id: 42,
@@ -90,11 +89,21 @@ const recoverySnapshotFactory = (resumeToken: string) => ({
   createdAt: Date.UTC(2099, 0, 1, 0, 0, 0),
 })
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: Error) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+const mountResult = () => mount(PaymentResultView, { global: { stubs: { OrderStatusBadge: true } } })
+
 describe('PaymentResultView', () => {
   beforeEach(() => {
+    setActivePinia(createPinia())
     routeState.query = {}
     routerPush.mockReset()
-    pollOrderStatus.mockReset()
+    getOrder.mockReset()
     verifyOrder.mockReset()
     verifyOrderPublic.mockReset()
     resolveOrderPublicByResumeToken.mockReset()
@@ -147,7 +156,7 @@ describe('PaymentResultView', () => {
     await flushPromises()
 
     expect(resolveOrderPublicByResumeToken).toHaveBeenCalledWith('resume-42')
-    expect(pollOrderStatus).not.toHaveBeenCalled()
+    expect(getOrder).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('payment.result.processing')
     expect(wrapper.text()).not.toContain('payment.result.success')
     expect(wrapper.text()).not.toContain('payment.result.failed')
@@ -197,7 +206,7 @@ describe('PaymentResultView', () => {
 
     await flushPromises()
 
-    expect(pollOrderStatus).not.toHaveBeenCalled()
+    expect(getOrder).not.toHaveBeenCalled()
     expect(resolveOrderPublicByResumeToken).toHaveBeenCalledWith('resume-authoritative')
     expect(refreshUser).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('payment.result.success')
@@ -248,6 +257,120 @@ describe('PaymentResultView', () => {
     expect(window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY)).toBeNull()
   })
 
+  it.each(['first lookup', 'poll'])('does not schedule another request after unmount during the %s', async (phase) => {
+    vi.useFakeTimers()
+    routeState.query = { resume_token: 'resume-42' }
+    const lookup = deferred<{ data: ReturnType<typeof orderFactory> }>()
+    const pending = { data: orderFactory('PENDING') }
+    if (phase === 'poll') resolveOrderPublicByResumeToken.mockResolvedValueOnce(pending)
+    resolveOrderPublicByResumeToken.mockReturnValueOnce(lookup.promise).mockResolvedValue(pending)
+    const wrapper = mountResult()
+    await flushPromises()
+    if (phase === 'poll') await vi.advanceTimersByTimeAsync(2000)
+    const requests = phase === 'poll' ? 2 : 1
+    expect(resolveOrderPublicByResumeToken).toHaveBeenCalledTimes(requests)
+    wrapper.unmount()
+
+    lookup.resolve(pending)
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(resolveOrderPublicByResumeToken).toHaveBeenCalledTimes(requests)
+  })
+
+  it.each(['first lookup', 'poll'])('does not write any terminal result after unmount during the %s', async (phase) => {
+    vi.useFakeTimers()
+    routeState.query = { order_id: '42' }
+    const snapshot = JSON.stringify(recoverySnapshotFactory('resume-42'))
+    window.localStorage.setItem(PAYMENT_RECOVERY_STORAGE_KEY, snapshot)
+    const lookup = deferred<{ data: PaymentOrder }>()
+    const store = usePaymentStore()
+    store.currentOrder = { ...orderFactory('PENDING'), status: 'PENDING', order_type: 'balance' }
+    if (phase === 'poll') getOrder.mockResolvedValueOnce({ data: store.currentOrder })
+    getOrder.mockReturnValueOnce(lookup.promise)
+    const wrapper = mountResult()
+    await flushPromises()
+    if (phase === 'poll') await vi.advanceTimersByTimeAsync(2000)
+    expect(getOrder).toHaveBeenCalledTimes(phase === 'poll' ? 2 : 1)
+    wrapper.unmount()
+
+    lookup.resolve({ data: { ...orderFactory('COMPLETED'), status: 'COMPLETED', order_type: 'balance' } })
+    await flushPromises()
+
+    expect(store.currentOrder?.status).toBe('PENDING')
+    expect(refreshUser).not.toHaveBeenCalled()
+    expect(window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY)).toBe(snapshot)
+  })
+
+  it('does not dispatch an authenticated or legacy fallback if token lookup fails after unmount', async () => {
+    routeState.query = { resume_token: 'resume-42', order_id: '42', out_trade_no: 'legacy-42' }
+    const lookup = deferred<never>()
+    resolveOrderPublicByResumeToken.mockReturnValueOnce(lookup.promise)
+    const wrapper = mountResult()
+    wrapper.unmount()
+    lookup.reject(new Error('resume failed'))
+    await flushPromises()
+
+    expect(getOrder).not.toHaveBeenCalled()
+    expect(verifyOrder).not.toHaveBeenCalled()
+    expect(verifyOrderPublic).not.toHaveBeenCalled()
+  })
+
+  it('does not dispatch a public legacy fallback after unmount', async () => {
+    routeState.query = { out_trade_no: 'legacy-42', trade_status: 'TRADE_SUCCESS' }
+    const lookup = deferred<never>()
+    verifyOrder.mockReturnValueOnce(lookup.promise)
+    const wrapper = mountResult()
+    wrapper.unmount()
+    lookup.reject(new Error('auth required'))
+    await flushPromises()
+
+    expect(verifyOrderPublic).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { orderId: 77, outTradeNo: 'order-77' },
+    { orderId: 42, outTradeNo: 'order-77' },
+    { orderId: 77, outTradeNo: orderFactory('PENDING').out_trade_no },
+  ])('preserves a replacement snapshot when a terminal poll conflicts with $orderId / $outTradeNo', async (identity) => {
+    vi.useFakeTimers()
+    routeState.query = { resume_token: 'resume-42' }
+    window.localStorage.setItem(PAYMENT_RECOVERY_STORAGE_KEY, JSON.stringify(recoverySnapshotFactory('resume-42')))
+    const poll = deferred<{ data: ReturnType<typeof orderFactory> }>()
+    resolveOrderPublicByResumeToken.mockResolvedValueOnce({ data: orderFactory('PENDING') }).mockReturnValueOnce(poll.promise)
+    const wrapper = mountResult()
+    try {
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(resolveOrderPublicByResumeToken).toHaveBeenCalledTimes(2)
+      const replacement = JSON.stringify({ ...recoverySnapshotFactory('resume-77'), ...identity })
+      window.localStorage.setItem(PAYMENT_RECOVERY_STORAGE_KEY, replacement)
+
+      poll.resolve({ data: orderFactory('COMPLETED') })
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('payment.result.success')
+      expect(window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY)).toBe(replacement)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps a snapshot when only unverified legacy URL fields are available', async () => {
+    routeState.query = { out_trade_no: 'legacy-return', trade_status: 'TRADE_SUCCESS', money: '88' }
+    const snapshot = JSON.stringify(recoverySnapshotFactory('resume-42'))
+    window.localStorage.setItem(PAYMENT_RECOVERY_STORAGE_KEY, snapshot)
+    verifyOrder.mockRejectedValue(new Error('auth required'))
+    verifyOrderPublic.mockRejectedValue(new Error('offline'))
+    const wrapper = mountResult()
+    try {
+      await flushPromises()
+      expect(wrapper.text()).toContain('legacy-return')
+      expect(window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY)).toBe(snapshot)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('keeps the successful result when refreshing the user balance fails', async () => {
     routeState.query = {
       resume_token: 'resume-refresh-failure',
@@ -285,10 +408,11 @@ describe('PaymentResultView', () => {
       }),
     )
     resolveOrderPublicByResumeToken.mockRejectedValueOnce(new Error('resume failed'))
-    pollOrderStatus.mockResolvedValueOnce({
+    getOrder.mockResolvedValueOnce({ data: {
       ...orderFactory('PAID'),
       id: 77,
-    })
+      out_trade_no: 'order-77',
+    } })
 
     const wrapper = mount(PaymentResultView, {
       global: {
@@ -301,10 +425,10 @@ describe('PaymentResultView', () => {
     await flushPromises()
 
     expect(resolveOrderPublicByResumeToken).toHaveBeenCalledWith('resume-fail')
-    expect(pollOrderStatus).toHaveBeenCalledWith(77)
+    expect(getOrder).toHaveBeenCalledWith(77)
     expect(verifyOrderPublic).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('payment.result.success')
-    expect(window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY)).toBeNull()
+    expect(window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY)).toBe(JSON.stringify(recoverySnapshotFactory('resume-fail')))
   })
 
   it('falls back to public out_trade_no verification when resume_token recovery fails in legacy return flows', async () => {
@@ -333,7 +457,7 @@ describe('PaymentResultView', () => {
 
     expect(resolveOrderPublicByResumeToken).toHaveBeenCalledWith('resume-fail')
     expect(verifyOrderPublic).toHaveBeenCalledWith('legacy-should-not-run')
-    expect(pollOrderStatus).not.toHaveBeenCalled()
+    expect(getOrder).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('payment.result.success')
   })
 
@@ -358,7 +482,7 @@ describe('PaymentResultView', () => {
 
     expect(resolveOrderPublicByResumeToken).not.toHaveBeenCalled()
     expect(verifyOrderPublic).not.toHaveBeenCalled()
-    expect(pollOrderStatus).not.toHaveBeenCalled()
+    expect(getOrder).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('payment.result.failed')
     expect(wrapper.text()).not.toContain('sub2_20260420abcd1234')
   })
@@ -385,7 +509,7 @@ describe('PaymentResultView', () => {
 
     expect(verifyOrder).toHaveBeenCalledWith('legacy-123')
     expect(verifyOrderPublic).toHaveBeenCalledWith('legacy-123')
-    expect(pollOrderStatus).not.toHaveBeenCalled()
+    expect(getOrder).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('payment.result.success')
   })
 
@@ -483,6 +607,54 @@ describe('PaymentResultView', () => {
 
     expect(resolveOrderPublicByResumeToken).toHaveBeenCalledWith('resume-77')
     expect(wrapper.text()).toContain('payment.result.success')
+  })
+
+  it('infers the original JPY balance principal without treating credited amount as money', async () => {
+    routeState.query = { resume_token: 'resume-jpy-balance' }
+    resolveOrderPublicByResumeToken.mockResolvedValue({
+      data: {
+        ...orderFactory('COMPLETED'),
+        order_type: 'balance',
+        currency: 'JPY',
+        amount: 35,
+        pay_amount: 8,
+        fee_rate: 1,
+      },
+    })
+
+    const wrapper = mountResult()
+    await flushPromises()
+
+    const rows = wrapper.findAll('.card > div > div')
+    const rendered = rows.map(row => row.text())
+    expect(rendered).toContain(`payment.orders.baseAmount${formatPaymentAmount(7, 'JPY')}`)
+    expect(rendered).toContain(`payment.orders.fee (1%)${formatPaymentAmount(1, 'JPY')}`)
+    expect(rendered).toContain(`payment.orders.payAmount${formatPaymentAmount(8, 'JPY')}`)
+    expect(rendered).toContain(`payment.orders.creditedAmount${formatCreditAmount(35)}`)
+    wrapper.unmount()
+  })
+
+  it('shows a subscription fee rounded to the order currency precision', async () => {
+    routeState.query = { resume_token: 'resume-iqd' }
+    resolveOrderPublicByResumeToken.mockResolvedValue({
+      data: {
+        ...orderFactory('COMPLETED'),
+        order_type: 'subscription',
+        currency: 'IQD',
+        amount: 7.001,
+        pay_amount: 7.072,
+        fee_rate: 1,
+      },
+    })
+
+    const wrapper = mountResult()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(formatPaymentAmount(7.001, 'IQD'))
+    expect(wrapper.text()).toContain(formatPaymentAmount(0.071, 'IQD'))
+    expect(wrapper.text()).toContain(formatPaymentAmount(7.072, 'IQD'))
+    expect(wrapper.text()).not.toContain(formatPaymentAmount(0.070, 'IQD'))
+    wrapper.unmount()
   })
 
   it('uses the currency returned by the order API when rendering amounts', async () => {

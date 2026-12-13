@@ -34,18 +34,15 @@ func (r *opsRepository) GetOpenAITokenStats(ctx context.Context, filter *service
 	join, where, baseArgs, next := buildUsageWhere(dashboardFilter, dashboardFilter.StartTime, dashboardFilter.EndTime, 1)
 	where += " AND ul.model LIKE 'gpt%'"
 
-	baseCTE := `
-WITH stats AS (
+	// Materialize once so totals and page share the grouped rows and snapshot.
+	querySQL := `
+WITH stats AS MATERIALIZED (
   SELECT
     ul.model AS model,
     COUNT(*)::bigint AS request_count,
     ROUND(
-      AVG(
-        CASE
-          WHEN ul.duration_ms > 0 AND ul.output_tokens > 0
-          THEN ul.output_tokens * 1000.0 / ul.duration_ms
-        END
-      )::numeric,
+      1000.0 * (SUM(ul.output_tokens) FILTER (WHERE ul.duration_ms > 0 AND ul.output_tokens > 0))
+      / (SUM(ul.duration_ms) FILTER (WHERE ul.duration_ms > 0 AND ul.output_tokens > 0)),
       2
     )::float8 AS avg_tokens_per_sec,
     ROUND(AVG(ul.first_token_ms)::numeric, 2)::float8 AS avg_first_token_ms,
@@ -56,16 +53,7 @@ WITH stats AS (
   ` + join + `
   ` + where + `
   GROUP BY ul.model
-)
-`
-
-	countSQL := baseCTE + `SELECT COUNT(*) FROM stats`
-	var total int64
-	if err := r.db.QueryRowContext(ctx, countSQL, baseArgs...).Scan(&total); err != nil {
-		return nil, err
-	}
-
-	querySQL := baseCTE + `
+), page AS (
 SELECT
   model,
   request_count,
@@ -89,27 +77,41 @@ ORDER BY request_count DESC, model ASC`
 		args = append(args, filter.PageSize, offset)
 	}
 
+	// The aggregate always returns one row. LEFT JOIN preserves the total even
+	// when OFFSET is past the last model (or there are no matching models).
+	querySQL += `
+)
+SELECT totals.total, page.model, page.request_count, page.avg_tokens_per_sec, page.avg_first_token_ms,
+  page.total_output_tokens, page.avg_duration_ms, page.requests_with_first_token
+FROM (SELECT COUNT(*) AS total FROM stats) totals
+LEFT JOIN page ON TRUE
+ORDER BY page.request_count DESC, page.model ASC`
+
 	rows, err := r.db.QueryContext(ctx, querySQL, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 
+	var total int64
 	items := make([]*service.OpsOpenAITokenStatsItem, 0, 32)
 	for rows.Next() {
-		item := &service.OpsOpenAITokenStatsItem{}
-		var avgTPS sql.NullFloat64
-		var avgFirstToken sql.NullFloat64
-		if err := rows.Scan(
-			&item.Model,
-			&item.RequestCount,
-			&avgTPS,
-			&avgFirstToken,
-			&item.TotalOutputTokens,
-			&item.AvgDurationMs,
-			&item.RequestsWithFirstToken,
-		); err != nil {
+		var model sql.NullString
+		var avgTPS, avgFirstToken sql.NullFloat64
+		var requests, tokens, avgDuration, firstTokenRequests sql.NullInt64
+		if err := rows.Scan(&total, &model, &requests, &avgTPS, &avgFirstToken,
+			&tokens, &avgDuration, &firstTokenRequests); err != nil {
 			return nil, err
+		}
+		if !model.Valid {
+			continue // total-only row for an empty page
+		}
+		item := &service.OpsOpenAITokenStatsItem{
+			Model:                  model.String,
+			RequestCount:           requests.Int64,
+			TotalOutputTokens:      tokens.Int64,
+			AvgDurationMs:          avgDuration.Int64,
+			RequestsWithFirstToken: firstTokenRequests.Int64,
 		}
 		if avgTPS.Valid {
 			v := avgTPS.Float64

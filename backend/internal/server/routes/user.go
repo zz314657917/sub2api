@@ -215,6 +215,7 @@ func RegisterUserRoutes(
 		cafe := authenticated.Group("/cafe")
 		{
 			cafe.GET("/overview", h.Cafe.Overview)
+			cafe.GET("/availability-badge", h.Cafe.AvailabilityBadge)
 			cafe.GET("/lobby-activity", h.Cafe.LobbyActivity)
 			cafe.GET("/my-rooms", h.Cafe.MyRooms)
 			cafe.GET("/rooms", h.Cafe.ListRooms)

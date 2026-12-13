@@ -16,6 +16,7 @@ export interface PelicanResult {
   started_at: string; finished_at: string; html?: string
 }
 export interface PelicanPlan {
+  home_visible?: boolean
   preferred_account_ids?: number[]
   model_ids?: string[]
   id: number; group_id: number; group_name: string; model_id: string; interval_minutes: number; enabled: boolean
@@ -27,7 +28,7 @@ export interface PelicanPlan {
   estimated_calls_per_run: number | null; last_run_calls: number | null
   created_at: string; updated_at: string
 }
-export type PelicanPlanInput = Pick<PelicanPlan, 'group_id' | 'model_id' | 'model_ids' | 'preferred_account_ids' | 'interval_minutes' | 'enabled' | 'max_results' | 'min_chars' | 'daily_call_limit' | 'failure_pause_threshold' | 'retention_days' | 'reasoning_effort' | 'timeout_seconds'>
+export type PelicanPlanInput = Pick<PelicanPlan, 'home_visible' | 'group_id' | 'model_id' | 'model_ids' | 'preferred_account_ids' | 'interval_minutes' | 'enabled' | 'max_results' | 'min_chars' | 'daily_call_limit' | 'failure_pause_threshold' | 'retention_days' | 'reasoning_effort' | 'timeout_seconds'>
 export interface PelicanListResponse { items: PelicanEntry[]; total: number; page: number; page_size: number; groups: PelicanGroup[] }
 export interface PelicanTestMetadata { display_name: string; enabled: boolean }
 export interface PelicanReferenceSelection { model: string; effort: string }
@@ -54,8 +55,9 @@ export interface PelicanReferenceCatalog {
   status: 'ready' | 'stale' | 'unavailable'
   synced_at: string | null
 }
-export interface PelicanTestSettings extends PelicanTestMetadata { prompt: string; radar?: PelicanReferenceSettings; group_order?: number[] }
-export interface PelicanTestSettingsUpdate { display_name: string; prompt: string; enabled?: boolean; radar?: PelicanReferenceSettings; group_order?: number[] }
+interface PelicanHomePublication { home_public_enabled?: boolean; home_public_group_ids?: number[] }
+export interface PelicanTestSettings extends PelicanTestMetadata, PelicanHomePublication { prompt: string; radar?: PelicanReferenceSettings; group_order?: number[] }
+export interface PelicanTestSettingsUpdate extends PelicanHomePublication { display_name: string; prompt: string; enabled?: boolean; radar?: PelicanReferenceSettings; group_order?: number[] }
 export interface PelicanPlanModelsResponse { models: string[] }
 
 export function buildPelicanListParams(groupID: number | '', accountQuery: string, page: number, pageSize: number): { group_id?: number; account_id?: number; page: number; page_size: number } {

@@ -263,5 +263,5 @@ func TestCafeFulfillmentTimeoutStaysRefundingUntilEveryBatchSucceeds(t *testing.
 	require.True(t, changed)
 	round, err = fixture.client.GroupBuyRound.Get(ctx, fixture.round.ID)
 	require.NoError(t, err)
-require.Equal(t, GroupBuyRoundStatusRefunded, round.Status)
+	require.Equal(t, GroupBuyRoundStatusRefunded, round.Status)
 }

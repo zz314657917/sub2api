@@ -337,7 +337,7 @@ func pelicanAdapterAccountTypeSupported(account *Account) bool {
 		return account.Type == AccountTypeOAuth
 	case PlatformAntigravity:
 		return account.Type == AccountTypeAPIKey || account.Type == AccountTypeOAuth
-	case PlatformKimi, PlatformZhipu, PlatformDeepseek:
+	case PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax:
 		return account.Type == AccountTypeAPIKey
 	default:
 		return false

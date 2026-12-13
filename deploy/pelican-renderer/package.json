@@ -1,0 +1,14 @@
+{
+  "name": "pelican-thumbnail-renderer",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test renderer.test.mjs"
+  },
+  "dependencies": {
+    "parse5": "8.1.1",
+    "playwright-core": "1.63.0"
+  }
+}

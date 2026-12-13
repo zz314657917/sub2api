@@ -668,7 +668,7 @@ func TestRunPelicanTestGrokDoClassifiesFailureAndHonorsCancellation(t *testing.T
 }
 
 func TestRunPelicanTestRejectsIneligibleModelsBeforeAnyProviderCall(t *testing.T) {
-	platforms := []string{PlatformOpenAI, PlatformAnthropic, PlatformGemini, PlatformGrok, PlatformAntigravity, PlatformKimi, PlatformZhipu, PlatformDeepseek}
+	platforms := []string{PlatformOpenAI, PlatformAnthropic, PlatformGemini, PlatformGrok, PlatformAntigravity, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax}
 	for _, platform := range platforms {
 		t.Run(platform, func(t *testing.T) {
 			account := &Account{
@@ -695,7 +695,7 @@ func TestRunPelicanTestRejectsIneligibleModelsBeforeAnyProviderCall(t *testing.T
 }
 
 func TestRunPelicanTestRejectsUnsupportedAccountTypesBeforeAnyProviderCall(t *testing.T) {
-	platforms := []string{PlatformOpenAI, PlatformAnthropic, PlatformGemini, PlatformGrok, PlatformAntigravity, PlatformKimi, PlatformZhipu, PlatformDeepseek}
+	platforms := []string{PlatformOpenAI, PlatformAnthropic, PlatformGemini, PlatformGrok, PlatformAntigravity, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax}
 	for _, platform := range platforms {
 		t.Run(platform, func(t *testing.T) {
 			account := &Account{ID: 1, Platform: platform, Type: "unsupported_fixture_type", Status: StatusActive, Schedulable: true, Credentials: map[string]any{"api_key": "fixture-key"}}
@@ -727,6 +727,7 @@ func TestRunPelicanTestCNProtocolAdaptersPreservePrompt(t *testing.T) {
 		protocol string
 		response string
 	}{
+		{"minimax anthropic", PlatformMiniMax, APIProtocolAnthropic, "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"" + html + "\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n"},
 		{"zhipu anthropic", PlatformZhipu, APIProtocolAnthropic, "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"" + html + "\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n"},
 		{"deepseek responses", PlatformDeepseek, APIProtocolResponses, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"" + html + "\"}\n\ndata: {\"type\":\"response.completed\"}\n\n"},
 	} {

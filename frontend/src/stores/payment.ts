@@ -74,9 +74,11 @@ export const usePaymentStore = defineStore('payment', () => {
   }
 
   /** Poll order status by ID (read-only, no upstream check) */
-  async function pollOrderStatus(orderId: number): Promise<PaymentOrder | null> {
+  async function pollOrderStatus(orderId: number, isActive?: () => boolean): Promise<PaymentOrder | null> {
+    if (isActive && !isActive()) return null
     try {
       const response = await paymentAPI.getOrder(orderId)
+      if (isActive && !isActive()) return null
       const order = response.data
       if (currentOrder.value?.id === orderId) {
         currentOrder.value = order

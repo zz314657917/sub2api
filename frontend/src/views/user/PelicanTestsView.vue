@@ -12,6 +12,7 @@
             <label>页面名称<input v-model="settingsDraft.display_name" :disabled="settingsLoading || settingsSaving" maxlength="40" aria-label="页面名称" /></label>
             <label>共享测试提示词<textarea v-model="settingsDraft.prompt" :disabled="settingsLoading || settingsSaving" maxlength="20000" rows="8" aria-label="共享测试提示词" /></label>
             <PelicanGroupOrderSettings v-model="groupOrderDraft" :groups="orderGroups" :loading="orderGroupsLoading" :error="orderGroupsFailed" :disabled="!settingsLoaded || settingsLoading || settingsSaving" @retry="loadOrderGroups" />
+            <PelicanHomePublication v-if="showSettings && settingsLoaded" v-model:enabled="settingsDraft.home_public_enabled" :disabled="settingsLoading || settingsSaving" />
             <PelicanReferenceSettings v-model="radarDraft" :catalog="referenceCatalog" :loading="referenceCatalogLoading" :disabled="!settingsLoaded || settingsLoading || settingsSaving" @validity-change="referenceSettingsValid = $event" />
             <p v-if="settingsError" role="alert">{{ settingsError }}</p>
             <div><button v-if="!settingsLoaded" type="button" :disabled="settingsLoading" @click="loadSettings">重新加载</button><button type="button" :disabled="!settingsLoaded || settingsLoading || settingsSaving" @click="restoreDefaultSettings">恢复默认</button><button type="button" :disabled="!settingsLoaded || settingsLoading || settingsSaving || !referenceSettingsValid" @click="saveSettings">{{ settingsSaving ? '保存中…' : '保存设置' }}</button></div>
@@ -157,6 +158,7 @@ import { createPelicanArtwork, providePelicanArtwork } from '@/components/pelica
 import PelicanPlansPanel from '@/components/pelican/PelicanPlansPanel.vue'
 import PelicanReferenceScores from '@/components/pelican/PelicanReferenceScores.vue'
 import PelicanReferenceSettings from '@/components/pelican/PelicanReferenceSettings.vue'
+import PelicanHomePublication from '@/components/pelican/PelicanHomePublication.vue'
 import PelicanGroupOrderSettings from '@/components/pelican/PelicanGroupOrderSettings.vue'
 import { buildPelicanListParams, cleanupPelicanPlan, createPelicanPlan, deletePelicanPlan, getPelicanTestSettings, getPelicanReferenceScores, getPelicanReferenceCatalog, listPelicanHistory, listPelicanPlans, listPelicanTests, resumePelicanPlan, runPelicanPlan, updatePelicanPlan, updatePelicanTestSettings, type PelicanEntry, type PelicanPlan, type PelicanPlanInput, type PelicanResult, type PelicanTestSettings, type PelicanReferenceScores as ReferenceScores, type PelicanReferenceCatalog, type PelicanReferenceSettings as ReferenceSettings } from '@/api/pelicanTests'
 import { getAll as getAllAdminGroups } from '@/api/admin/groups'
@@ -269,7 +271,7 @@ let referenceAbort: AbortController | undefined
 let referenceCatalogAbort: AbortController | undefined
 
 function copySettings(settings: PelicanTestSettings): PelicanTestSettings {
-  return { ...settings, group_order: [...(settings.group_order ?? [])], ...(settings.radar ? { radar: { enabled: settings.radar.enabled, selections: settings.radar.selections.map(item => ({ ...item })) } } : {}) }
+  return { ...settings, home_public_enabled: settings.home_public_enabled === true, home_public_group_ids: [], group_order: [...(settings.group_order ?? [])], ...(settings.radar ? { radar: { enabled: settings.radar.enabled, selections: settings.radar.selections.map(item => ({ ...item })) } } : {}) }
 }
 function resetReferenceSession(): void {
   referenceRequestVersion++; referenceCatalogVersion++

@@ -237,6 +237,11 @@ func RegisterAuthRoutes(
 		)
 	}
 
+	if h.PelicanTest != nil {
+		v1.GET("/public/model-observatory", h.PelicanTest.HomeManifest)
+		v1.GET("/public/model-observatory/images/:name", h.PelicanTest.HomeImage)
+	}
+
 	// 公开设置（无需认证）
 	settings := v1.Group("/settings")
 	{

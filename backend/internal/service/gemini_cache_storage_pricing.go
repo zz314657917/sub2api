@@ -85,10 +85,12 @@ func (s *BillingService) CacheStoragePricePerTokenHour(model string) float64 {
 
 // identifiedCacheStoragePricing does not use general model-family price fallbacks.
 func (s *PricingService) identifiedCacheStoragePricing(model string) *LiteLLMModelPricing {
- s.mu.RLock()
- defer s.mu.RUnlock()
- for _, candidate := range s.buildModelLookupCandidates(strings.ToLower(strings.TrimSpace(model))) {
-  if p := s.pricingData[candidate]; p != nil { return p }
- }
- return nil
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, candidate := range s.buildModelLookupCandidates(strings.ToLower(strings.TrimSpace(model))) {
+		if p := s.pricingData[candidate]; p != nil {
+			return p
+		}
+	}
+	return nil
 }

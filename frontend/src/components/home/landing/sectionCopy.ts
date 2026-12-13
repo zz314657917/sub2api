@@ -30,12 +30,10 @@ const zh = {
     time: '时间', model: '模型', key: '密钥', input: '输入', output: '输出', duration: '耗时', note: '示例数据，不代表实际价格', prices: '价格以模型广场为准',
   },
   obs: {
-    kicker: '模型实测 · 快照示例', title: '看一看各分组的出图结果', description: '点开图片，可以对照不同分组生成的画面和各自的耗时。',
-    names: ['GPT 分组', 'GPT 高速分组', 'GPT Pro 分组', 'GPT 分组', '特价 GPT 分组'],
-    labels: ['标准线路', 'Ultra-fast', 'Pro', 'API Key 线路', '动态定价'],
-    alts: ['海边骑行的鹈鹕和黄色小动物', '海边骑行的熊猫和黄色小动物', '鹈鹕载着黄色小动物在海边骑行', '熊猫与黄色小动物骑行在海岸公路', '戴帽子的熊猫载着黄色小动物骑行'],
-    view: (name: string, round: number) => `查看${name}第 ${round} 轮图片`, round: (n: number) => `生成成功 · 第 ${n} 轮`, time: '生成耗时', seconds: '秒',
-    note: '本站绘图实测快照示例 · 2026 年 11 月 23–24 日。单次结果不代表模型的完整能力，也不是实时线路状态。',
+    kicker: '测试计划', title: '模型智商实测', description: '各分组的近期测试记录与生成作品。', success: '生成成功', failed: '生成失败', all: '全部分组', records: '测试记录',
+    view: (name: string, model: string, round: number) => `查看${name} ${model} 第 ${round} 轮图片`, round: (n: number) => `第 ${n} 轮`, time: '生成耗时', seconds: '秒', tested: '测试时间',
+    empty: '暂无公开测试结果。', missing: '暂无公开缩略图', retry: '重试加载图片', stale: '暂时无法刷新，以下仍为上次读取的结果。',
+    note: '单次结果不代表模型的完整能力，也不是实时线路状态。',
   },
   faq: {
     title: '常见问题', entries: [
@@ -82,11 +80,10 @@ const en: typeof zh = {
     time: 'Time', model: 'Model', key: 'Key', input: 'Input', output: 'Output', duration: 'Duration', note: 'Illustrative data, not actual charges', prices: 'See the model catalog for prices',
   },
   obs: {
-    kicker: 'Model tests · Sample snapshots', title: 'Compare images from different groups', description: 'Open an image to inspect the result and compare how long each group took.',
-    names: ['GPT group', 'High-speed GPT group', 'GPT Pro group', 'GPT group', 'Value GPT group'], labels: ['Standard route', 'Ultra-fast', 'Pro', 'API key route', 'Dynamic pricing'],
-    alts: ['A pelican and a small yellow animal cycling by the sea', 'A panda and a small yellow animal cycling by the sea', 'A pelican carrying a small yellow animal on a seaside bike ride', 'A panda and a small yellow animal on a coastal road', 'A panda in a hat cycling with a small yellow animal'],
-    view: (name, round) => `Open image from ${name}, round ${round}`, round: n => `Completed · Round ${n}`, time: 'Generation time', seconds: 's',
-    note: 'Sample snapshots from image tests on November 23–24, 2026. A single result does not represent overall model capability or live route status.',
+    kicker: 'Test plans', title: 'Model performance tests', description: 'Recent test results and artwork by group.', success: 'Succeeded', failed: 'Failed', all: 'All groups', records: 'Test results',
+    view: (name, model, round) => `Open ${name} ${model} image, round ${round}`, round: n => `Round ${n}`, time: 'Generation time', seconds: 's', tested: 'Tested',
+    empty: 'No public test results available.', missing: 'No public thumbnail available', retry: 'Retry image', stale: 'Refresh unavailable. Showing the last results received.',
+    note: 'A single result does not represent overall model capability or live route status.',
   },
   faq: {
     title: 'Frequently asked questions', entries: [
