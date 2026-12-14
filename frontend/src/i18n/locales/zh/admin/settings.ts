@@ -584,7 +584,7 @@ export default {
         rechargeFeeRateHint: '用户购买积分时额外收取的手续费百分比，0 表示不收取手续费',
         rechargeFeePreview: '预览：购买 100 元，手续费 {fee} 元',
         rechargePackages: '积分档位',
-        rechargePackagesHint: '用户只能选择启用中的档位；每档支付金额最低 5 元，到账积分可高于支付金额。',
+        rechargePackagesHint: '用户只能选择已启用的档位，每档最低 5 元。每个账号每种金额首充只送首充奖励，复购只送固定赠分。没有首充奖励时，首次也送固定赠分。',
         rechargePackageAdd: '新增档位',
         rechargePackageRemove: '删除',
         rechargePackageEnabled: '启用',

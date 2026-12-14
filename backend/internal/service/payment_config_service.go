@@ -461,11 +461,11 @@ func NormalizeRechargePackages(packages []RechargePackage) ([]RechargePackage, e
 		pkg.FixedBonusAmount, pkg.FirstBonusPercent = &fixed, &percent
 		// Compare in decimal before any conversion of an oversized result to float64.
 		first := rechargePackageFirstBonus(pkg.PayAmount, percent)
-		total := decimal.NewFromFloat(pkg.PayAmount).Add(decimal.NewFromFloat(fixed)).Add(first)
-		if total.GreaterThan(decimal.NewFromFloat(maxRechargePackageAmount)) {
+		largestBonus := decimal.Max(decimal.NewFromFloat(fixed), first)
+		if decimal.NewFromFloat(pkg.PayAmount).Add(largestBonus).GreaterThan(decimal.NewFromFloat(maxRechargePackageAmount)) {
 			return nil, rechargePackageAmountOutOfRange(pkg.ID)
 		}
-		pkg.CreditedAmount, _ = total.Float64()
+		pkg.CreditedAmount = pkg.credit(true)
 		if strings.TrimSpace(pkg.Label) == "" {
 			pkg.Label = formatRechargePackageLabel(pkg.PayAmount)
 		} else {
@@ -500,7 +500,7 @@ func validRechargePackageMoney(value float64) bool {
 }
 
 func rechargePackageAmountOutOfRange(id string) error {
-	return infraerrors.BadRequest("INVALID_RECHARGE_PACKAGE", "recharge package amounts including first purchase total must be between 0 and 999999999999.99").
+	return infraerrors.BadRequest("INVALID_RECHARGE_PACKAGE", "recharge package amounts including first and repeat purchase totals must be between 0 and 999999999999.99").
 		WithMetadata(map[string]string{"id": id, "max": fmt.Sprintf("%.2f", maxRechargePackageAmount)})
 }
 

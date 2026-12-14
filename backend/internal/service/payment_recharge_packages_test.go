@@ -73,7 +73,7 @@ func TestRechargePackageCheckoutViewsReflectFirstRechargeBonusStatus(t *testing.
 	require.Equal(t, 10.0, views[0].EffectiveBonusAmount)
 
 	_, err = client.RedeemCode.Create().
-		SetCode(firstRechargePackageBonusRedeemCode(user.ID)).
+		SetCode(firstRechargePackageBonusRedeemCode(user.ID, 50)).
 		SetType(RedeemTypeMonthlyRecharge).
 		SetValue(10).
 		SetStatus(StatusUsed).
@@ -90,7 +90,52 @@ func TestRechargePackageCheckoutViewsReflectFirstRechargeBonusStatus(t *testing.
 	require.Equal(t, 0.0, views[0].EffectiveBonusAmount)
 }
 
-func TestAdjustBalanceOrderForRechargePackageClaimsOncePerUser(t *testing.T) {
+func TestRechargePackageEachAmountHasItsOwnFirstBonus(t *testing.T) {
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+	user := createRechargePackageTestUser(t, ctx, client, "per-price")
+	svc := &PaymentService{entClient: client, userRepo: &rechargePackageTxUserRepo{}}
+	packages := []RechargePackage{
+		{ID: "renamed", Enabled: true, PayAmount: 10, CreditedAmount: 12},
+		{ID: "pkg-50", Enabled: true, PayAmount: 50, CreditedAmount: 60},
+	}
+	first := createRechargePackageTestOrder(t, ctx, client, user, "ten", 10, 12, "202606")
+	first, err := client.PaymentOrder.UpdateOneID(first.ID).SetPayAmount(10.5).SetFeeRate(5).Save(ctx)
+	require.NoError(t, err)
+	adjusted, err := svc.creditBalanceOrder(ctx, first)
+	require.NoError(t, err)
+	require.Equal(t, 12.0, adjusted.Amount)
+	views, all, at, err := svc.RechargePackageCheckoutViews(ctx, user.ID, packages)
+	require.NoError(t, err)
+	require.False(t, all)
+	require.Empty(t, at)
+	require.Zero(t, views[0].EffectiveFirstBonusAmount)
+	require.Equal(t, 10.0, views[1].EffectiveFirstBonusAmount)
+	for _, pkg := range packages {
+		_, available, err := svc.resolveRechargePackageForOrder(ctx, CreateOrderRequest{
+			UserID: user.ID, OrderType: payment.OrderTypeBalance, RechargePackageID: pkg.ID,
+		}, &PaymentConfig{RechargePackages: packages})
+		require.NoError(t, err)
+		require.Equal(t, pkg.PayAmount == 50, available)
+	}
+	second := createRechargePackageTestOrder(t, ctx, client, user, "fifty", 50, 60, "202606")
+	adjusted, err = svc.creditBalanceOrder(ctx, second)
+	require.NoError(t, err)
+	require.Equal(t, 60.0, adjusted.Amount)
+	repeat := createRechargePackageTestOrder(t, ctx, client, user, "repeat-ten", 10, 12, "202607")
+	adjusted, err = svc.creditBalanceOrder(ctx, repeat)
+	require.NoError(t, err)
+	require.Equal(t, 10.0, adjusted.Amount)
+	_, all, at, err = svc.RechargePackageCheckoutViews(ctx, user.ID, packages)
+	require.NoError(t, err)
+	require.True(t, all)
+	require.NotEmpty(t, at)
+	u, err := client.User.Get(ctx, user.ID)
+	require.NoError(t, err)
+	require.Equal(t, 82.0, u.Balance)
+}
+
+func TestAdjustBalanceOrderForRechargePackageClaimsOncePerAmount(t *testing.T) {
 	ctx := context.Background()
 	client := newPaymentConfigServiceTestClient(t)
 	user := createRechargePackageTestUser(t, ctx, client, "claim-once")
@@ -135,17 +180,19 @@ func TestAdjustBalanceOrderForRechargePackageZeroBonusStillConsumesFirstRecharge
 	second := createRechargePackageTestOrder(t, ctx, client, user, "bonus-second", 50, 60, "202606")
 	adjusted, err = svc.creditBalanceOrder(ctx, second)
 	require.NoError(t, err)
-	require.Equal(t, 50.0, adjusted.Amount)
-	require.Equal(t, 1, monthlyRechargeBonusAuditCount(t, ctx, client, second.ID, "MONTHLY_RECHARGE_BONUS_SKIPPED"))
+	require.Equal(t, 60.0, adjusted.Amount)
+	require.Equal(t, 1, monthlyRechargeBonusAuditCount(t, ctx, client, second.ID, monthlyRechargeBonusAudit))
 }
 
-func TestRechargePackageLegacyMonthlyClaimBlocksFirstRechargeBonus(t *testing.T) {
+func TestRechargePackageLegacyMonthlyClaimBlocksOnlySameAmount(t *testing.T) {
 	ctx := context.Background()
 	client := newPaymentConfigServiceTestClient(t)
 	user := createRechargePackageTestUser(t, ctx, client, "legacy-monthly-claim")
 	now := time.Date(2026, 6, 10, 8, 0, 0, 0, time.UTC)
+	prior := createRechargePackageTestOrder(t, ctx, client, user, "legacy-source", 50, 60, "202606")
 	_, err := client.RedeemCode.Create().
 		SetCode(monthlyRechargeBonusRedeemCode(user.ID, "202606")).
+		SetNotes(rechargePackageMarkerNotes(prior.ID)).
 		SetType(RedeemTypeMonthlyRecharge).
 		SetValue(10).
 		SetStatus(StatusUsed).
@@ -162,6 +209,33 @@ func TestRechargePackageLegacyMonthlyClaimBlocksFirstRechargeBonus(t *testing.T)
 	require.Equal(t, 50.0, adjusted.Amount)
 	require.False(t, firstRechargePackageBonusCodeExists(t, ctx, client, user.ID))
 	require.Equal(t, 1, monthlyRechargeBonusAuditCount(t, ctx, client, order.ID, "MONTHLY_RECHARGE_BONUS_SKIPPED"))
+	other := createRechargePackageTestOrder(t, ctx, client, user, "legacy-other", 10, 12, "202607")
+	adjusted, err = svc.creditBalanceOrder(ctx, other)
+	require.NoError(t, err)
+	require.Equal(t, 12.0, adjusted.Amount)
+}
+
+func TestRechargePackageHistoricalFirstBonusUsesOriginalPrice(t *testing.T) {
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+	user := createRechargePackageTestUser(t, ctx, client, "old-price")
+	svc := &PaymentService{entClient: client}
+	old := createRechargePackageTestOrder(t, ctx, client, user, "old-price", 10, 12, "202606")
+	err := client.PaymentOrder.UpdateOneID(old.ID).SetPayAmount(10.5).SetFeeRate(5).SetStatus(OrderStatusCompleted).Exec(ctx)
+	require.NoError(t, err)
+	err = client.RedeemCode.Create().SetCode("FRPB" + strconv.FormatInt(user.ID, 36)).SetType(RedeemTypeMonthlyRecharge).
+		SetStatus(StatusUsed).SetUsedBy(user.ID).SetValue(2).Exec(ctx)
+	require.NoError(t, err)
+	views, _, _, err := svc.RechargePackageCheckoutViews(ctx, user.ID, []RechargePackage{
+		{ID: "renamed", Enabled: true, PayAmount: 10, CreditedAmount: 12},
+		{ID: "fee", Enabled: true, PayAmount: 10.5, CreditedAmount: 12.5},
+		{ID: "credit", Enabled: true, PayAmount: 12, CreditedAmount: 14},
+	})
+	require.NoError(t, err)
+	require.Zero(t, views[0].EffectiveFirstBonusAmount)
+	require.Equal(t, 2.0, views[1].EffectiveFirstBonusAmount)
+	require.Equal(t, 2.0, views[2].EffectiveFirstBonusAmount)
+	require.Equal(t, 10.01, rechargeOrderTierAmount(&dbent.PaymentOrder{PayAmount: 10.22, FeeRate: 2, Amount: 20.02}))
 }
 
 func TestMonthlyRechargeBonusClaimReleasedWhenBalanceRedeemFails(t *testing.T) {
@@ -224,6 +298,40 @@ func TestMonthlyRechargeBonusDoesNotMarkOrderAsFirstRechargeBonus(t *testing.T) 
 	require.False(t, hasBonus)
 }
 
+func TestRechargePackageExclusiveBonuses(t *testing.T) {
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+	user := createRechargePackageTestUser(t, ctx, client, "exclusive")
+	svc := &PaymentService{entClient: client, userRepo: &rechargePackageTxUserRepo{}}
+	fixed, percent := 10.0, 20.0
+	packages, err := NormalizeRechargePackages([]RechargePackage{
+		{ID: "tier", Enabled: true, PayAmount: 100, FixedBonusAmount: &fixed, FirstBonusPercent: &percent},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 120.0, packages[0].CreditedAmount)
+	for i, want := range []float64{120, 110} {
+		views, _, _, err := svc.RechargePackageCheckoutViews(ctx, user.ID, packages)
+		require.NoError(t, err)
+		require.Equal(t, 20.0, views[0].BonusAmount)
+		require.Equal(t, want-100, views[0].EffectiveBonusAmount)
+		require.Equal(t, want, views[0].EffectiveCreditedAmount)
+		o := createRechargePackageTestOrder(t, ctx, client, user, "exclusive-"+strconv.Itoa(i), 100, 120, "202606")
+		snapshot := addRechargePackageSnapshot(nil, CreateOrderRequest{
+			RechargePackageID: "tier", RechargePackagePayAmount: 100, RechargePackageCreditedAmount: 120,
+			RechargePackageBonusVersion: rechargePackageBonusVersion, RechargePackageFixedBonus: fixed, RechargePackageFirstPercent: percent,
+		})
+		require.NoError(t, client.PaymentOrder.UpdateOneID(o.ID).SetProviderSnapshot(snapshot).Exec(ctx))
+		credited, err := svc.creditBalanceOrder(ctx, o)
+		require.NoError(t, err)
+		require.Equal(t, want, credited.Amount)
+	}
+	pkg := RechargePackage{PayAmount: 100, FixedBonusAmount: &fixed, FirstBonusPercent: &percent}
+	percent = 5
+	require.Equal(t, 105.0, pkg.credit(true))
+	percent = 0
+	require.Equal(t, 110.0, pkg.credit(true))
+}
+
 func TestRechargePackageConcurrentCredit(t *testing.T) {
 	for _, failFirst := range []bool{false, true} {
 		t.Run(strconv.FormatBool(failFirst), func(t *testing.T) {
@@ -274,7 +382,7 @@ func TestRechargePackageConcurrentCredit(t *testing.T) {
 			reloaded, err := client.PaymentOrder.Get(ctx, second.ID)
 			require.NoError(t, err)
 			if failFirst {
-				require.Equal(t, 63.0, reloaded.Amount)
+				require.Equal(t, 60.0, reloaded.Amount)
 			} else {
 				require.Equal(t, 53.0, reloaded.Amount)
 			}
@@ -284,8 +392,8 @@ func TestRechargePackageConcurrentCredit(t *testing.T) {
 			require.NoError(t, err)
 			u, err := client.User.Get(ctx, user.ID)
 			require.NoError(t, err)
-			require.Equal(t, 116.0, u.Balance)
-			require.Equal(t, 116.0, u.TotalRecharged)
+			require.Equal(t, 113.0, u.Balance)
+			require.Equal(t, 113.0, u.TotalRecharged)
 		})
 	}
 }
@@ -322,9 +430,13 @@ func TestRechargePackageHistoryRequiresBalanceCredit(t *testing.T) {
 				require.NoError(t, err)
 			}
 			svc := &PaymentService{entClient: client}
-			claimed, _, err := svc.MonthlyRechargeBonusClaimStatus(ctx, user.ID)
+			views, _, _, err := svc.RechargePackageCheckoutViews(ctx, user.ID, []RechargePackage{
+				{ID: "same", Enabled: true, PayAmount: 50, CreditedAmount: 60},
+				{ID: "other", Enabled: true, PayAmount: 100, CreditedAmount: 120},
+			})
 			require.NoError(t, err)
-			require.Equal(t, tc.blocks, claimed)
+			require.Equal(t, tc.blocks, views[0].EffectiveFirstBonusAmount == 0)
+			require.Equal(t, 20.0, views[1].EffectiveFirstBonusAmount)
 		})
 	}
 }
@@ -515,7 +627,7 @@ func monthlyRechargeBonusCodeExists(t *testing.T, ctx context.Context, client *d
 func firstRechargePackageBonusCodeExists(t *testing.T, ctx context.Context, client *dbent.Client, userID int64) bool {
 	t.Helper()
 	exists, err := client.RedeemCode.Query().
-		Where(redeemcode.CodeEQ(firstRechargePackageBonusRedeemCode(userID))).
+		Where(firstRechargePackageBonusPredicate(userID), redeemcode.CodeHasPrefix(rechargePackageCodePrefix(userID))).
 		Exist(ctx)
 	require.NoError(t, err)
 	return exists

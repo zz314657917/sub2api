@@ -592,7 +592,7 @@ export default {
         rechargeFeeRateHint: 'Percentage of service fee charged on top of purchase amount, 0 means no fee',
         rechargeFeePreview: 'Preview: Buy 100, fee {fee}',
         rechargePackages: 'Credit Packages',
-        rechargePackagesHint: 'Users can only choose enabled packages. Pay amount must be at least 5, credited amount may include bonus credits.',
+        rechargePackagesHint: 'Only enabled packages are available (minimum 5). Each account earns only the first recharge bonus once per amount. Fixed credits apply to repeat purchases or when there is no first bonus.',
         rechargePackageAdd: 'Add Package',
         rechargePackageRemove: 'Remove',
         rechargePackageEnabled: 'Enabled',

@@ -241,9 +241,37 @@ describe('PaymentView WeChat JSAPI flow', () => {
     }
   })
 
+  it('shows claimed and available first bonuses independently by recharge amount', async () => {
+    routeState.query = {}
+    getCheckoutInfo.mockResolvedValue({ data: {
+      ...checkoutInfoFixture().data,
+      monthly_recharge_bonus_claimed: false,
+      recharge_packages: [
+        { id: 'small', pay_amount: 10, credited_amount: 11, effective_credited_amount: 10, first_bonus_amount: 1, effective_first_bonus_amount: 0 },
+        { id: 'large', pay_amount: 50, credited_amount: 55, effective_credited_amount: 55, first_bonus_amount: 5, effective_first_bonus_amount: 5 },
+      ],
+    } })
+    const wrapper = shallowMount(PaymentView, {
+      global: { stubs: { AppLayout: { template: '<div><slot /></div>' } } },
+    })
+    try {
+      await flushPromises()
+      const [small, large] = wrapper.findAll('button.pricing-preset')
+      expect(wrapper.text()).toContain('One first recharge bonus per amount')
+      expect(small.text()).toContain('Already claimed')
+      expect(large.text()).toContain('Estimated first recharge bonus: ✪ 5')
+      await small.trigger('click')
+      expect(wrapper.get('.pricing-recharge-summary').text()).toContain('Already claimed')
+      await large.trigger('click')
+      expect(wrapper.get('.pricing-recharge-summary').text()).not.toContain('Already claimed')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it.each([
-    { state: 'eligible', claimed: false, fixed: 7, first: 13, effectiveFirst: 13, credited: 120,
-      gifts: [['Fixed bonus', '✪ 7'], ['Estimated first recharge bonus', '✪ 13']] },
+    { state: 'eligible', claimed: false, fixed: 7, first: 13, effectiveFirst: 13, credited: 113,
+      gifts: [['Estimated first recharge bonus', '✪ 13']] },
     { state: 'claimed', claimed: true, fixed: 7, first: 13, effectiveFirst: 0, credited: 107,
       gifts: [['Fixed bonus', '✪ 7'], ['Estimated first recharge bonus', 'Already claimed']] },
     { state: 'fixed only', claimed: false, fixed: 7, first: 0, effectiveFirst: 0, credited: 107,
@@ -255,9 +283,9 @@ describe('PaymentView WeChat JSAPI flow', () => {
       ...checkoutInfoFixture().data,
       recharge_fee_rate: 2,
       monthly_recharge_bonus_claimed: claimed,
-      recharge_packages: [{ id: 'pack', pay_amount: 100, credited_amount: 100 + fixed + first,
-        bonus_amount: fixed + first, fixed_bonus_amount: fixed, first_bonus_amount: first,
-        effective_first_bonus_amount: effectiveFirst, effective_bonus_amount: fixed + effectiveFirst,
+      recharge_packages: [{ id: 'pack', pay_amount: 100, credited_amount: 100 + (first || fixed),
+        bonus_amount: first || fixed, fixed_bonus_amount: fixed, first_bonus_amount: first,
+        effective_first_bonus_amount: effectiveFirst, effective_bonus_amount: effectiveFirst || fixed,
         effective_credited_amount: credited, sort_order: 1 }],
     } })
     createOrder.mockResolvedValue({ ...jsapiOrderFixture('pack-token'), result_type: 'qr_code', qr_code: 'mock-qr' })

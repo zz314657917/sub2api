@@ -58,8 +58,8 @@
                         <div>
                           <div class="flex flex-wrap items-center justify-between gap-3">
                             <p class="pricing-strong text-sm font-bold">{{ pt('rechargeStep') }}</p>
-                            <span class="pricing-section-tag rounded-md px-2.5 py-1 text-xs font-medium">
-                              {{ checkout.monthly_recharge_bonus_claimed ? pt('monthlyBonusClaimed') : pt('monthlyBonusAvailable') }}
+                            <span v-if="rechargePackages.some(pkg => (pkg.first_bonus_amount ?? 0) > 0)" class="pricing-section-tag rounded-md px-2.5 py-1 text-xs font-medium">
+                              {{ pt('firstBonusRule') }}
                             </span>
                           </div>
                           <div v-if="rechargePackages.length === 0" class="pricing-subpanel mt-5 rounded-xl p-5 text-sm">
@@ -641,8 +641,7 @@ const pricingCatalog = {
     flexibleCredit: '灵活积分',
     creditTag: '积分用完前，永久有效',
     rechargeStep: '第一步：选择积分档位',
-    monthlyBonusAvailable: '首次充值赠送可用',
-    monthlyBonusClaimed: '已完成首充',
+    firstBonusRule: '每个金额首充一次，与固定赠额不叠加',
     fixedGift: '固定赠额',
     firstGiftEstimate: '预计首充赠额',
     noRechargePackages: '后台暂未配置可用积分档位',
@@ -716,8 +715,7 @@ const pricingCatalog = {
     flexibleCredit: 'Flexible Credit',
     creditTag: 'Valid until used up',
     rechargeStep: 'Step 1: choose a credit package',
-    monthlyBonusAvailable: 'First recharge bonus available',
-    monthlyBonusClaimed: 'First recharge completed',
+    firstBonusRule: 'One first recharge bonus per amount, not combined with fixed credits',
     fixedGift: 'Fixed bonus',
     firstGiftEstimate: 'Estimated first recharge bonus',
     noRechargePackages: 'No credit packages are currently available',
@@ -1178,12 +1176,13 @@ function formatRechargeCreditAmount(value: number): string {
 
 function rechargeGiftLines(pkg: RechargePackage): { label: string; value: string }[] {
   const lines = []
+  if (pkg.effective_first_bonus_amount !== undefined && pkg.effective_first_bonus_amount > 0) {
+    return [{ label: pt('firstGiftEstimate'), value: formatRechargeCreditAmount(pkg.effective_first_bonus_amount) }]
+  }
   if (pkg.fixed_bonus_amount !== undefined && pkg.fixed_bonus_amount > 0) {
     lines.push({ label: pt('fixedGift'), value: formatRechargeCreditAmount(pkg.fixed_bonus_amount) })
   }
-  if (pkg.effective_first_bonus_amount !== undefined && pkg.effective_first_bonus_amount > 0) {
-    lines.push({ label: pt('firstGiftEstimate'), value: formatRechargeCreditAmount(pkg.effective_first_bonus_amount) })
-  } else if (checkout.value.monthly_recharge_bonus_claimed && (pkg.first_bonus_amount ?? 0) > 0) {
+  if ((pkg.first_bonus_amount ?? 0) > 0 && pkg.effective_first_bonus_amount === 0) {
     lines.push({ label: pt('firstGiftEstimate'), value: pt('bonusAlreadyClaimedSummary') })
   }
   // Older checkout responses only report a total. Do not infer a first gift from it.

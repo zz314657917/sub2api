@@ -7279,8 +7279,8 @@
                           <th class="whitespace-nowrap px-2 py-2">{{ t("admin.settings.payment.rechargePackageEnabled") }}</th>
                           <th class="min-w-36 px-2 py-2">{{ t("admin.settings.payment.rechargePackageLabel") }}</th>
                           <th class="min-w-32 px-2 py-2">{{ t("admin.settings.payment.rechargePackagePayAmount") }}</th>
-                          <th class="min-w-32 px-2 py-2">{{ localText("每次固定赠分", "Fixed credits per purchase") }}</th>
-                          <th class="min-w-28 px-2 py-2">{{ localText("首充额外比例 (%)", "First purchase extra (%)") }}</th>
+                          <th class="min-w-32 px-2 py-2">{{ localText("固定赠分", "Fixed credits") }}</th>
+                          <th class="min-w-28 px-2 py-2">{{ localText("首充赠送比例 (%)", "First recharge bonus (%)") }}</th>
                           <th class="min-w-32 px-2 py-2">{{ localText("到账预览（首充 / 复购）", "Credits (first / repeat)") }}</th>
                           <th class="min-w-24 px-2 py-2">{{ t("admin.settings.payment.rechargePackageSortOrder") }}</th>
                           <th class="w-20 px-2 py-2"></th>
@@ -9415,8 +9415,9 @@ function rechargePackageCreditCents(pay: number, fixed: number, percent: number)
       [pay, fixed].some((amount) => amount > maxRechargePackageCents / 100)) return null;
   const payCents = roundRechargeDecimal(pay, 100n);
   const repeat = payCents + roundRechargeDecimal(fixed, 100n);
-  const first = repeat + roundRechargeDecimal(percent, BigInt(payCents), 2);
-  return first <= maxRechargePackageCents ? { first, repeat } : null;
+  const firstBonus = roundRechargeDecimal(percent, BigInt(payCents), 2);
+  const first = firstBonus > 0 ? payCents + firstBonus : repeat;
+  return Math.max(first, repeat) <= maxRechargePackageCents ? { first, repeat } : null;
 }
 
 function rechargePackageBonusPreview(pkg: PaymentRechargePackage): string {
@@ -9520,7 +9521,7 @@ function normalizeRechargePackagesForSave(): PaymentRechargePackage[] | null {
       return null;
     }
     if (!rechargePackageCreditCents(Number(pkg.pay_amount), fixedBonus, firstPercent)) {
-      appStore.showError(localText("档位金额和首充比例必须是非负数，首充总到账不得超过 999,999,999,999.99。", "Tier amounts and first recharge percent must be nonnegative; total first credits cannot exceed 999,999,999,999.99."));
+      appStore.showError(localText("档位金额和首充比例必须是非负数，首充和复购到账均不得超过 999,999,999,999.99。", "Tier amounts and first recharge percent must be nonnegative; first and repeat credits cannot exceed 999,999,999,999.99."));
       return null;
     }
     const enabled = pkg.enabled === true;
