@@ -26,8 +26,8 @@ import { extractApiErrorMessage } from '@/utils/apiError'
 
 const emit = defineEmits<{ busy: [value: boolean]; saved: [] }>()
 const fields = [
-  { key: 'official_multiplier', label: '官方版展示倍率', hint: '仅调整官方版的公开参考价，不修改账单。' },
-  { key: 'special_multiplier', label: '特价版按秒计费倍率', hint: '仅用于新任务；已创建的任务保留原倍率。' },
+  { key: 'official_multiplier', label: '官方折扣版结算倍率', hint: '已核准线路按每个实际扣除的积分对应 1 个本站余额单位，再乘此倍率；不叠加分组或用户倍率。仅对新任务生效。' },
+  { key: 'special_multiplier', label: '特价版按秒计费倍率', hint: '独立于官方折扣版。仅用于新任务；已创建的任务保留原倍率。' },
 ] as const
 const policy = ref<SeedancePolicy | null>(null)
 const draft = reactive<SeedanceOverrides>({ official_multiplier: '', special_multiplier: '' })

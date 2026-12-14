@@ -188,13 +188,14 @@ describe('ModelPlazaView model discovery', () => {
       category: 'video',
       platform: 'bytedance',
       description: '标准版、Flash 为官方价的 72.45%；官转版（ORelay）为 82.8%。',
-      price_multiplier: 1,
+      price_multiplier: 0.85,
+      supported_groups: createCatalog().groups[0].supported_groups,
       sort_order: 1,
       enabled: true,
       rows: [{
         id: 'row-1786974745545',
         spec: '1080P',
-        our_price: '¥55.7865/M token',
+        our_price: '✪52.92/M token',
         official_price: '¥77/M token',
         saving: '27.55%',
         note: '无参考视频',
@@ -203,7 +204,7 @@ describe('ModelPlazaView model discovery', () => {
       }, {
         id: 'row-1786974750779',
         spec: '1080P-input',
-        our_price: '¥33.327/M token',
+        our_price: '✪35.8/M token',
         official_price: '¥46/M token',
         saving: '27.55%',
         note: '有参考视频，输入与输出视频用量合计计费',
@@ -216,15 +217,17 @@ describe('ModelPlazaView model discovery', () => {
     await flushPromises()
 
     const text = wrapper.get('.model-card-grid').text()
-    const columns = ['规格', '官方价格', '我们的价格', '节省']
+    const columns = ['规格', '官方公开参考价', '本站参考价', '节省']
     expect(wrapper.findAll('td[data-label="节省"]').map((cell) => cell.text())).toEqual(['27.55%', '27.55%'])
     expect(wrapper.findAll('thead th').map((cell) => cell.text())).toEqual(columns)
     expect(wrapper.get('tbody tr').findAll('td').map((cell) => cell.attributes('data-label'))).toEqual(columns)
-    expect(wrapper.findAll('td[data-label="官方价格"]').map((cell) => cell.text())).toEqual(['¥77/M token', '¥46/M token'])
-    expect(text).toContain(catalog.groups[0].description)
+    expect(wrapper.findAll('td[data-label="官方公开参考价"]').map((cell) => cell.text())).toEqual(['¥77/M token', '¥46/M token'])
+    expect(text).toContain('广场价格仅供参考')
+    expect(text).toContain('实际可用规格和价格请用调用密钥')
     expect(text).not.toMatch(/八折|九折/)
-    expect(text).toContain('✪55.7865/M token')
-    expect(text).toContain('✪33.327/M token')
+    expect(wrapper.find('.model-group-rate-select').exists()).toBe(false)
+    expect(text).toContain('✪52.92/M token')
+    expect(text).toContain('✪35.8/M token')
     const reference = wrapper.findAll('.model-spec-cell')[1]
     expect(reference.get('strong').text()).toContain('有参考视频')
     expect(reference.get('strong').attributes('title')).toBe('有参考视频，输入与输出视频用量合计计费')
@@ -256,7 +259,9 @@ describe('ModelPlazaView model discovery', () => {
     const badgeLists = wrapper.findAll('.seedance-badges')
     expect(badgeLists).toHaveLength(2)
     for (const list of badgeLists) {
-      expect(list.findAll('li').map((badge) => badge.text())).toEqual(['官方满血', '按 Token 折扣计费', '支持素材引用', '返回官方视频链接'])
+      expect(list.findAll('li').map((badge) => badge.text())).toEqual(['官方规格', '按 Token 计费', '支持素材引用', '保留原调用方式'])
+      expect(list.element.parentElement?.textContent).toContain('查询')
+      expect(list.element.parentElement?.textContent).toContain('广场价格仅供参考')
     }
   })
 

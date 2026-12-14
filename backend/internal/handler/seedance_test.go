@@ -2,7 +2,10 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -38,6 +41,97 @@ func (u localArkHTTP) Do(req *http.Request, proxy string, accountID int64, concu
 	return u.HTTPUpstream.Do(req, proxy, accountID, concurrency)
 }
 
+type localOfficialSeedanceLedger struct {
+	service.GlobalAIOPCV2Ledger
+	tasks   map[string]*service.GlobalAIOPCV2Task
+	nextID  int64
+	unknown bool
+}
+
+func newLocalOfficialSeedanceLedger() *localOfficialSeedanceLedger {
+	return &localOfficialSeedanceLedger{tasks: make(map[string]*service.GlobalAIOPCV2Task)}
+}
+func (l *localOfficialSeedanceLedger) LookupReplay(_ context.Context, uid, kid, _ int64, idem, hash string) (*service.GlobalAIOPCV2Task, error) {
+	// Match the production SHA-256 representation of the internal idempotency key.
+	sum := sha256.Sum256([]byte(idem))
+	key := hex.EncodeToString(sum[:])
+	t := l.tasks[key]
+	if t == nil || t.UserID != uid || t.APIKeyID != kid {
+		return nil, sql.ErrNoRows
+	}
+	if t.RequestHash != hash {
+		return nil, service.ErrGlobalAIOPCV2Conflict
+	}
+	return t, nil
+}
+func (l *localOfficialSeedanceLedger) Reserve(_ context.Context, in service.GlobalAIOPCV2Reservation) (*service.GlobalAIOPCV2Task, bool, error) {
+	sum := sha256.Sum256([]byte(in.IdempotencyKey))
+	key := hex.EncodeToString(sum[:])
+	if old := l.tasks[key]; old != nil {
+		if old.RequestHash != in.RequestHash || old.UserID != in.UserID || old.APIKeyID != in.APIKeyID {
+			return nil, false, service.ErrGlobalAIOPCV2Conflict
+		}
+		return old, false, nil
+	}
+	l.nextID++
+	t := &service.GlobalAIOPCV2Task{ID: l.nextID, UserID: in.UserID, APIKeyID: in.APIKeyID, GroupID: in.GroupID, AccountID: in.AccountID, IdempotencyHash: key, RequestHash: in.RequestHash, Snapshot: in.Snapshot, State: "submitting"}
+	l.tasks[key] = t
+	return t, true, nil
+}
+func (l *localOfficialSeedanceLedger) GetOfficialSeedanceByPrincipal(_ context.Context, uid, kid int64, id string) (*service.GlobalAIOPCV2Task, error) {
+	for _, t := range l.tasks {
+		if t.UserID == uid && t.APIKeyID == kid && service.GlobalAIOPCV2OfficialSeedancePublicID(t) == id {
+			return t, nil
+		}
+	}
+	return nil, sql.ErrNoRows
+}
+func (l *localOfficialSeedanceLedger) GetByPrincipal(_ context.Context, uid, kid int64, id string) (*service.GlobalAIOPCV2Task, error) {
+	for _, t := range l.tasks {
+		if t.UserID == uid && t.APIKeyID == kid && t.TaskID == id && !t.Snapshot.OfficialSeedance {
+			return t, nil
+		}
+	}
+	return nil, sql.ErrNoRows
+}
+func (l *localOfficialSeedanceLedger) Bind(_ context.Context, id, _ int64, taskID string) error {
+	for _, t := range l.tasks {
+		if t.ID == id {
+			t.TaskID, t.State = taskID, "polling"
+			return nil
+		}
+	}
+	return sql.ErrNoRows
+}
+func (l *localOfficialSeedanceLedger) MarkUnknown(_ context.Context, id int64) error {
+	l.unknown = true
+	for _, t := range l.tasks {
+		if t.ID == id {
+			t.State = "unknown"
+			return nil
+		}
+	}
+	return sql.ErrNoRows
+}
+func (l *localOfficialSeedanceLedger) Observe(_ context.Context, id, _ int64, _ string, terminal service.GlobalAIOPCV2Terminal) (*service.GlobalAIOPCV2Task, error) {
+	for _, t := range l.tasks {
+		if t.ID == id {
+			t.Amount = terminal.Amount
+			if terminal.Status == "succeeded" {
+				if cost, err := t.Snapshot.Charge(*terminal.Amount); err == nil {
+					t.ChargedCost, t.State = &cost, "settled"
+				}
+			} else {
+				t.State = "refunded"
+				zero := "0"
+				t.ChargedCost = &zero
+			}
+			return t, nil
+		}
+	}
+	return nil, sql.ErrNoRows
+}
+
 type localArkTasks struct {
 	service.OpenAIVideoTaskRepository // unexpected APIMart reservation calls must fail this test
 	task                              *service.OpenAIVideoTask
@@ -64,6 +158,180 @@ func (s *localArkTasks) UpdateStatus(_ context.Context, in *service.OpenAIVideoT
 		s.task.LastStatusResponse = in.LastStatusResponse
 	}
 	return s.task, nil
+}
+
+func TestOfficialSeedanceHandlerLocalLifecycle(t *testing.T) {
+	const publicModel = "doubao-seedance-2-5-260628"
+	const upstreamModel = "sd_2.5_discount_v1"
+	const vendorID = "local-official-task"
+	const root = service.SeedanceTasksPath
+	const upstreamRoot = service.GlobalAIOPCV2TasksPath
+	var posts, gets atomic.Int32
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer local-official" {
+			http.Error(w, "auth", http.StatusUnauthorized)
+			return
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "POST " + upstreamRoot:
+			posts.Add(1)
+			var body map[string]any
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body["model"] != upstreamModel || body["prompt"] != "waves" || body["resolution"] != "720p" || body["duration"] != float64(4) {
+				http.Error(w, "bad translated request", http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":"local-official-task","status":"queued","amount":10,"purchase_cost":9}`)
+		case "GET " + upstreamRoot + "/" + vendorID:
+			n := gets.Add(1)
+			if n == 1 {
+				_, _ = io.WriteString(w, `{"id":"local-official-task","status":"processing","amount":10}`)
+			} else {
+				_, _ = io.WriteString(w, `{"id":"local-official-task","task_id":"private-vendor-id","status":"completed","amount":"10","result_url":"https://cdn.example/video.mp4","cost":9}`)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mock.Close()
+
+	gid := int64(101)
+	group := &service.Group{ID: gid, Hydrated: true, Platform: service.PlatformOpenAI, Status: service.StatusActive, AllowImageGeneration: true, RoutingScope: service.GroupRoutingScopeVideo, ModelMatchPatterns: []string{publicModel}}
+	key := &service.APIKey{ID: 31, UserID: 71, User: &service.User{ID: 71, Status: service.StatusActive}, GroupID: &gid, Group: group}
+	account := service.Account{ID: 41, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true, GroupIDs: []int64{gid}, Credentials: map[string]any{"base_url": mock.URL, "api_key": "local-official", "model_mapping": map[string]any{publicModel: upstreamModel}}, Extra: map[string]any{service.GlobalAIOPCV2EnabledExtraKey: true}}
+	ref := false
+	sku := service.GlobalAIOPCV2SKU{SKU: "local-720p-nvid", Revision: "catalog-rev", ModelKey: upstreamModel, ChildModelKey: "sd_2.5_discount_nvid", BillingUnit: "TIME_TOKEN_BASED", UnitPrice: "3", PriceDisplay: "6.3折", InputTokenPrice: "1", OutputTokenPrice: "1", Resolution: "720p", HasReferenceVideo: &ref, Configured: true}
+	for k, v := range service.NewGlobalAIOPCV2CatalogUpdate(&account, []service.GlobalAIOPCV2SKU{sku}) {
+		account.Extra[k] = v
+	}
+	catalog, err := service.ReadGlobalAIOPCV2Catalog(&account, func() (string, error) { return "1.20", nil })
+	require.NoError(t, err)
+	batch := service.GlobalAIOPCV2OfficialBatchRequest{CatalogRevision: catalog.CatalogRevision, Items: []service.GlobalAIOPCV2OfficialSelection{{SKU: sku.SKU, SKURevision: sku.Revision}}}
+	preview, err := service.PreviewGlobalAIOPCV2Official(&account, batch, func() (string, error) { return "1.20", nil })
+	require.NoError(t, err)
+	batch.PreviewVersion = preview.PreviewVersion
+	confirmed, err := service.NewGlobalAIOPCV2OfficialConfirmUpdate(&account, batch, func() (string, error) { return "1.20", nil })
+	require.NoError(t, err)
+	account.Extra[service.GlobalAIOPCV2OfficialExtraKey] = confirmed[service.GlobalAIOPCV2OfficialExtraKey]
+
+	// An earlier account offering only 1080p must not hide the 720p account.
+	other := account
+	other.ID++
+	other.Extra = map[string]any{service.GlobalAIOPCV2EnabledExtraKey: true}
+	otherSKU := sku
+	otherSKU.SKU, otherSKU.Resolution = "local-1080p-nvid", "1080p"
+	for k, v := range service.NewGlobalAIOPCV2CatalogUpdate(&other, []service.GlobalAIOPCV2SKU{otherSKU}) {
+		other.Extra[k] = v
+	}
+	otherCatalog, err := service.ReadGlobalAIOPCV2Catalog(&other, nil)
+	require.NoError(t, err)
+	batch.CatalogRevision, batch.Items[0].SKU, batch.PreviewVersion = otherCatalog.CatalogRevision, otherSKU.SKU, ""
+	preview, err = service.PreviewGlobalAIOPCV2Official(&other, batch, func() (string, error) { return "1.20", nil })
+	require.NoError(t, err)
+	batch.PreviewVersion = preview.PreviewVersion
+	confirmed, err = service.NewGlobalAIOPCV2OfficialConfirmUpdate(&other, batch, func() (string, error) { return "1.20", nil })
+	require.NoError(t, err)
+	other.Extra[service.GlobalAIOPCV2OfficialExtraKey] = confirmed[service.GlobalAIOPCV2OfficialExtraKey]
+	repo := &featureSizeHandlerRepo{openAIWSFailoverHandlerAccountRepoStub{accounts: []service.Account{other, account}}}
+	cfg := &config.Config{RunMode: config.RunModeStandard}
+	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
+	conc := service.NewConcurrencyService(nil)
+	billing := service.NewBillingCacheService(localV2BillingCache{}, nil, nil, nil, nil, nil, cfg)
+	t.Cleanup(billing.Stop)
+	settings := service.NewSettingService(&localV2PricingStore{modelMarketSettingRepoStub: modelMarketSettingRepoStub{values: map[string]string{"globalaiopc_v2_seedance_official_multiplier": "1.20"}}}, cfg)
+	gateway := service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, nil, cfg, nil, conc, service.NewBillingService(cfg, nil), nil, billing, localArkHTTP{server: mock}, &service.DeferredService{}, nil, nil, nil, nil, nil, settings, nil)
+	ledger := newLocalOfficialSeedanceLedger()
+	h := &OpenAIGatewayHandler{gatewayService: gateway, v2Ledger: ledger, billingCacheService: billing, concurrencyHelper: NewConcurrencyHelper(conc, SSEPingFormatNone, time.Second), apiKeyService: &service.APIKeyService{}, cfg: cfg}
+	body := `{"model":"doubao-seedance-2-5-260628","content":[{"type":"text","text":"waves"}]}`
+	call := func(k *service.APIKey, method, id, idem, requestBody string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		path := root
+		if id != "" {
+			path += "/" + id
+			c.Params = gin.Params{{Key: "task_id", Value: id}}
+		}
+		c.Request = httptest.NewRequest(method, path, strings.NewReader(requestBody))
+		c.Request.Header.Set("Content-Type", "application/json")
+		if idem != "" {
+			c.Request.Header.Set("Idempotency-Key", idem)
+		}
+		middleware.SetAPIKeyContext(c, k)
+		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: k.UserID})
+		h.SeedanceTasks(c)
+		return w
+	}
+	for _, invalid := range []struct {
+		field  string
+		status int
+	}{
+		{`"duration":31`, 400},
+		{`"unknown_option":true`, 400},
+		{`"resolution":"4k"`, 422},
+	} {
+		request := strings.Replace(body, `{`, `{`+invalid.field+`,`, 1)
+		w := call(key, http.MethodPost, "", "", request)
+		require.Equal(t, invalid.status, w.Code, w.Body.String())
+	}
+	require.Empty(t, ledger.tasks)
+	require.Zero(t, posts.Load())
+	created := call(key, http.MethodPost, "", "", body)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	var createdJSON map[string]any
+	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &createdJSON))
+	publicID, ok := createdJSON["id"].(string)
+	require.True(t, ok)
+	require.True(t, service.IsGlobalAIOPCV2OfficialSeedancePublicID(publicID))
+	require.Len(t, createdJSON, 1)
+	require.Equal(t, root+"/"+publicID, created.Header().Get("Content-Location"))
+	replay := call(key, http.MethodPost, "", "", body)
+	require.Equal(t, http.StatusOK, replay.Code, replay.Body.String())
+	require.JSONEq(t, `{"id":"`+publicID+`"}`, replay.Body.String())
+	require.Equal(t, "true", replay.Header().Get("Idempotency-Replayed"))
+	require.EqualValues(t, 1, posts.Load())
+	poll := call(key, http.MethodGet, publicID, "", "")
+	require.Equal(t, http.StatusOK, poll.Code, poll.Body.String())
+	require.JSONEq(t, `{"id":"`+publicID+`","model":"doubao-seedance-2-5-260628","status":"running"}`, poll.Body.String())
+	completed := call(key, http.MethodGet, publicID, "", "")
+	require.Equal(t, http.StatusOK, completed.Code, completed.Body.String())
+	require.JSONEq(t, `{"id":"`+publicID+`","model":"doubao-seedance-2-5-260628","status":"succeeded","content":{"video_url":"https://cdn.example/video.mp4"}}`, completed.Body.String())
+	require.NotContains(t, completed.Body.String(), "private-vendor-id")
+	require.NotContains(t, completed.Body.String(), "amount")
+	wrongKey := *key
+	wrongKey.ID++
+	before := gets.Load()
+	require.Equal(t, http.StatusNotFound, call(&wrongKey, http.MethodGet, publicID, "", "").Code)
+	require.Equal(t, before, gets.Load())
+	wrongGroup := *key
+	badGroup := *group
+	badGroup.ID++
+	wrongGroup.Group, wrongGroup.GroupID = &badGroup, &badGroup.ID
+	require.Equal(t, http.StatusNotFound, call(&wrongGroup, http.MethodGet, publicID, "", "").Code)
+	// The public adapter task is available to its original key's receipt only.
+	task, err := ledger.GetOfficialSeedanceByPrincipal(context.Background(), key.UserID, key.ID, publicID)
+	require.NoError(t, err)
+	require.Equal(t, account.ID, task.AccountID)
+	require.EqualValues(t, 4, task.Snapshot.DurationSeconds)
+	require.Equal(t, "12", task.Snapshot.MaxCredits)
+	require.Equal(t, "settled", task.State, "the status request must settle without a second observation")
+	require.Equal(t, "12.00000000", *task.ChargedCost)
+	receiptValue, err := gateway.VideoRetailReceipt(context.Background(), ledger, key, "3zapi", publicID)
+	require.NoError(t, err)
+	require.Equal(t, "settled", receiptValue.BillingStatus)
+	require.Equal(t, "12", *receiptValue.ActualCost)
+	require.Nil(t, receiptValue.Usage)
+	require.EqualValues(t, 2, gets.Load())
+
+	// A new explicit key creates a distinct order; a conflicting retry never posts.
+	second := call(key, http.MethodPost, "", "new-order", body)
+	require.Equal(t, http.StatusCreated, second.Code, second.Body.String())
+	require.NotEqual(t, publicID, gjson.Get(second.Body.String(), "id").String())
+	retry := call(key, http.MethodPost, "", "new-order", body)
+	require.Equal(t, http.StatusOK, retry.Code)
+	require.JSONEq(t, second.Body.String(), retry.Body.String())
+	conflict := call(key, http.MethodPost, "", "new-order", strings.Replace(body, "waves", "rain", 1))
+	require.Equal(t, http.StatusConflict, conflict.Code)
+	require.EqualValues(t, 2, posts.Load())
 }
 
 func TestSeedanceHandlerLocalArkLifecycle(t *testing.T) {

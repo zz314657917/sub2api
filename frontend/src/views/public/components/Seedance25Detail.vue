@@ -28,13 +28,14 @@ const specs = computed(() => {
 <template>
   <article class="seedance-guide">
     <header class="intro prose"><p class="crumb"><RouterLink :to="base">API 文档</RouterLink> / 视频 / {{ doc.label }}</p>
-      <h1>{{ doc.label }}</h1><p>提交提示词或参考视频后会返回任务 ID，再用这个 ID 查询生成结果。</p>
+      <h1>{{ doc.label }} · 官方折扣版</h1><p>提交文本提示词和可选参考素材，保存返回的任务 ID，再用同一密钥查询生成结果。</p>
     </header>
     <div class="fields prose">
     <section aria-labelledby="sd25-create">
       <h2 id="sd25-create">① 创建任务</h2>
       <div class="endpoint"><span class="method post">POST</span><code>{{ path }}</code><RouterLink :to="`${base}/createDiscountVideo`">查看创建任务完整参数</RouterLink></div>
-      <p>创建视频可能产生费用，请先用同一密钥<RouterLink :to="`${base}/getVideoPrices`">查询规格报价</RouterLink>。创建超时不代表失败，不要直接重试。</p>
+      <p>广场与目录价格只是参考，不代表该密钥已开通。请先用同一密钥<RouterLink :to="`${base}/getVideoPrices`">查询可用规格及报价</RouterLink>，实际扣费以本站任务账单为准。</p>
+      <p>若当前密钥已开通按实扣结算的线路：新任务可带唯一 <code>Idempotency-Key</code>；重试保留原键和原始请求正文。未带键时，相同原始 JSON 请求体重放原提交；要另建相同内容的新任务，请换新键。未开通该线路的旧版调用不保证重放。</p>
       <p>将 <code>SUB2API_KEY</code> 设为你的本站密钥。创建成功后保存响应中的 <code>id</code>，此时还没有视频地址。</p>
       <SeedanceExamples :headings="{ request: '创建请求', response: '创建响应' }" :samples="[{ lang: 'curl', source: create }]" :responses="[{ code: '2XX · 已受理', description: '', examples: [{ label: '', value: { id } }] }]" />
     </section>
@@ -49,8 +50,8 @@ const specs = computed(() => {
       <dl aria-label="创建参数">
         <div><dt><code>model</code> 模型 ID</dt><dd class="api-model-id">必填。<code>{{ call.model }}</code> <button type="button" aria-label="复制 API 模型 ID" @click="copyToClipboard(call.model)">复制</button></dd></div>
         <div><dt><code>resolution</code> 分辨率</dt><dd>可选。传请求值，例如 <code>{{ call.resolution }}</code>，不要传报价规格名。</dd></div>
-        <div><dt><code>content</code> 提示词与素材</dt><dd>必填，至少一项。提示词放在文本项的 <code>text</code> 中。使用参考视频时，另加下方的视频项。</dd></div>
-        <div><dt><code>duration</code> 视频时长</dt><dd>可选，单位为秒。示例传整数 <code>5</code> 表示生成 5 秒视频，不表示默认值。</dd></div>
+        <div><dt><code>content</code> 提示词与素材</dt><dd>必填，至少包含一项非空文本。提示词放在文本项的 <code>text</code> 中。使用参考视频时，另加下方的视频项。</dd></div>
+        <div><dt><code>duration</code> 视频时长</dt><dd>示例传 <code>5</code> 秒；已开通按实扣结算的线路支持 4–30 秒。实际按规格和该密钥可用线路验证，不能据此推断已开通。</dd></div>
       </dl>
       <details :open="call.requiresReferenceVideo"><summary>使用参考视频时的 content 示例</summary><p>将示例地址替换为可访问的视频地址。</p><pre><code>{{ JSON.stringify({ content: [text, reference] }, null, 2) }}</code></pre></details>
     </section>

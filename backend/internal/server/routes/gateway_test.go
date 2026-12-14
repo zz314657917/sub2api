@@ -116,6 +116,81 @@ func (r retailRouteAccounts) ListSchedulableByGroupIDAndPlatform(context.Context
 	return []service.Account{r.account}, nil
 }
 
+func (r retailRouteAccounts) ListAllByGroup(context.Context, int64) ([]service.Account, error) {
+	return []service.Account{r.account}, nil
+}
+
+type officialRetailSettings struct{ service.SettingRepository }
+
+func (officialRetailSettings) GetMultiple(context.Context, []string) (map[string]string, error) {
+	return map[string]string{"globalaiopc_v2_seedance_official_multiplier": "1.20"}, nil
+}
+
+type officialRetailAdmission struct{ service.GlobalAIOPCV2Ledger }
+
+func (officialRetailAdmission) AllowsVideoRetailV2(_ context.Context, user, key, group, account int64) (bool, error) {
+	return user == 2 && key == 3 && group == 7 && account == 9, nil
+}
+
+func TestVideoRetailOfficialBearerPriceAfterConfirmation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const model = "doubao-seedance-2-5-260628"
+	g := &service.Group{ID: 7, Platform: service.PlatformOpenAI, Status: service.StatusActive, Hydrated: true, RateMultiplier: 3,
+		AllowImageGeneration: true, RoutingScope: service.GroupRoutingScopeVideo, SubscriptionType: "standard"}
+	key := service.APIKey{ID: 3, UserID: 2, User: &service.User{ID: 2, Status: service.StatusActive}, Status: service.StatusActive, Group: g, GroupID: &g.ID}
+	cfg := &config.Config{RunMode: config.RunModeStandard}
+	keys := service.NewAPIKeyService(retailRouteKeys{key: key}, nil, &retailRouteGroups{group: g}, nil, nil, nil, cfg)
+	a := service.Account{ID: 9, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true,
+		GroupIDs: []int64{g.ID}, Extra: map[string]any{service.GlobalAIOPCV2EnabledExtraKey: true},
+		Credentials: map[string]any{"api_key": "fake-local", "base_url": "https://mock.invalid", "model_mapping": map[string]any{model: model}}}
+	ref := false
+	sku := service.GlobalAIOPCV2SKU{SKU: "sd_2.5_discount_nvid.resolution_720p", Revision: "local", ModelKey: "sd_2.5_discount_v1", ChildModelKey: "sd_2.5_discount_nvid",
+		Resolution: "720p", HasReferenceVideo: &ref, BillingUnit: "TIME_TOKEN_BASED", Configured: true, UnitPrice: "1.5", InputTokenPrice: "44.1", OutputTokenPrice: "44.1"}
+	unsold := sku
+	unsold.SKU, unsold.Resolution = "sd_2.5_discount_nvid.resolution_1080p", "1080p"
+	for k, v := range service.NewGlobalAIOPCV2CatalogUpdate(&a, []service.GlobalAIOPCV2SKU{sku, unsold}) {
+		a.Extra[k] = v
+	}
+	settings := service.NewSettingService(officialRetailSettings{}, cfg)
+	s := service.NewOpenAIGatewayService(retailRouteAccounts{account: a}, nil, nil, nil, nil, nil, nil, cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, settings, nil)
+	h := handler.ProvideOpenAIGatewayHandler(s, nil, nil, nil, keys, nil, nil, nil, cfg, nil, nil, officialRetailAdmission{})
+	router := gin.New()
+	RegisterGatewayRoutes(router, &handler.Handlers{OpenAIGateway: h, Gateway: &handler.GatewayHandler{}}, servermiddleware.NewAPIKeyAuthMiddleware(keys, nil, cfg), keys, nil, nil, nil, cfg)
+	prices := func() string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, servermiddleware.VideoRetailPricesPath, nil)
+		req.Header.Set("Authorization", "Bearer test-retail-bearer")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, 200, w.Code, w.Body.String())
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		for _, private := range []string{"fake-local", "sd_2.5_discount", "44.1", "multiplier", "max_credits"} {
+			require.NotContains(t, w.Body.String(), private)
+		}
+		return w.Body.String()
+	}
+	require.NotContains(t, prices(), `"pricing_mode":"actual_credits"`)
+	catalog, err := service.ReadGlobalAIOPCV2Catalog(&a, nil)
+	require.NoError(t, err)
+	batch := service.GlobalAIOPCV2OfficialBatchRequest{CatalogRevision: catalog.CatalogRevision,
+		Items: []service.GlobalAIOPCV2OfficialSelection{{SKU: sku.SKU, SKURevision: sku.Revision, MaxCredits: "20"}}}
+	multiplier := service.NewGlobalAIOPCV2OfficialMultiplier(context.Background(), settings)
+	preview, err := service.PreviewGlobalAIOPCV2Official(&a, batch, multiplier)
+	require.NoError(t, err)
+	batch.PreviewVersion = preview.PreviewVersion
+	update, err := service.NewGlobalAIOPCV2OfficialConfirmUpdate(&a, batch, multiplier)
+	require.NoError(t, err)
+	for k, v := range update {
+		a.Extra[k] = v
+	}
+	var response struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(prices()), &response))
+	require.Len(t, response.Items, 1)
+	require.JSONEq(t, `{"provider":"3zapi","model":"doubao-seedance-2-5-260628","resolution":"720p","has_reference_video":false,"billing_unit":"million_total_tokens","pricing_mode":"actual_credits","unit_price":"52.92","quote_status":"quoted"}`, string(response.Items[0]))
+}
+
 func TestVideoRetailArkBearerGroupPriceMatchesNativeFreeze(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	row := func(res, suffix string, price float64) service.ChannelModelPricing {

@@ -497,6 +497,8 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.GET("/:id/globalaiopc-v2/catalog", h.Admin.Account.GetGlobalAIOPCV2Catalog)
 		accounts.POST("/:id/globalaiopc-v2/catalog/sync", h.Admin.Account.SyncGlobalAIOPCV2Catalog)
 		accounts.PUT("/:id/globalaiopc-v2/rule", h.Admin.Account.SaveGlobalAIOPCV2Rule)
+		accounts.POST("/:id/globalaiopc-v2/official/preview", h.Admin.Account.PreviewGlobalAIOPCV2Official)
+		accounts.POST("/:id/globalaiopc-v2/official/confirm", h.Admin.Account.ConfirmGlobalAIOPCV2Official)
 		accounts.POST("/:id/models/sync-upstream", h.Admin.Account.SyncUpstreamModels)
 		accounts.POST("/batch", h.Admin.Account.BatchCreate)
 		accounts.GET("/data", gin.HandlerFunc(stepUpAuth), h.Admin.Account.ExportData)

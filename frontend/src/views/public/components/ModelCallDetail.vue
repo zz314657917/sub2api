@@ -4,7 +4,8 @@
       <p class="crumb"><RouterLink to="/tutorial/seedance-video/api">API 文档</RouterLink> / {{ category }} / {{ doc.label }}</p>
       <h1>{{ doc.label }}</h1>
       <div v-if="doc.call && example" class="prose">
-        <p>创建视频可能产生费用。提交前，请用同一密钥<RouterLink to="/tutorial/seedance-video/api/getVideoPrices">查询规格报价</RouterLink>。</p>
+        <p>创建视频可能产生费用。提交前，请用同一密钥<RouterLink to="/tutorial/seedance-video/api/getVideoPrices">查询规格报价</RouterLink>。<template v-if="doc.call.protocol === '3zapi'">目录参考价不代表已开通，实际扣费以本站任务账单为准。</template></p>
+        <p v-if="doc.call.protocol === '3zapi'">若当前密钥已开通按实扣结算的线路：新任务可带唯一 <code>Idempotency-Key</code>；重试保留原键和原始请求正文。未带键时，同一原始 JSON 请求体会重放原提交，需另建相同内容的新任务时请使用新键。仅适用于已开通线路，未开通该线路的旧版调用不保证重放。</p>
         <div class="endpoint"><span class="method post">POST</span><code>{{ example.path }}</code></div>
       </div>
       <p v-else class="prose">暂未提供调用示例。目录展示名称和规格不能直接当作 API 的 <code>model</code> 或请求参数。</p>
@@ -22,7 +23,10 @@
         <dl>
           <div><dt><code>model</code> 模型 ID</dt><dd class="api-model-id"><code>{{ doc.call.model }}</code><button type="button" aria-label="复制 API 模型 ID" @click="copyToClipboard(doc.call.model)">复制</button></dd></div>
           <div><dt><code>resolution</code> 分辨率</dt><dd>按报价规格填写。示例：<code>{{ doc.call.resolution }}</code>。</dd></div>
-          <div v-if="doc.call.protocol === '3zapi'"><dt><code>content</code> 提示词与素材</dt><dd>提示词放在 <code>type: text</code> 项的 <code>text</code> 字段。参考视频另加 <code>type: video_url</code> 项，地址填入 <code>video_url.url</code>，并设置 <code>role: reference_video</code>。</dd></div>
+          <template v-if="doc.call.protocol === '3zapi'">
+            <div><dt><code>content</code> 提示词与素材</dt><dd>必传一项非空文本。参考视频另加 <code>type: video_url</code> 项，地址填入 <code>video_url.url</code>，并设置 <code>role: reference_video</code>。只有图片不算参考视频。</dd></div>
+            <div><dt><code>duration</code> 时长</dt><dd>已开通的 Seedance 2.0 线路支持 4–15 秒。默认分辨率为 <code>720p</code>；Fast、Mini 仅支持 <code>480p</code> 和 <code>720p</code>。</dd></div>
+          </template>
           <template v-else>
             <div><dt><code>prompt</code> 提示词</dt><dd>描述要生成的视频内容。</dd></div>
             <div><dt><code>reference_videos</code> 参考视频</dt><dd>{{ doc.call.requiresReferenceVideo ? '当前目录仅有带参考视频的规格。将示例地址替换为可访问的视频地址。' : '传入视频地址数组；不使用参考视频时省略。' }}</dd></div>

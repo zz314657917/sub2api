@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,6 +29,74 @@ func (s *v2CatalogAdminStub) UpdateAccountExtra(_ context.Context, _ int64, upda
 	}
 	return nil
 }
+func TestOfficialSeedanceAdminBatch(t *testing.T) {
+	a := &service.Account{ID: 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Extra: map[string]any{service.GlobalAIOPCV2EnabledExtraKey: true}, Credentials: map[string]any{"api_key": "local-secret", "base_url": "https://mock.test"}}
+	ref := false
+	sku := service.GlobalAIOPCV2SKU{SKU: "s", Revision: "rev1", ModelKey: "sd_2.5_discount_v1", ChildModelKey: "sd_2.5_discount_nvid", Configured: true, UnitPrice: "1.5", BillingUnit: "TIME_TOKEN_BASED", Resolution: "720p", HasReferenceVideo: &ref, InputTokenPrice: "44.1", OutputTokenPrice: "44.1"}
+	for k, v := range service.NewGlobalAIOPCV2CatalogUpdate(a, []service.GlobalAIOPCV2SKU{sku}) {
+		a.Extra[k] = v
+	}
+	stub := &v2CatalogAdminStub{a: a}
+	settings := service.NewSettingService(newTestSettingRepo(), nil)
+	h := &AccountHandler{adminService: stub, v2PricingSettings: settings}
+	r := gin.New()
+	r.POST("/:id/preview", h.PreviewGlobalAIOPCV2Official)
+	r.POST("/:id/confirm", h.ConfirmGlobalAIOPCV2Official)
+	post := func(action, body string, status int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/1/"+action, strings.NewReader(body)))
+		require.Equal(t, status, w.Code, w.Body.String())
+		require.NotContains(t, w.Body.String(), "local-secret")
+		return w.Body.String()
+	}
+	cat, err := service.ReadGlobalAIOPCV2Catalog(a, nil)
+	require.NoError(t, err)
+	body := `{"catalog_revision":"` + cat.CatalogRevision + `","items":[{"sku":"s","sku_revision":"rev1","max_credits":"20"}]}`
+	auto := strings.Replace(body, `,"max_credits":"20"`, "", 1)
+	result := post("preview", auto, http.StatusOK)
+	require.Contains(t, result, `"reserve_credits_per_second":"1.5"`)
+	require.Contains(t, result, `"max_duration_seconds":30`)
+	post("preview", strings.Replace(body, `"20"`, `"5.99"`, 1), http.StatusBadRequest)
+	post("confirm", body, http.StatusBadRequest)
+	post("preview", body+`{}`, http.StatusBadRequest)
+	post("preview", strings.Replace(body, `"sku":`, `"credit_rate":"2","sku":`, 1), http.StatusBadRequest)
+	preview := func() string {
+		var resp struct {
+			Data service.GlobalAIOPCV2OfficialPreview `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(post("preview", body, http.StatusOK)), &resp))
+		require.NotEmpty(t, resp.Data.PreviewVersion)
+		return strings.Replace(body, `{`, `{"preview_version":"`+resp.Data.PreviewVersion+`",`, 1)
+	}
+	stale := preview()
+	official := "1.20"
+	require.NoError(t, settings.UpdateSeedancePricingPolicy(context.Background(), &official, nil))
+	post("confirm", stale, http.StatusConflict)
+	current := preview()
+	post("confirm", strings.Replace(current, `"20"`, `"21"`, 1), http.StatusConflict)
+	require.Zero(t, stub.writes)
+	require.Contains(t, post("confirm", current, http.StatusOK), `"official_status":"confirmed"`)
+	post("confirm", current, http.StatusConflict)
+	require.Equal(t, 1, stub.writes)
+
+	const model = "doubao-seedance-2-5-260628"
+	enable := body
+	body = `{"catalog_revision":"` + cat.CatalogRevision + `","items":[],"disable_skus":[{"sku":"s","sku_revision":"rev1"}]}`
+	require.Contains(t, post("preview", body, http.StatusOK), `"disabled_skus":[{"sku":"s","sku_revision":"rev1"}]`)
+	stop := preview()
+	require.True(t, service.IsGlobalAIOPCV2OfficialSeedanceBound(a, model))
+	post("confirm", stop, http.StatusOK)
+	require.True(t, service.HasGlobalAIOPCV2OfficialSeedanceRule(a, model))
+	require.False(t, service.IsGlobalAIOPCV2OfficialSeedanceBound(a, model))
+	body = enable
+	post("preview", strings.Replace(body, `"20"`, `"21"`, 1), http.StatusConflict)
+	require.Contains(t, post("preview", body, http.StatusOK), `"estimated_unit_price":"52.92"`)
+	post("confirm", preview(), http.StatusOK)
+	require.True(t, service.IsGlobalAIOPCV2OfficialSeedanceBound(a, model))
+	require.Equal(t, 3, stub.writes)
+}
+
 func TestGlobalAIOPCV2CatalogAdminRule(t *testing.T) {
 	a := &service.Account{ID: 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Extra: map[string]any{service.GlobalAIOPCV2EnabledExtraKey: true}, Credentials: map[string]any{"api_key": "fake", "base_url": "https://mock.test"}}
 	sku := service.GlobalAIOPCV2SKU{SKU: "s", Revision: "snapshot", ModelKey: "M", Configured: true, UnitPrice: "3", BillingUnit: "TIME_BASED"}

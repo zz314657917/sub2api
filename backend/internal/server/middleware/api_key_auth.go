@@ -18,11 +18,11 @@ import (
 // 鉴权和协议处理器共用对客文案，错误码及响应结构仍由各入口决定。
 const (
 	InsufficientBalanceMessage = "账户余额不足，充值请前往：https://ai.3zapi.com/purchase"
-	InvalidAPIKeyMessage = "API 密钥无效，请检查密钥是否完整或更换密钥"
-	APIKeyQuotaMessage = "API 密钥额度已用完，请调整额度或更换密钥"
-	APIKeyExpiredMessage = "API 密钥已过期，请延长有效期或更换密钥"
-	CafeUnavailableMessage = "网咖账号暂不可用，请稍后重试或联系管理员"
-	noSubscriptionMessage = "当前分组没有有效订阅，请开通订阅或切换分组"
+	InvalidAPIKeyMessage       = "API 密钥无效，请检查密钥是否完整或更换密钥"
+	APIKeyQuotaMessage         = "API 密钥额度已用完，请调整额度或更换密钥"
+	APIKeyExpiredMessage       = "API 密钥已过期，请延长有效期或更换密钥"
+	CafeUnavailableMessage     = "网咖账号暂不可用，请稍后重试或联系管理员"
+	noSubscriptionMessage      = "当前分组没有有效订阅，请开通订阅或切换分组"
 )
 
 func SubscriptionErrorMessage(err error) string {
@@ -440,6 +440,18 @@ func isAsyncImageTaskRead(method, path string) bool {
 	return strings.HasPrefix(path, "/v1/images/tasks/") || strings.HasPrefix(path, "/images/tasks/")
 }
 
+func isOfficialSeedanceTaskRead(method, path string) bool {
+	if method != http.MethodGet || !service.IsSeedanceTasksPath(path) {
+		return false
+	}
+	for _, prefix := range []string{"/api/v3/contents/generations/tasks/", "/v3/contents/generations/tasks/", "/v1/contents/generations/tasks/", "/contents/generations/tasks/"} {
+		if id, ok := strings.CutPrefix(path, prefix); ok {
+			return service.IsGlobalAIOPCV2OfficialSeedancePublicID(id)
+		}
+	}
+	return false
+}
+
 // GetAPIKeyFromContext 从上下文中获取API key
 func GetAPIKeyFromContext(c *gin.Context) (*service.APIKey, bool) {
 	value, exists := c.Get(string(ContextKeyAPIKey))
@@ -789,10 +801,9 @@ func enforceGroupBilling(c *gin.Context, apiKey *service.APIKey, subscription *s
 		return true
 	}
 	setSubscriptionContext(c, nil)
-	// V2 reserves atomically in SQL. The hold may use the last cent; reads and
-	// idempotent replays still need to pass. Key expiry, quota, membership and
-	// subscription checks above remain effective.
-	if c.Request != nil && service.IsGlobalAIOPCV2TasksPath(c.Request.URL.Path) {
+	// A V2 hold can consume the remaining balance. Only exempt the balance
+	// check for official Seedance reads; expiry, quota and group checks still apply.
+	if c.Request != nil && (service.IsGlobalAIOPCV2TasksPath(c.Request.URL.Path) || isOfficialSeedanceTaskRead(c.Request.Method, c.Request.URL.Path)) {
 		return true
 	}
 	if apiKey.User.Balance <= 0 {

@@ -73,6 +73,10 @@ func (h *OpenAIGatewayHandler) GlobalAIOPCV2Tasks(c *gin.Context) {
 			h.v2LedgerError(c, err)
 			return
 		}
+		if bound != nil && bound.Snapshot.OfficialSeedance {
+			h.errorResponse(c, http.StatusNotFound, "not_found_error", "Task not found")
+			return
+		}
 		if bound == nil {
 			if h.cfg != nil && h.cfg.RunMode == config.RunModeSimple {
 				h.errorResponse(c, http.StatusForbidden, "permission_error", "Simple mode does not support creating paid V2 video tasks")
@@ -91,6 +95,10 @@ func (h *OpenAIGatewayHandler) GlobalAIOPCV2Tasks(c *gin.Context) {
 		bound, err = h.v2Ledger.GetByPrincipal(ctx, key.UserID, key.ID, id)
 		if err != nil {
 			h.v2LedgerError(c, err)
+			return
+		}
+		if bound.Snapshot.OfficialSeedance {
+			h.errorResponse(c, http.StatusNotFound, "not_found_error", "Task not found")
 			return
 		}
 	default:
@@ -365,11 +373,12 @@ func (h *OpenAIGatewayHandler) v2LedgerError(c *gin.Context, err error) {
 	case errors.Is(err, sql.ErrNoRows):
 		h.errorResponse(c, 404, "not_found_error", "Task not found")
 	case errors.Is(err, service.ErrGlobalAIOPCV2Conflict):
-		h.errorResponse(c, 409, "conflict", "Idempotency key or task binding conflicts")
+		h.errorResponse(c, 409, "conflict", "幂等键或任务绑定冲突。重试请使用原密钥、原幂等键和原始请求正文。")
 	case errors.Is(err, service.ErrInsufficientBalance):
-		h.errorResponse(c, 402, "insufficient_balance", "Insufficient balance to reserve this task")
+		_, _, msg, _ := billingErrorDetails(err)
+		h.errorResponse(c, 402, "insufficient_balance", msg)
 	case errors.Is(err, service.ErrGlobalAIOPCV2BillingUnsupported):
-		h.errorResponse(c, 403, "permission_error", "Unsupported account, key, or billing plan for V2 balance reservation")
+		h.errorResponse(c, 403, "permission_error", "无法预留任务余额，请联系管理员检查视频分组、密钥额度限制及规格开售状态。")
 	case errors.Is(err, errV2SubmissionUnknown):
 		h.errorResponse(c, 409, "submission_unconfirmed", "Submission is pending verification. Do not submit another task.")
 	default:

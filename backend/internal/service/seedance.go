@@ -17,6 +17,8 @@ import (
 
 type SeedanceEndpoint string
 
+const SeedanceTasksPath = "/api/v3/contents/generations/tasks"
+
 const (
 	SeedanceEndpointCreate SeedanceEndpoint = "seedance_create"
 	SeedanceEndpointStatus SeedanceEndpoint = "seedance_status"
@@ -43,6 +45,7 @@ func IsSeedanceTasksPath(path string) bool {
 func SeedanceTaskKey(id string) string { return "seedance:" + strings.TrimSpace(id) }
 
 type SeedanceRequestInfo struct {
+	DurationSeconds   int64
 	Model             string
 	Prompt            string
 	InputImageURLs    []string

@@ -29,6 +29,14 @@ type GlobalAIOPCV2Multiplier func() (string, error)
 var ErrGlobalAIOPCV2PricingUnavailable = errors.New("video pricing policy unavailable")
 
 func NewGlobalAIOPCV2Multiplier(ctx context.Context, settings *SettingService) GlobalAIOPCV2Multiplier {
+	return newGlobalAIOPCV2Multiplier(ctx, settings, false)
+}
+
+func NewGlobalAIOPCV2OfficialMultiplier(ctx context.Context, settings *SettingService) GlobalAIOPCV2Multiplier {
+	return newGlobalAIOPCV2Multiplier(ctx, settings, true)
+}
+
+func newGlobalAIOPCV2Multiplier(ctx context.Context, settings *SettingService, official bool) GlobalAIOPCV2Multiplier {
 	return sync.OnceValues(func() (string, error) {
 		if settings == nil {
 			return "", ErrGlobalAIOPCV2PricingUnavailable
@@ -36,6 +44,9 @@ func NewGlobalAIOPCV2Multiplier(ctx context.Context, settings *SettingService) G
 		policy, err := settings.GetSeedancePricingPolicy(ctx)
 		if err != nil {
 			return "", ErrGlobalAIOPCV2PricingUnavailable
+		}
+		if official {
+			return policy.EffectiveOfficial(), nil
 		}
 		return policy.EffectiveSpecial(), nil
 	})
@@ -58,6 +69,8 @@ type GlobalAIOPCV2SKU struct {
 	UnitPrice                string `json:"unit_price"`
 	InputTokenPrice          string `json:"input_token_price,omitempty"`
 	OutputTokenPrice         string `json:"output_token_price,omitempty"`
+	PriceRatio               string `json:"price_ratio,omitempty"`
+	ExtraUnitPrice           string `json:"extra_unit_price,omitempty"`
 	PriceDisplay             string `json:"price_display"`
 	OfficialDiscountEligible bool   `json:"official_discount_eligible"`
 	Resolution               string `json:"resolution"`
@@ -66,6 +79,13 @@ type GlobalAIOPCV2SKU struct {
 	Revision                 string `json:"revision"`
 	FixedCostMultiplier      string `json:"fixed_cost_multiplier,omitempty"` // Admin catalog only; applied after SKU revision resolution.
 	AutoMaxCredits           string `json:"auto_max_credits,omitempty"`      // Admin suggestion, not evidence for a quote.
+	OfficialPublicModel      string `json:"official_public_model,omitempty"`
+	OfficialStatus           string `json:"official_status,omitempty"`
+	OfficialStatusReason     string `json:"official_status_reason,omitempty"`
+	OfficialMaxCredits       string `json:"official_max_credits,omitempty"`
+	OfficialRuleRevision     string `json:"official_rule_revision,omitempty"`
+	OfficialEnabled          bool   `json:"official_enabled,omitempty"`
+	OfficialCanReenable      bool   `json:"official_can_reenable,omitempty"`
 }
 type GlobalAIOPCV2Rule struct {
 	SKU              string `json:"sku"`
@@ -83,6 +103,10 @@ type GlobalAIOPCV2PriceSnapshot struct {
 	AccountIdentity  string `json:"account_identity"`
 	SKU              string `json:"sku"`
 	ModelKey         string `json:"model_key"`
+	PublicModel      string `json:"public_model,omitempty"`
+	OfficialSeedance bool   `json:"official_seedance,omitempty"`
+	DurationSeconds  int64  `json:"duration_seconds,omitempty"`
+	RuleMaxCredits   string `json:"rule_max_credits,omitempty"`
 	Mode             string `json:"mode"`
 	CreditRate       string `json:"credit_rate"`
 	MaxCredits       string `json:"max_credits"`
@@ -152,6 +176,9 @@ func (p GlobalAIOPCV2PriceSnapshot) Charge(credits string) (string, error) {
 	if e != nil {
 		return "", fmt.Errorf("invalid credit rate: %w", e)
 	}
+	if p.OfficialSeedance && (p.Mode != "cost_multiplier" || !rate.Equal(decimal.NewFromInt(1)) || p.BillingUnit != "TIME_TOKEN_BASED") {
+		return "", errors.New("invalid official Seedance price snapshot")
+	}
 	value := amt.Mul(rate)
 	switch p.Mode {
 	case "cost_multiplier":
@@ -183,8 +210,9 @@ func (p GlobalAIOPCV2PriceSnapshot) Charge(credits string) (string, error) {
 func (p GlobalAIOPCV2PriceSnapshot) ReserveAmount() (string, error) { return p.Charge(p.MaxCredits) }
 
 type GlobalAIOPCV2Catalog struct {
-	SKUs  []GlobalAIOPCV2SKU           `json:"skus"`
-	Rules map[string]GlobalAIOPCV2Rule `json:"rules"`
+	SKUs            []GlobalAIOPCV2SKU           `json:"skus"`
+	Rules           map[string]GlobalAIOPCV2Rule `json:"rules"`
+	CatalogRevision string                       `json:"catalog_revision,omitempty"`
 }
 type globalAIOPCV2StoredCatalog struct {
 	Identity string             `json:"identity"`
@@ -224,6 +252,10 @@ func validatedV2PricingExtra(updates map[string]any) map[string]any {
 			if k == v2RuleKey(typed.SKU) {
 				out[k] = typed
 			}
+		case GlobalAIOPCV2OfficialConfirmUpdate:
+			if k == GlobalAIOPCV2OfficialExtraKey && typed.ExpectedAccount != nil && typed.ExpectedAccount.ID > 0 {
+				out[k] = typed
+			}
 		}
 	}
 	return out
@@ -254,7 +286,7 @@ func ReadGlobalAIOPCV2Catalog(a *Account, multiplier GlobalAIOPCV2Multiplier) (G
 			catalog.Rules[sku.SKU] = effectiveV2SaleRule(r, m)
 		}
 	}
-	return catalog, nil
+	return catalog, annotateOfficialSeedanceCatalog(a, &catalog)
 }
 
 func (f GlobalAIOPCV2Multiplier) value() (string, error) {
@@ -280,6 +312,11 @@ func readStoredV2Catalog(a *Account) (GlobalAIOPCV2Catalog, error) {
 	if stored.Identity != v2AccountIdentity(a) {
 		return catalog, nil
 	}
+	version, err := json.Marshal(stored)
+	if err != nil {
+		return catalog, errors.New("invalid stored catalog version")
+	}
+	catalog.CatalogRevision = v2Digest(version)
 	catalog.SKUs = stored.SKUs
 	for _, sku := range stored.SKUs {
 		raw := a.Extra[v2RuleKey(sku.SKU)]

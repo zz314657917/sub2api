@@ -29,6 +29,7 @@ type VideoRetailPrice struct {
 	VideoRetailSpecification
 	BillingUnit *string `json:"billing_unit"`
 	UnitPrice   *string `json:"unit_price"`
+	PricingMode string  `json:"pricing_mode,omitempty"`
 	QuoteStatus string  `json:"quote_status"`
 }
 
@@ -67,6 +68,7 @@ func (s *OpenAIGatewayService) ReadVideoRetailPrices(ctx context.Context, key *A
 	groups := key.routeGroupsByID()
 	prices := map[VideoRetailSpecification]VideoRetailPrice{}
 	v2Multiplier := s.GlobalAIOPCV2Multiplier(ctx)
+	officialMultiplier := NewGlobalAIOPCV2OfficialMultiplier(ctx, s.settingService)
 	pool := NormalizeAccountPoolStrategy(key.AccountPoolStrategy)
 	for id, group := range groups {
 		if group.Platform != PlatformOpenAI || !group.IsActive() || !GroupAllowsImageGeneration(group) {
@@ -147,6 +149,40 @@ func (s *OpenAIGatewayService) ReadVideoRetailPrices(ctx context.Context, key *A
 		if err != nil {
 			return out, err
 		}
+		// Official binding owns the public alias for eligible accounts in this
+		// route, even if the binding is stopped, stale, or unschedulable. Match
+		// the create selector's pool and pinned-account boundaries so unrelated
+		// accounts cannot suppress native Ark quotes.
+		boundOfficialModels := make(map[string]bool)
+		bindingAccounts := accounts
+		if key.PinnedAccountID == 0 && pool != AccountPoolStrategyPrivateOnly {
+			groupAccounts, err := s.accountRepo.ListAllByGroup(ctx, id)
+			if err != nil {
+				return out, err
+			}
+			bindingAccounts = append(append([]Account(nil), groupAccounts...), bindingAccounts...)
+		}
+		poolCtx := withAccountPoolStrategy(withAccountPoolUserID(ctx, key.UserID), pool)
+		seenBindingAccounts := make(map[int64]bool, len(bindingAccounts))
+		for i := range bindingAccounts {
+			a := &bindingAccounts[i]
+			if a.ID <= 0 || seenBindingAccounts[a.ID] {
+				continue
+			}
+			seenBindingAccounts[a.ID] = true
+			private := key.PinnedAccountID == 0 && accountIsOwnedPrivatePoolAccount(a, key.UserID) && pool != AccountPoolStrategySharedOnly
+			if !private && !openAIStickyAccountMatchesGroup(a, &id) {
+				continue
+			}
+			if key.PinnedAccountID == 0 && !private && !accountAllowedByAPIKeyPoolStrategy(poolCtx, a, key.UserID) {
+				continue
+			}
+			for _, model := range officialSeedanceModels {
+				if HasGlobalAIOPCV2OfficialSeedanceRule(a, model.public) {
+					boundOfficialModels[model.public] = true
+				}
+			}
+		}
 		var arkQuoteCtx context.Context
 		for i := range accounts {
 			a := &accounts[i]
@@ -159,7 +195,7 @@ func (s *OpenAIGatewayService) ReadVideoRetailPrices(ctx context.Context, key *A
 					priceable = false
 				}
 				for model := range models {
-					if !key.videoRetailGroupMatches(group, retailArkPath, model) || !s.videoRetailAccountMatches(ctx, &routed, a, model, OpenAIEndpointCapabilitySeedance) {
+					if boundOfficialModels[model] || HasGlobalAIOPCV2OfficialSeedanceRule(a, model) || !key.videoRetailGroupMatches(group, retailArkPath, model) || !s.videoRetailAccountMatches(ctx, &routed, a, model, OpenAIEndpointCapabilitySeedance) {
 						continue
 					}
 					mapping, _ := s.ResolveChannelMappingAndRestrict(ctx, &id, model)
@@ -223,36 +259,68 @@ func (s *OpenAIGatewayService) ReadVideoRetailPrices(ctx context.Context, key *A
 				continue
 			}
 			for _, sku := range catalog.SKUs {
-				if !isRetailV2Seedance(sku) || !key.videoRetailGroupMatches(group, GlobalAIOPCV2TasksPath, sku.ModelKey) || !s.videoRetailAccountMatches(ctx, &routed, a, sku.ModelKey, OpenAIEndpointCapabilityGlobalAIOPCV2) {
+				if isRetailV2Seedance(sku) && key.videoRetailGroupMatches(group, GlobalAIOPCV2TasksPath, sku.ModelKey) && s.videoRetailAccountMatches(ctx, &routed, a, sku.ModelKey, OpenAIEndpointCapabilityGlobalAIOPCV2) {
+					for _, ref := range []bool{false, true} {
+						if sku.HasReferenceVideo != nil && *sku.HasReferenceVideo != ref {
+							continue
+						}
+						// Probe one billing second locally; this request is never submitted upstream.
+						body := map[string]any{"model": sku.ModelKey, "prompt": "price check", "duration": 1}
+						if sku.Resolution != "" {
+							body["resolution"] = sku.Resolution
+						}
+						if ref {
+							body["reference_videos"] = []string{"https://example.invalid/video.mp4"}
+						}
+						payload, _ := json.Marshal(body)
+						if _, err := ParseGlobalAIOPCV2Request(payload); err != nil {
+							continue
+						}
+						q, err := QuoteGlobalAIOPCV2(a, payload, v2Multiplier)
+						if errors.Is(err, ErrGlobalAIOPCV2PricingUnavailable) {
+							return out, err
+						}
+						if err != nil || q.SKU != sku.SKU {
+							continue
+						}
+						// This stored catalog does not contain revision-bound evidence that the
+						// numeric UnitPrice is credits for one second, rather than precharge.
+						spec := VideoRetailSpecification{videoRetailProviderV2, sku.ModelKey, strings.ToLower(sku.Resolution), ref}
+						mergeVideoRetailPrice(prices, VideoRetailPrice{VideoRetailSpecification: spec, QuoteStatus: "unquotable"})
+					}
+				}
+
+				model, isOfficial := officialModelByUpstream(sku.ModelKey)
+				if !isOfficial || !key.videoRetailGroupMatches(group, retailArkPath, model.public) || !s.videoRetailAccountMatches(ctx, &routed, a, model.public, OpenAIEndpointCapabilityGlobalAIOPCV2) || !HasGlobalAIOPCV2OfficialSeedanceRule(a, model.public) {
 					continue
 				}
 				for _, ref := range []bool{false, true} {
-					if sku.HasReferenceVideo != nil && *sku.HasReferenceVideo != ref {
+					childRef := model.childRef(sku.ChildModelKey)
+					if childRef == nil || *childRef != ref || sku.HasReferenceVideo == nil || *sku.HasReferenceVideo != ref {
 						continue
 					}
-					// Probe one billing second locally; this request is never submitted upstream.
-					body := map[string]any{"model": sku.ModelKey, "prompt": "price check", "duration": 1}
-					if sku.Resolution != "" {
-						body["resolution"] = sku.Resolution
+					spec := VideoRetailSpecification{videoRetailProviderArk, model.public, strings.ToLower(sku.Resolution), ref}
+					item := VideoRetailPrice{VideoRetailSpecification: spec, QuoteStatus: "unquotable"}
+					if !simple && !group.IsSubscriptionType() && !ShouldSkipBillingForSelfOwnedPrivateAccount(key.UserID, a) {
+						if _, trial := NewUserTrialSessionFromContext(ctx); !trial {
+							// Probe the shortest supported order without submitting a task.
+							info := SeedanceRequestInfo{Model: model.public, Resolution: strings.ToLower(sku.Resolution), HasReferenceVideo: ref, DurationSeconds: 4}
+							snapshot, quoteErr := QuoteGlobalAIOPCV2OfficialSeedance(a, info, officialMultiplier)
+							if errors.Is(quoteErr, ErrGlobalAIOPCV2PricingUnavailable) {
+								return out, quoteErr
+							}
+							// An unsold SKU is not a route and cannot invalidate a quote
+							// from another account approved for this exact specification.
+							if quoteErr != nil || snapshot.SKU != sku.SKU {
+								continue
+							}
+							price, unit := officialSeedanceUnitEstimate(sku, snapshot.CostMultiplier)
+							if price != "" && unit == "million_total_tokens" {
+								item.BillingUnit, item.UnitPrice, item.PricingMode, item.QuoteStatus = &unit, &price, "actual_credits", "quoted"
+							}
+						}
 					}
-					if ref {
-						body["reference_videos"] = []string{"https://example.invalid/video.mp4"}
-					}
-					payload, _ := json.Marshal(body)
-					if _, err := ParseGlobalAIOPCV2Request(payload); err != nil {
-						continue
-					}
-					q, err := QuoteGlobalAIOPCV2(a, payload, v2Multiplier)
-					if errors.Is(err, ErrGlobalAIOPCV2PricingUnavailable) {
-						return out, err
-					}
-					if err != nil || q.SKU != sku.SKU {
-						continue
-					}
-					// This stored catalog does not contain revision-bound evidence that the
-					// numeric UnitPrice is credits for one second, rather than precharge.
-					spec := VideoRetailSpecification{videoRetailProviderV2, sku.ModelKey, strings.ToLower(sku.Resolution), ref}
-					mergeVideoRetailPrice(prices, VideoRetailPrice{VideoRetailSpecification: spec, QuoteStatus: "unquotable"})
+					mergeVideoRetailPrice(prices, item)
 				}
 			}
 		}

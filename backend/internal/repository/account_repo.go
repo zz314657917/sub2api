@@ -2351,6 +2351,15 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 		return nil
 	}
 
+	// Official Seedance confirmations carry the account/catalog/rule versions
+	// observed during preview. Keep the check in the same UPDATE as the merge;
+	// a read followed by UpdateExtra would allow a stale preview to overwrite a
+	// newly synced catalog or credentials.
+	var officialCAS *service.GlobalAIOPCV2OfficialConfirmUpdate
+	if value, ok := updates[service.GlobalAIOPCV2OfficialExtraKey].(service.GlobalAIOPCV2OfficialConfirmUpdate); ok {
+		officialCAS = &value
+	}
+
 	// 使用 JSONB 合并操作实现原子更新，避免读-改-写的并发丢失更新问题
 	payload, err := json.Marshal(updates)
 	if err != nil {
@@ -2379,11 +2388,18 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	if clearProbeSnapshot {
 		extraExpression = "(" + extraExpression + ") - 'upstream_billing_probe'"
 	}
-	result, err := client.ExecContext(
-		ctx,
-		"UPDATE accounts SET extra = "+extraExpression+", updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL",
-		string(payload), id,
-	)
+	query := "UPDATE accounts SET extra = " + extraExpression + ", updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL"
+	args := []any{string(payload), id}
+	if officialCAS != nil {
+		if officialCAS.ExpectedAccount == nil || officialCAS.ExpectedAccount.ID != id {
+			return service.ErrGlobalAIOPCV2OfficialPreviewStale
+		}
+		// JSONB equality is order-insensitive and treats the serialized preview
+		// guards as the exact account/catalog/rules versions they observed.
+		query += " AND credentials = $3::jsonb AND COALESCE(extra->'" + service.GlobalAIOPCV2CatalogExtraKey + "','null'::jsonb) = COALESCE($4::jsonb,'null'::jsonb) AND COALESCE(extra->'" + service.GlobalAIOPCV2OfficialExtraKey + "','null'::jsonb) = COALESCE($5::jsonb,'null'::jsonb) AND proxy_id IS NOT DISTINCT FROM $6 AND platform = $7 AND type = $8 AND owner_user_id IS NULL AND extra @> '{\"" + service.GlobalAIOPCV2EnabledExtraKey + "\":true}'::jsonb"
+		args = append(args, string(officialCAS.ExpectedCredentials), string(officialCAS.ExpectedCatalog), string(officialCAS.ExpectedRules), officialCAS.ExpectedAccount.ProxyID, officialCAS.ExpectedAccount.Platform, officialCAS.ExpectedAccount.Type)
+	}
+	result, err := client.ExecContext(ctx, query, args...)
 
 	if err != nil {
 		return err
@@ -2394,6 +2410,9 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 		return err
 	}
 	if affected == 0 {
+		if officialCAS != nil {
+			return service.ErrGlobalAIOPCV2OfficialPreviewStale
+		}
 		return service.ErrAccountNotFound
 	}
 	if durableSchedulerChange {

@@ -532,7 +532,7 @@ Codex CLI 或 Claude Code 安装后，先新开终端，再用 \`codex --version
     id: 11,
     slug: 'seedance-video',
     title: 'Seedance 视频生成：创建任务与获取视频',
-    description: '用本站密钥提交视频任务。官方满血版与按秒特价版使用不同接口。',
+    description: '用本站密钥提交视频任务。官方折扣版与按秒特价版使用不同接口。',
     category: '使用指南',
     sort_order: 95,
     status: 'published',

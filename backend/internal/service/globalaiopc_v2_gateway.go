@@ -176,13 +176,21 @@ func ResolveGlobalAIOPCV2BoundKey(key *APIKey, t *GlobalAIOPCV2Task) (*APIKey, b
 		return nil, false
 	}
 	if len(key.MultiGroupRoutes) == 0 {
-		if key.GroupID == nil || *key.GroupID != t.GroupID || (len(NormalizeGroupModelMatchPatterns(g.ModelMatchPatterns)) > 0 && !g.MatchesModel(t.Snapshot.ModelKey)) {
+		model := t.Snapshot.ModelKey
+		if t.Snapshot.OfficialSeedance {
+			model = t.Snapshot.PublicModel
+		}
+		if key.GroupID == nil || *key.GroupID != t.GroupID || (len(NormalizeGroupModelMatchPatterns(g.ModelMatchPatterns)) > 0 && !g.MatchesModel(model)) {
 			return nil, false
 		}
 		return key, true
 	}
+	model := t.Snapshot.ModelKey
+	if t.Snapshot.OfficialSeedance {
+		model = t.Snapshot.PublicModel
+	}
 	for _, r := range key.MultiGroupRoutes {
-		if r.Enabled && r.GroupID == t.GroupID && apiKeyRouteMatchesModelRequest(r, g, t.Snapshot.ModelKey, false) {
+		if r.Enabled && r.GroupID == t.GroupID && apiKeyRouteMatchesModelRequest(r, g, model, false) {
 			k := *key
 			k.GroupID, k.Group = &t.GroupID, g
 			if key.GroupID == nil || *key.GroupID != t.GroupID {
@@ -198,6 +206,10 @@ func ResolveGlobalAIOPCV2BoundKey(key *APIKey, t *GlobalAIOPCV2Task) (*APIKey, b
 
 func (s *OpenAIGatewayService) GlobalAIOPCV2Multiplier(ctx context.Context) GlobalAIOPCV2Multiplier {
 	return NewGlobalAIOPCV2Multiplier(ctx, s.settingService)
+}
+
+func (s *OpenAIGatewayService) GlobalAIOPCV2OfficialMultiplier(ctx context.Context) GlobalAIOPCV2Multiplier {
+	return NewGlobalAIOPCV2OfficialMultiplier(ctx, s.settingService)
 }
 
 func (s *OpenAIGatewayService) LoadGlobalAIOPCV2BoundAccount(ctx context.Context, id, groupID int64) (*Account, error) {

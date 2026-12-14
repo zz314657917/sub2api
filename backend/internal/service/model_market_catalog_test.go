@@ -1136,7 +1136,7 @@ func TestPublicModelMarketCatalogProjectsLivePolicyWithoutPersistingIt(t *testin
 	require.NoError(t, err)
 	repo := &modelMarketSettingRepoStub{values: map[string]string{SettingKeyModelMarketCatalog: string(raw)}}
 	svc := NewSettingService(repo, &config.Config{})
-	check := func(officialPrice, specialPrice, flashPercent, relayPercent string) {
+	check := func(officialPrice, specialPrice, plain720, plain4K, ref4K string) {
 		t.Helper()
 		catalog, err := svc.GetPublicModelMarketCatalog(ctx)
 		require.NoError(t, err)
@@ -1150,22 +1150,91 @@ func TestPublicModelMarketCatalogProjectsLivePolicyWithoutPersistingIt(t *testin
 		require.Equal(t, officialPrice, g.Rows[0].OurPrice)
 		require.Equal(t, "¥5/M token", g.Rows[1].OurPrice)
 		require.Equal(t, "自定义", g.Rows[1].Saving)
-		require.Contains(t, g.Description, "Flash 为官方价的 "+flashPercent)
-		require.Contains(t, g.Description, "ORelay）为 "+relayPercent)
+		require.Contains(t, g.Description, "不代表已开通")
+		require.Contains(t, g.Description, "/v1/sub2api/video/prices")
+		require.Equal(t, plain720, requireModelMarketRow(t, g.Rows, "row-1786974750959").OurPrice)
+		require.Equal(t, plain4K, requireModelMarketRow(t, g.Rows, "seedance-2-5-4k").OurPrice)
+		require.Equal(t, ref4K, requireModelMarketRow(t, g.Rows, "seedance-2-5-4k-input").OurPrice)
 	}
-	check("¥30.429/M token", "0.4025 积分/秒", "72.45%", "82.8%")
+	check("¥30.429/M token", "0.4025 积分/秒", "¥50.715/M token", "¥22.4595/M token", "¥13.7655/M token")
 	o, s := "1.2", "1.12345678"
 	require.NoError(t, svc.UpdateSeedancePricingPolicy(ctx, &o, &s))
-	check("¥31.752/M token", "0.393209873 积分/秒", "75.6%", "86.4%")
+	check("¥31.752/M token", "0.393209873 积分/秒", "¥52.92/M token", "¥23.436/M token", "¥14.364/M token")
 	require.Equal(t, string(raw), repo.values[SettingKeyModelMarketCatalog])
 	admin, err := svc.GetModelMarketCatalog(ctx)
 	require.NoError(t, err)
 	_, err = svc.SetModelMarketCatalog(ctx, admin)
 	require.NoError(t, err)
-	check("¥31.752/M token", "0.393209873 积分/秒", "75.6%", "86.4%")
+	check("¥31.752/M token", "0.393209873 积分/秒", "¥52.92/M token", "¥23.436/M token", "¥14.364/M token")
 	empty := ""
 	require.NoError(t, svc.UpdateSeedancePricingPolicy(ctx, &empty, nil))
-	check("¥30.429/M token", "0.393209873 积分/秒", "72.45%", "82.8%")
+	check("¥30.429/M token", "0.393209873 积分/秒", "¥50.715/M token", "¥22.4595/M token", "¥13.7655/M token")
+}
+
+func TestSeedanceOfficialMarketAndAccountPreviewAgree(t *testing.T) {
+	ctx := context.Background()
+	settings := NewSettingService(&modelMarketSettingRepoStub{values: map[string]string{
+		seedanceOfficialMultiplierKey: "1.20", seedanceSpecialMultiplierKey: "1.75",
+	}}, &config.Config{})
+	market, err := settings.GetPublicModelMarketCatalog(ctx)
+	require.NoError(t, err)
+	group := requireModelMarketGroup(t, market.Groups, "seedance-2-5")
+	a := v2CatalogTestAccount()
+	const model = "doubao-seedance-2-5-260628"
+	for _, tc := range []struct {
+		row, resolution, rate, precharge string
+		ref                              bool
+	}{
+		{"row-1786974750959", "720p", "44.1", "1.5", false},
+		{"row-1786974751152", "720p", "26.46", "3", true},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			child := "sd_2.5_discount_nvid"
+			if tc.ref {
+				child = "sd_2.5_discount_vid"
+			}
+			sku := GlobalAIOPCV2SKU{SKU: tc.row, Revision: "local", ModelKey: "sd_2.5_discount_v1", ChildModelKey: child,
+				BillingUnit: "TIME_TOKEN_BASED", UnitPrice: tc.precharge, InputTokenPrice: tc.rate, OutputTokenPrice: tc.rate,
+				Resolution: tc.resolution, HasReferenceVideo: &tc.ref, Configured: true}
+			a.Extra[GlobalAIOPCV2CatalogExtraKey] = NewGlobalAIOPCV2CatalogUpdate(a, []GlobalAIOPCV2SKU{sku})[GlobalAIOPCV2CatalogExtraKey]
+			catalog, err := ReadGlobalAIOPCV2Catalog(a, NewGlobalAIOPCV2Multiplier(ctx, settings))
+			require.NoError(t, err)
+			req := GlobalAIOPCV2OfficialBatchRequest{CatalogRevision: catalog.CatalogRevision,
+				Items: []GlobalAIOPCV2OfficialSelection{{SKU: sku.SKU, SKURevision: sku.Revision, MaxCredits: "20"}}}
+			multiplier := NewGlobalAIOPCV2OfficialMultiplier(ctx, settings)
+			preview, err := PreviewGlobalAIOPCV2Official(a, req, multiplier)
+			require.NoError(t, err)
+			require.Len(t, preview.Items, 1)
+			item := preview.Items[0]
+			require.Equal(t, model, item.PublicModel)
+			require.Equal(t, "million_total_tokens", item.EstimatedBillingUnit)
+			require.Equal(t, requireModelMarketRow(t, group.Rows, tc.row).OurPrice, "¥"+item.EstimatedUnitPrice+"/M token")
+			require.Equal(t, tc.precharge, item.ReserveCreditsPerSecond)
+			if tc.ref {
+				require.EqualValues(t, 6, item.MaxDurationSeconds)
+				require.Equal(t, "21.60000000", item.EstimatedMaxCharge)
+			} else {
+				require.EqualValues(t, 13, item.MaxDurationSeconds)
+				require.Equal(t, "23.40000000", item.EstimatedMaxCharge)
+			}
+			req.PreviewVersion = preview.PreviewVersion
+			update, err := NewGlobalAIOPCV2OfficialConfirmUpdate(a, req, multiplier)
+			require.NoError(t, err)
+			a.Extra[GlobalAIOPCV2OfficialExtraKey] = update[GlobalAIOPCV2OfficialExtraKey]
+			info := SeedanceRequestInfo{Model: model, Resolution: tc.resolution, HasReferenceVideo: tc.ref, DurationSeconds: item.MaxDurationSeconds}
+			snapshot, err := QuoteGlobalAIOPCV2OfficialSeedance(a, info, multiplier)
+			require.NoError(t, err)
+			info.DurationSeconds++
+			_, tooLong := QuoteGlobalAIOPCV2OfficialSeedance(a, info, multiplier)
+			require.ErrorIs(t, tooLong, ErrGlobalAIOPCV2OfficialNoMatchingSKU)
+			reserved, err := snapshot.ReserveAmount()
+			require.Equal(t, item.EstimatedMaxCharge, reserved)
+			require.NoError(t, err)
+			charge, err := snapshot.Charge("10")
+			require.NoError(t, err)
+			require.Equal(t, "12.00000000", charge)
+		})
+	}
 }
 
 func requireModelMarketGroup(t *testing.T, groups []ModelMarketGroup, id string) ModelMarketGroup {

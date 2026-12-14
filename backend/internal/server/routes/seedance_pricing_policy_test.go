@@ -15,6 +15,14 @@ func TestAdminSeedancePricingPolicyRouteBoundary(t *testing.T) {
 	RegisterAdminRoutes(router.Group("/api/v1"), &handler.Handlers{Admin: &handler.AdminHandlers{}},
 		func(c *gin.Context) { c.AbortWithStatus(http.StatusForbidden) },
 		func(c *gin.Context) { c.Next() }, func(c *gin.Context) { c.Next() })
+	for _, action := range []string{"preview", "confirm"} {
+		path := "/accounts/42/globalaiopc-v2/official/" + action
+		for prefix, status := range map[string]int{"/api/v1/admin": http.StatusForbidden, "/api/v1": http.StatusNotFound} {
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, prefix+path, nil))
+			require.Equal(t, status, rec.Code, prefix+path)
+		}
+	}
 	for _, method := range []string{http.MethodGet, http.MethodPatch} {
 		for path, status := range map[string]int{
 			"/api/v1/admin/globalaiopc-v2/seedance-pricing": http.StatusForbidden,

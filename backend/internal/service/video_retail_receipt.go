@@ -44,6 +44,30 @@ func (s *OpenAIGatewayService) VideoRetailReceipt(ctx context.Context, ledger Gl
 	}
 	switch provider {
 	case videoRetailProviderArk:
+		if IsGlobalAIOPCV2OfficialSeedancePublicID(id) {
+			if ledger == nil {
+				return r, errors.New("official Seedance receipt storage unavailable")
+			}
+			t, err := ledger.GetOfficialSeedanceByPrincipal(ctx, key.UserID, key.ID, id)
+			if errors.Is(err, sql.ErrNoRows) {
+				return r, ErrVideoRetailTaskNotFound
+			}
+			if err != nil {
+				return r, err
+			}
+			if t == nil || t.UserID != key.UserID || t.APIKeyID != key.ID || GlobalAIOPCV2OfficialSeedancePublicID(t) != id {
+				return r, ErrVideoRetailTaskNotFound
+			}
+			switch t.State {
+			case "settled", "refunded":
+				if t.ChargedCost != nil {
+					r.setFinalCost(*t.ChargedCost, t.State == "refunded")
+				}
+			case "submitting", "unknown", "polling", "review":
+				r.BillingStatus = "pending"
+			}
+			return r, nil
+		}
 		if id == "" || id != strings.TrimSpace(id) {
 			return r, ErrVideoRetailTaskNotFound
 		}
@@ -110,7 +134,7 @@ func (s *OpenAIGatewayService) VideoRetailReceipt(ctx context.Context, ledger Gl
 		if err != nil {
 			return r, err
 		}
-		if t == nil || t.UserID != key.UserID || t.APIKeyID != key.ID || t.TaskID != id {
+		if t == nil || t.UserID != key.UserID || t.APIKeyID != key.ID || t.TaskID != id || t.Snapshot.OfficialSeedance {
 			return r, ErrVideoRetailTaskNotFound
 		}
 		switch t.State {

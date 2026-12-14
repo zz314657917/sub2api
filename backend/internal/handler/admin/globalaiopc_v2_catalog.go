@@ -114,3 +114,72 @@ func (h *AccountHandler) SaveGlobalAIOPCV2Rule(c *gin.Context) {
 	}
 	response.Success(c, r)
 }
+
+func (h *AccountHandler) PreviewGlobalAIOPCV2Official(c *gin.Context) {
+	h.officialSeedanceBatch(c, false)
+}
+
+func (h *AccountHandler) ConfirmGlobalAIOPCV2Official(c *gin.Context) {
+	h.officialSeedanceBatch(c, true)
+}
+
+func (h *AccountHandler) officialSeedanceBatch(c *gin.Context, confirm bool) {
+	a := h.globalAIOPCV2Account(c)
+	if a == nil {
+		return
+	}
+	var req service.GlobalAIOPCV2OfficialBatchRequest
+	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF || confirm != (req.PreviewVersion != "") {
+		response.BadRequest(c, "请核对官方版规格和预留设置，确认前须先预览")
+		return
+	}
+	ctx := c.Request.Context()
+	multiplier := service.NewGlobalAIOPCV2OfficialMultiplier(ctx, h.v2PricingSettings)
+	if !confirm {
+		preview, err := service.PreviewGlobalAIOPCV2Official(a, req, multiplier)
+		if err != nil {
+			officialSeedanceBatchError(c, err)
+			return
+		}
+		response.Success(c, preview)
+		return
+	}
+	update, err := service.NewGlobalAIOPCV2OfficialConfirmUpdate(a, req, multiplier)
+	if err != nil {
+		officialSeedanceBatchError(c, err)
+		return
+	}
+	// Build the response before the atomic write so a policy read failure
+	// cannot turn a successful confirmation into an apparent failure.
+	candidate := *a
+	candidate.Extra = maps.Clone(a.Extra)
+	maps.Copy(candidate.Extra, update)
+	catalog, ok := h.readGlobalAIOPCV2Catalog(c, &candidate)
+	if !ok {
+		return
+	}
+	if err := h.adminService.UpdateAccountExtra(ctx, a.ID, update); err != nil {
+		if errors.Is(err, service.ErrGlobalAIOPCV2OfficialPreviewStale) {
+			officialSeedanceBatchError(c, err)
+		} else {
+			response.ErrorFrom(c, err)
+		}
+		return
+	}
+	response.Success(c, catalog)
+}
+
+func officialSeedanceBatchError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrGlobalAIOPCV2PricingUnavailable):
+		response.Error(c, http.StatusServiceUnavailable, "暂时无法读取视频定价，请稍后重试")
+	case errors.Is(err, service.ErrGlobalAIOPCV2OfficialPreviewStale), errors.Is(err, service.ErrGlobalAIOPCV2OfficialRuleExists):
+		response.Error(c, http.StatusConflict, err.Error())
+	case errors.Is(err, service.ErrGlobalAIOPCV2OfficialNoMatchingSKU):
+		response.BadRequest(c, "无法唯一匹配官方版规格，请重新同步价格目录")
+	default:
+		response.BadRequest(c, err.Error())
+	}
+}

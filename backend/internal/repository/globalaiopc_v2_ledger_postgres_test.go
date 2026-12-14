@@ -16,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -70,6 +73,158 @@ func TestGlobalAIOPCV2LedgerPostgres(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, ApplyMigrations(ctx, db))
 	t.Logf("task-only PostgreSQL on %s", addr)
+	t.Run("official_confirmation_CAS", func(t *testing.T) {
+		client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+		accounts := NewAccountRepository(client, db, nil)
+		var id int64
+		require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO accounts(name,platform,type,credentials,extra)
+			VALUES('official-cas','openai','apikey','{"api_key":"fake-local","base_url":"https://mock.invalid"}',
+			'{"globalaiopc_v2_enabled":true}') RETURNING id`).Scan(&id))
+		a, err := accounts.GetByID(ctx, id)
+		require.NoError(t, err)
+		ref := false
+		sku := service.GlobalAIOPCV2SKU{SKU: "sd_2.5_discount_nvid.resolution_720p", Revision: "rev1", ModelKey: "sd_2.5_discount_v1",
+			ChildModelKey: "sd_2.5_discount_nvid", Resolution: "720p", HasReferenceVideo: &ref, BillingUnit: "TIME_TOKEN_BASED",
+			Configured: true, UnitPrice: "1.5", InputTokenPrice: "44.1", OutputTokenPrice: "44.1"}
+		require.NoError(t, accounts.UpdateExtra(ctx, id, service.NewGlobalAIOPCV2CatalogUpdate(a, []service.GlobalAIOPCV2SKU{sku})))
+		a, err = accounts.GetByID(ctx, id)
+		require.NoError(t, err)
+		catalog, err := service.ReadGlobalAIOPCV2Catalog(a, nil)
+		require.NoError(t, err)
+		req := service.GlobalAIOPCV2OfficialBatchRequest{CatalogRevision: catalog.CatalogRevision,
+			Items: []service.GlobalAIOPCV2OfficialSelection{{SKU: sku.SKU, SKURevision: sku.Revision}}}
+		multiplier := func() (string, error) { return "1.20", nil }
+		preview, err := service.PreviewGlobalAIOPCV2Official(a, req, multiplier)
+		require.NoError(t, err)
+		req.PreviewVersion = preview.PreviewVersion
+		update, err := service.NewGlobalAIOPCV2OfficialConfirmUpdate(a, req, multiplier)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, `UPDATE accounts SET credentials=credentials || '{"api_key":"rotated-local"}' WHERE id=$1`, id)
+		require.NoError(t, err)
+		require.ErrorIs(t, accounts.UpdateExtra(ctx, id, update), service.ErrGlobalAIOPCV2OfficialPreviewStale)
+		_, err = db.ExecContext(ctx, `UPDATE accounts SET credentials=credentials || '{"api_key":"fake-local"}' WHERE id=$1`, id)
+		require.NoError(t, err)
+		results := make(chan error, 2)
+		for i := 0; i < 2; i++ {
+			go func() { results <- accounts.UpdateExtra(ctx, id, update) }()
+		}
+		first, second := <-results, <-results
+		if first != nil {
+			first, second = second, first
+		}
+		require.NoError(t, first)
+		require.ErrorIs(t, second, service.ErrGlobalAIOPCV2OfficialPreviewStale)
+		fresh, err := accounts.GetByID(ctx, id)
+		require.NoError(t, err)
+		const model = "doubao-seedance-2-5-260628"
+		require.True(t, service.IsGlobalAIOPCV2OfficialSeedanceBound(fresh, model))
+		price, err := service.QuoteGlobalAIOPCV2OfficialSeedance(fresh, service.SeedanceRequestInfo{Model: model, Resolution: "720p", DurationSeconds: 10}, multiplier)
+		require.NoError(t, err)
+		var user, key, group int64
+		require.NoError(t, db.QueryRow(`INSERT INTO users(email,password_hash,balance) VALUES('official@example.invalid','unused',24) RETURNING id`).Scan(&user))
+		require.NoError(t, db.QueryRow(`INSERT INTO groups(name,platform,routing_scope,rate_multiplier) VALUES('official','openai','video',3) RETURNING id`).Scan(&group))
+		require.NoError(t, db.QueryRow(`INSERT INTO api_keys(user_id,key,name,group_id) VALUES($1,'official-test','official',$2) RETURNING id`, user, group).Scan(&key))
+		_, err = db.Exec(`INSERT INTO account_groups(account_id,group_id) VALUES($1,$2)`, id, group)
+		require.NoError(t, err)
+		ledger := NewGlobalAIOPCV2Ledger(db, nil, nil)
+		order := service.GlobalAIOPCV2Reservation{UserID: user, APIKeyID: key, GroupID: group, AccountID: id, Snapshot: price,
+			IdempotencyKey: "\x00official-test", RequestHash: strings.Repeat("a", 64)}
+		for _, change := range []func(*service.GlobalAIOPCV2PriceSnapshot){
+			func(p *service.GlobalAIOPCV2PriceSnapshot) { p.MaxCredits = "1" },
+			func(p *service.GlobalAIOPCV2PriceSnapshot) { p.UnitPrice, p.MaxCredits = "1", "10" },
+			func(p *service.GlobalAIOPCV2PriceSnapshot) { p.RuleMaxCredits = "30" },
+			func(p *service.GlobalAIOPCV2PriceSnapshot) { p.DurationSeconds, p.MaxCredits = 3, "4.5" },
+		} {
+			bad := order
+			change(&bad.Snapshot)
+			_, _, err := ledger.Reserve(ctx, bad)
+			require.ErrorIs(t, err, service.ErrGlobalAIOPCV2BillingUnsupported)
+		}
+		for _, tc := range []struct {
+			status, reason string
+			amount         *string
+		}{
+			{"succeeded", "amount_missing_or_invalid", nil},
+			{"succeeded", "amount_invalid_or_above_cap", ptrV2String("20.01")},
+			{"failed", "refund_not_verified", ptrV2String("0")},
+		} {
+			t.Run(tc.reason, func(t *testing.T) {
+				copy := order
+				copy.IdempotencyKey += tc.reason
+				pending, created, err := ledger.Reserve(ctx, copy)
+				require.NoError(t, err)
+				require.True(t, created)
+				require.NoError(t, ledger.Bind(ctx, pending.ID, id, tc.reason))
+				review, err := ledger.Observe(ctx, pending.ID, id, tc.reason, service.GlobalAIOPCV2Terminal{Status: tc.status, Amount: tc.amount})
+				require.NoError(t, err)
+				require.Equal(t, "review", review.State)
+				require.Equal(t, tc.reason, review.Reason)
+				require.Nil(t, review.ChargedCost)
+				var balance string
+				require.NoError(t, db.QueryRow(`SELECT balance::text FROM users WHERE id=$1`, user).Scan(&balance))
+				require.Equal(t, "6.00000000", balance)
+				_, err = ledger.Resolve(ctx, pending.ID, user, service.GlobalAIOPCV2Resolution{Action: "refund"})
+				require.ErrorIs(t, err, service.ErrGlobalAIOPCV2InvalidEvidence)
+				refunded, err := ledger.Resolve(ctx, pending.ID, user, service.GlobalAIOPCV2Resolution{Action: "refund", EvidenceRef: "verified-" + tc.reason})
+				require.NoError(t, err)
+				require.Equal(t, "refunded", refunded.State)
+				require.Equal(t, "0.00000000", *refunded.ChargedCost)
+			})
+		}
+		held, created, err := ledger.Reserve(ctx, order)
+		require.NoError(t, err)
+		require.True(t, created)
+		require.Equal(t, "18.00000000", held.ReservedCost)
+		publicID := service.GlobalAIOPCV2OfficialSeedancePublicID(held)
+		require.NotEmpty(t, publicID)
+		require.Equal(t, order.OfficialSeedancePublicID(), publicID)
+		require.NoError(t, ledger.Bind(ctx, held.ID, id, "local-official"))
+		_, err = ledger.GetOfficialSeedanceByPrincipal(ctx, user, key+1, publicID)
+		require.ErrorIs(t, err, sql.ErrNoRows)
+		bound, err := ledger.GetOfficialSeedanceByPrincipal(ctx, user, key, publicID)
+		require.NoError(t, err)
+		require.Equal(t, held.ID, bound.ID)
+		stop := service.GlobalAIOPCV2OfficialBatchRequest{CatalogRevision: catalog.CatalogRevision,
+			DisableSKUs: []service.GlobalAIOPCV2OfficialDisableSelection{{SKU: sku.SKU, SKURevision: sku.Revision}}}
+		preview, err = service.PreviewGlobalAIOPCV2Official(fresh, stop, multiplier)
+		require.NoError(t, err)
+		stop.PreviewVersion = preview.PreviewVersion
+		update, err = service.NewGlobalAIOPCV2OfficialConfirmUpdate(fresh, stop, multiplier)
+		require.NoError(t, err)
+		require.NoError(t, accounts.UpdateExtra(ctx, id, update))
+		replay, created, err := ledger.Reserve(ctx, order)
+		require.NoError(t, err)
+		require.False(t, created)
+		require.Equal(t, held.ID, replay.ID)
+		order.IdempotencyKey += "-stale"
+		_, _, err = ledger.Reserve(ctx, order)
+		require.ErrorIs(t, err, service.ErrGlobalAIOPCV2BillingUnsupported)
+		for _, amount := range []string{"10", "15"} {
+			settled, err := ledger.Observe(ctx, held.ID, id, bound.TaskID, service.GlobalAIOPCV2Terminal{Status: "succeeded", Amount: &amount})
+			require.NoError(t, err)
+			require.Equal(t, "settled", settled.State)
+			require.Equal(t, "12.00000000", *settled.ChargedCost)
+		}
+		principal := &service.APIKey{ID: key, UserID: user, User: &service.User{ID: user}, GroupID: &group,
+			Group: &service.Group{ID: group, Platform: service.PlatformOpenAI, RoutingScope: service.GroupRoutingScopeVideo, Status: service.StatusActive, AllowImageGeneration: true}}
+		gateway := &service.OpenAIGatewayService{}
+		receipt, err := gateway.VideoRetailReceipt(ctx, ledger, principal, "3zapi", publicID)
+		require.NoError(t, err)
+		require.Equal(t, "settled", receipt.BillingStatus)
+		require.Equal(t, "12", *receipt.ActualCost)
+		require.Nil(t, receipt.Usage)
+		_, err = gateway.VideoRetailReceipt(ctx, ledger, principal, "3zapi_v2", bound.TaskID)
+		require.ErrorIs(t, err, service.ErrVideoRetailTaskNotFound)
+		principal.ID++
+		_, err = gateway.VideoRetailReceipt(ctx, ledger, principal, "3zapi", publicID)
+		require.ErrorIs(t, err, service.ErrVideoRetailTaskNotFound)
+		var count int
+		require.NoError(t, db.QueryRow(`SELECT count(*) FROM billing_usage_entries b JOIN usage_logs l ON l.id=b.usage_log_id
+			JOIN users u ON u.id=b.user_id WHERE b.api_key_id=$1 AND b.delta_usd=12 AND u.balance=12 AND l.account_stats_cost=10
+			AND l.actual_cost=12 AND l.model=$2 AND l.requested_model=$2 AND l.upstream_model=$2 AND l.request_id=$3
+			AND b.ledger_key=$3 AND l.inbound_endpoint=$4 AND l.upstream_endpoint=$4`, key, model, held.IdempotencyHash, service.SeedanceTasksPath).Scan(&count))
+		require.Equal(t, 1, count)
+	})
 	var user, key, group, account int64
 	rowID := func(q string, args ...any) int64 {
 		var i int64

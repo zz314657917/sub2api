@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"mime"
 	"net/http"
@@ -53,6 +54,7 @@ func (h *OpenAIGatewayHandler) SeedanceTasks(c *gin.Context) {
 	var info service.SeedanceRequestInfo
 	var bound *service.OpenAIVideoTask
 	var err error
+	isOfficialCreate := false
 	switch c.Request.Method {
 	case http.MethodPost:
 		endpoint = service.SeedanceEndpointCreate
@@ -62,12 +64,36 @@ func (h *OpenAIGatewayHandler) SeedanceTasks(c *gin.Context) {
 		if key, ok = h.resolveAPIKeyForModelRequest(c, key, info.Model, false); !ok {
 			return
 		}
+		if service.IsGlobalAIOPCV2OfficialSeedanceModel(info.Model) {
+			isOfficialCreate = true
+		}
 	case http.MethodGet, http.MethodDelete:
 		endpoint = service.SeedanceEndpointStatus
 		if c.Request.Method == http.MethodDelete {
 			endpoint = service.SeedanceEndpointDelete
 		}
 		id := c.Param("task_id")
+		if service.IsGlobalAIOPCV2OfficialSeedancePublicID(id) {
+			if c.Request.Method == http.MethodDelete {
+				h.errorResponse(c, http.StatusMethodNotAllowed, "invalid_request_error", "Official Seedance tasks cannot be deleted")
+				return
+			}
+			if h.v2Ledger == nil {
+				h.errorResponse(c, http.StatusServiceUnavailable, "api_error", "Task accounting unavailable")
+				return
+			}
+			task, lookupErr := h.v2Ledger.GetOfficialSeedanceByPrincipal(c.Request.Context(), key.UserID, key.ID, id)
+			if errors.Is(lookupErr, sql.ErrNoRows) {
+				h.errorResponse(c, http.StatusNotFound, "not_found_error", "Task not found")
+				return
+			}
+			if lookupErr != nil {
+				h.errorResponse(c, http.StatusServiceUnavailable, "api_error", "Task storage unavailable")
+				return
+			}
+			h.serveOfficialSeedanceBound(c, key, task, subject, log)
+			return
+		}
 		if id == "" || id != strings.TrimSpace(id) {
 			h.errorResponse(c, http.StatusNotFound, "not_found_error", "Task not found")
 			return
@@ -126,6 +152,9 @@ func (h *OpenAIGatewayHandler) SeedanceTasks(c *gin.Context) {
 		defer userRelease()
 	}
 	subscription, _ := middleware.GetSubscriptionFromContext(c)
+	if bound == nil && isOfficialCreate && h.handleOfficialSeedanceCreate(c, key, body, info, log) {
+		return
+	}
 	var selection *service.AccountSelectionResult
 	var taskKey string
 	routingStart := time.Now()

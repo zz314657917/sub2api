@@ -287,6 +287,26 @@ func TestSeedanceQuoteBindingAndPOSTMultiplier(t *testing.T) {
 	require.Equal(t, "ep-seedance", gjson.GetBytes(create.body, "model").String())
 }
 
+func TestOfficialSeedanceTranslationRejectsLossyAndNullFields(t *testing.T) {
+	valid := `{"model":"doubao-seedance-2-5-260628","content":[{"type":"text","text":"waves"}]}`
+	info, err := ParseSeedanceRequest([]byte(valid))
+	require.NoError(t, err)
+	translated, mapped, err := TranslateNativeSeedanceToOfficialV2([]byte(valid), info)
+	require.NoError(t, err)
+	require.Equal(t, "sd_2.5_discount_v1", gjson.GetBytes(translated, "model").String())
+	require.Equal(t, "720p", mapped.Resolution)
+	require.Equal(t, int64(4), gjson.GetBytes(translated, "duration").Int())
+	for _, raw := range []string{
+		`{"model":"doubao-seedance-2-5-260628","content":[{"type":"text","text":null}]}`,
+		`{"model":"doubao-seedance-2-5-260628","content":[{"type":"text","text":"waves","role":null}]}`,
+		`{"model":"doubao-seedance-2-5-260628","content":[{"type":"text","text":"waves"}],"watermark":null}`,
+		`{"model":"doubao-seedance-2-5-260628","content":[{"type":"text","text":"waves"}],"duration":null}`,
+	} {
+		_, _, err = TranslateNativeSeedanceToOfficialV2([]byte(raw), info)
+		require.Error(t, err, raw)
+	}
+}
+
 func TestSeedanceUnsupportedTaskSpecifications(t *testing.T) {
 	for _, raw := range []string{
 		`{"model":"x","content":[{"type":"text","text":"waves --RS 4k"}]}`,

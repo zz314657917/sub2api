@@ -143,15 +143,14 @@
               </span>
               <div class="min-w-0">
                 <h2>{{ displayModelLabel(group.title) }}</h2>
-                <template v-if="group.category === 'video' && (group.id === 'doubao-seedance-video' || group.id === 'seedance-2-5')">
+                <template v-if="isSeedanceOfficial(group)">
                   <ul class="seedance-badges" aria-label="模型特点">
-                    <li>官方满血</li>
-                    <li>按 Token 折扣计费</li>
+                    <li>官方规格</li>
+                    <li>按 Token 计费</li>
                     <li>支持素材引用</li>
-                    <li>返回官方视频链接</li>
+                    <li>保留原调用方式</li>
                   </ul>
-                  <p v-if="group.description">{{ group.description }}</p>
-                  <p v-else>有参考视频选 -input；只有图片或文字，选不带 -input 的规格。</p>
+                  <p>广场价格仅供参考；实际可用规格和价格请用调用密钥<RouterLink to="/tutorial/seedance-video/api/getVideoPrices" class="underline">查询</RouterLink>。有参考视频时请选择对应规格。</p>
                 </template>
                 <template v-else-if="isSeedanceSpecial(group)">
                   <ul class="seedance-badges" aria-label="模型特点">
@@ -162,7 +161,7 @@
                 <p v-else>{{ displayModelLabel(group.description || categoryDescription(group.category)) }}</p>
               </div>
             </div>
-            <label v-if="groupRateOptions(group).length > 0" class="model-group-rate-select">
+            <label v-if="!isSeedanceOfficial(group) && groupRateOptions(group).length > 0" class="model-group-rate-select">
               <span>账号分组</span>
               <select
                 :value="selectedRateGroupId(group)"
@@ -197,8 +196,8 @@
                   </tr>
                   <tr v-else>
                     <th>规格</th>
-                    <th v-if="showOfficialPriceColumn(group)"><a v-if="isSeedanceSpecial(group)" href="https://docs.volcengine.com/docs/82379/1544106" target="_blank" rel="noopener noreferrer" title="同系列官方模型，按 16:9、输出 5 秒折算；有参考视频时随输入时长变化">官方参考价（元/秒）</a><template v-else>官方价格</template></th>
-                    <th>我们的价格</th>
+                    <th v-if="showOfficialPriceColumn(group)"><a v-if="isSeedanceSpecial(group)" href="https://docs.volcengine.com/docs/82379/1544106" target="_blank" rel="noopener noreferrer" title="同系列官方模型，按 16:9、输出 5 秒折算；有参考视频时随输入时长变化">官方参考价（元/秒）</a><template v-else>{{ isSeedanceOfficial(group) ? '官方公开参考价' : '官方价格' }}</template></th>
+                    <th>{{ isSeedanceOfficial(group) ? '本站参考价' : '我们的价格' }}</th>
                     <th v-if="showSavingColumn(group)">节省</th>
                   </tr>
                 </thead>
@@ -234,12 +233,12 @@
                           <small v-else-if="row.note">{{ displayModelLabel(row.note) }}</small>
                         </div>
                       </td>
-                      <td v-if="showOfficialPriceColumn(group)" :data-label="isSeedanceSpecial(group) ? '官方参考价（元/秒）' : '官方价格'">
+                      <td v-if="showOfficialPriceColumn(group)" :data-label="isSeedanceSpecial(group) ? '官方参考价（元/秒）' : isSeedanceOfficial(group) ? '官方公开参考价' : '官方价格'">
                         <SeedanceOfficialEstimate v-if="isSeedanceSpecial(group)" :group-id="group.id" :row-id="row.id" />
                         <template v-else>{{ row.official_price || '-' }}</template>
                       </td>
-                      <td data-label="我们的价格">
-                        <span class="model-price-value">{{ displayOurPrice(group, row.our_price) }}</span>
+                      <td :data-label="isSeedanceOfficial(group) ? '本站参考价' : '我们的价格'">
+                        <span class="model-price-value">{{ isSeedanceOfficial(group) && !row.our_price ? '暂无参考价' : displayOurPrice(group, row.our_price) }}</span>
                       </td>
                       <td v-if="showSavingColumn(group)" data-label="节省">
                         <span v-if="isSeedanceSpecial(group)" class="model-saving" title="按 1 本站积分＝1 元，与同规格官方参考价比较，百分比取整。">
@@ -559,7 +558,9 @@ function selectedRateMultiplier(group: ModelMarketGroup): number {
 
 function displayOurPrice(group: ModelMarketGroup, price: string): string {
   const normalizedPrice = normalizeOurPriceCurrency(price)
-  const rate = groupPriceMultiplier(group) * selectedRateMultiplier(group)
+  // Official Seedance rows already contain the published site reference price.
+  // They intentionally do not inherit account-group or catalog multipliers.
+  const rate = isSeedanceOfficial(group) ? 1 : groupPriceMultiplier(group) * selectedRateMultiplier(group)
   const scaled = Math.abs(rate - 1) < 0.0000001 ? normalizedPrice : multiplyPriceText(normalizedPrice, rate)
   return scaled.replace(/(\d+(?:\.\d+)?(?:\s*[-–~至]\s*\d+(?:\.\d+)?)?)\s*积分/g, `${CREDIT_SYMBOL}$1`)
 }
@@ -647,6 +648,10 @@ function collapseMobileGroups(): void {
   Object.keys(expandedMobileGroupIds).forEach((groupId) => {
     delete expandedMobileGroupIds[groupId]
   })
+}
+
+function isSeedanceOfficial(group: ModelMarketGroup): boolean {
+  return group.category === 'video' && ['doubao-seedance-video', 'seedance-2-5', 'group-1783505248249'].includes(group.id)
 }
 
 function isSeedanceSpecial(group: ModelMarketGroup): boolean {

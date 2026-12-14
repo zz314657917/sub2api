@@ -299,7 +299,9 @@ describe('model call reference', () => {
     expect(text).toContain('"model":"doubao-seedance-2-0-260128"')
     expect(text).toContain('"content":[{"type":"text"')
     expect(text).toContain('"video_url": "https://example.invalid/video.mp4"')
-    expect(text).not.toMatch(/Idempotency-Key|result_url|停用的规格|不得复制的采购信息/)
+    expect(text).toContain('Idempotency-Key')
+    expect(text).toContain('未开通该线路的旧版调用不保证重放')
+    expect(text).not.toMatch(/result_url|停用的规格|不得复制的采购信息/)
     expect(wrapper.findAll('.fields h2').map(section => section.text())).toEqual(['创建参数', '目录规格（2）', '查价与查账字段', '完整接口参数'])
     expect(wrapper.get('.fields').text()).toContain('video_url.url')
     expect(wrapper.findAll('.protocol-links a').map(a => a.attributes('href'))).toEqual([`${base}/createDiscountVideo`, `${base}/readDiscountVideo`])
@@ -432,7 +434,7 @@ describe('model call reference', () => {
   })
 
   it.each([
-    ['createDiscountVideo', ['model', 'content', 'audio_url', 'role']],
+    ['createDiscountVideo', ['Idempotency-Key', 'model', 'content', 'audio_url', 'role']],
     ['createV2Video', ['Idempotency-Key', 'model', 'prompt', 'reference_videos']],
     ['readDiscountVideo', ['id']], ['readV2Video', ['id']], ['getVideoTaskReceipt', ['provider', 'id']]
   ] as const)('renders the shared request layout for %s', async (id, expected) => {
@@ -442,6 +444,18 @@ describe('model call reference', () => {
     expect(names.filter(name => name === 'Authorization')).toHaveLength(1)
     expect(names).toEqual(expect.arrayContaining([...expected]))
     expect(request.text()).not.toMatch(/AUTHORIZATIONS|REQUEST BODY SCHEMA/)
+  })
+
+  it('distinguishes actual-credit tasks from legacy token usage and explains both 409 cases', () => {
+    const create = spec.paths['/api/v3/contents/generations/tasks'].post
+    expect(create.responses['409'].description).toContain('`conflict`')
+    expect(create.responses['409'].description).toContain('`submission_unconfirmed`')
+    const read = spec.paths['/api/v3/contents/generations/tasks/{id}'].get
+    expect(read.responses['200'].content['application/json'].example).not.toHaveProperty('usage')
+    const receipt = spec.paths['/v1/sub2api/video/{provider}/tasks/{id}/receipt'].get
+    const { examples } = receipt.responses['200'].content['application/json']
+    expect(examples.settled.value).toMatchObject({ provider: '3zapi', billing_status: 'settled', actual_cost: '2.34', usage: null })
+    expect(examples.legacy.value.usage.completion_tokens).toBeGreaterThan(0)
   })
 
   it('renders all response statuses and nested schema fields outside Redoc', async () => {
@@ -479,7 +493,9 @@ describe('model call reference', () => {
     const prices = spec.paths['/v1/sub2api/video/prices'].get.responses['200'].content['application/json'].example
     const receipt = spec.paths['/v1/sub2api/video/{provider}/tasks/{id}/receipt'].get
     const { settled, pending } = receipt.responses['200'].content['application/json'].examples
-    expect(prices.items.map((item: { provider: string }) => item.provider)).toEqual(['3zapi', '3zapi_v2'])
+    expect(prices.items.map((item: { provider: string }) => item.provider)).toEqual(['3zapi', '3zapi', '3zapi_v2'])
+    expect(prices.items[0]).toMatchObject({ billing_unit: 'million_total_tokens', pricing_mode: 'actual_credits', unit_price: '52.92' })
+    expect(specSource).not.toMatch(/44\.1|26\.46|1\.20|上游积分|Ark/i)
     expect([settled.value.provider, pending.value.provider]).toEqual(['3zapi', '3zapi_v2'])
     expect(receipt['x-codeSamples'][0].source).toContain('/video/3zapi/tasks/$TASK_ID/receipt')
     expect(specSource).not.toMatch(/ark|globalaiopc|apimart|volcengine|volces|火山|方舟/i)

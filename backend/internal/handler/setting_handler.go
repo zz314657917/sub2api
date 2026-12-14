@@ -228,6 +228,10 @@ func filterModelMarketCatalog(catalog *service.ModelMarketCatalog, allowedExclus
 			// OurPrice is final retail per second; OfficialPrice is supplier credits.
 			// Keep the authorized IDs, but omit both inputs to the plaza's rate preview.
 			group.HideOfficialPrice = true
+			fallthrough
+		case "seedance-2-5", "doubao-seedance-video", "group-1783505248249":
+			// Token quotes already include the official markup. Retain public list
+			// prices and savings, but never apply the account group's rate again.
 			group.PriceMultiplier = 0 // omitted from JSON; an absent multiplier defaults to 1
 			group.SupportedGroups = nil
 		}

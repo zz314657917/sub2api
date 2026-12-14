@@ -33,6 +33,12 @@ func (r retailV2) GetByPrincipal(_ context.Context, u, k int64, id string) (*Glo
 	}
 	return r.task, nil
 }
+func (r retailV2) GetOfficialSeedanceByPrincipal(_ context.Context, u, k int64, id string) (*GlobalAIOPCV2Task, error) {
+	if r.task == nil || r.task.UserID != u || r.task.APIKeyID != k || GlobalAIOPCV2OfficialSeedancePublicID(r.task) != id {
+		return nil, sql.ErrNoRows
+	}
+	return r.task, nil
+}
 func (r retailV2) AllowsVideoRetailV2(_ context.Context, _, _, _, _ int64) (bool, error) {
 	return r.allowed, nil
 }
@@ -201,6 +207,39 @@ func TestVideoRetailArkPendingReceipt(t *testing.T) {
 	}
 }
 
+func TestVideoRetailOfficialSeedanceReceiptIsPrincipalBound(t *testing.T) {
+	key := &APIKey{ID: 3, UserID: 2, User: &User{ID: 2}}
+	charged := "1.25000000"
+	row := &GlobalAIOPCV2Task{ID: 7, UserID: 2, APIKeyID: 3, TaskID: "vendor-id", IdempotencyHash: strings.Repeat("a", 64), Snapshot: GlobalAIOPCV2PriceSnapshot{OfficialSeedance: true, PublicModel: "doubao-seedance-2-5-260628"}, State: "settled", ChargedCost: &charged}
+	id := GlobalAIOPCV2OfficialSeedancePublicID(row)
+	require.True(t, IsGlobalAIOPCV2OfficialSeedancePublicID(id))
+	ledger := retailV2{task: row}
+	svc := (*OpenAIGatewayService)(nil)
+	receipt, err := svc.VideoRetailReceipt(context.Background(), ledger, key, "3zapi", id)
+	require.NoError(t, err)
+	require.Equal(t, id, receipt.ID)
+	require.Equal(t, "settled", receipt.BillingStatus)
+	require.Equal(t, "1.25", *receipt.ActualCost)
+	require.Nil(t, receipt.Usage)
+	for _, tc := range []struct {
+		key      *APIKey
+		provider string
+		id       string
+	}{
+		{&APIKey{ID: 4, UserID: 2, User: &User{ID: 2}}, "3zapi", id},
+		{&APIKey{ID: 3, UserID: 9, User: &User{ID: 9}}, "3zapi", id},
+		{key, "3zapi_v2", id},
+		{key, "3zapi_v2", row.TaskID},
+	} {
+		_, err := svc.VideoRetailReceipt(context.Background(), ledger, tc.key, tc.provider, tc.id)
+		require.ErrorIs(t, err, ErrVideoRetailTaskNotFound)
+	}
+	// The native V2 provider must not expose an adapter task even if a ledger
+	// implementation returns it for the native vendor ID.
+	_, err = svc.VideoRetailReceipt(context.Background(), retailV2{task: row}, key, "3zapi_v2", row.TaskID)
+	require.ErrorIs(t, err, ErrVideoRetailTaskNotFound)
+}
+
 func TestVideoRetailV2OnlyFinalCharge(t *testing.T) {
 	key := &APIKey{ID: 3, UserID: 2, User: &User{ID: 2}}
 	rawCredits, price := "38", "1.25000000"
@@ -234,6 +273,9 @@ type retailAccounts struct {
 }
 
 func (r retailAccounts) ListSchedulableByGroupIDAndPlatform(context.Context, int64, string) ([]Account, error) {
+	return r.rows, nil
+}
+func (r retailAccounts) ListAllByGroup(context.Context, int64) ([]Account, error) {
 	return r.rows, nil
 }
 

@@ -48,7 +48,7 @@ func (r *globalAIOPCV2Ledger) MarkPollReview(ctx context.Context, id int64, toke
 	return err
 }
 
-const v2TaskCols = `id,user_id,api_key_id,group_id,account_id,COALESCE(task_id,''),state,snapshot,reserved_cost::text,amount,settled_amount,absorbed_cost::text,charged_cost::text,reason,request_hash,COALESCE(lease_token::text,''),poll_attempts,created_at`
+const v2TaskCols = `id,user_id,api_key_id,group_id,account_id,COALESCE(task_id,''),idempotency_hash,state,snapshot,reserved_cost::text,amount,settled_amount,absorbed_cost::text,charged_cost::text,reason,request_hash,COALESCE(lease_token::text,''),poll_attempts,created_at`
 const v2Reviewable = `(state IN ('unknown','review') OR (state='submitting' AND created_at < NOW()-INTERVAL '15 minutes'))`
 
 var v2Hash = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -58,7 +58,7 @@ var v2DecimalEvidence = regexp.MustCompile(`^-?[0-9]{1,64}(\.[0-9]{1,24})?$`)
 func scanV2Task(s interface{ Scan(...any) error }) (*service.GlobalAIOPCV2Task, error) {
 	var t service.GlobalAIOPCV2Task
 	var b []byte
-	if err := s.Scan(&t.ID, &t.UserID, &t.APIKeyID, &t.GroupID, &t.AccountID, &t.TaskID, &t.State, &b, &t.ReservedCost, &t.Amount, &t.SettledAmount, &t.AbsorbedCost, &t.ChargedCost, &t.Reason, &t.RequestHash, &t.LeaseToken, &t.PollAttempts, &t.CreatedAt); err != nil {
+	if err := s.Scan(&t.ID, &t.UserID, &t.APIKeyID, &t.GroupID, &t.AccountID, &t.TaskID, &t.IdempotencyHash, &t.State, &b, &t.ReservedCost, &t.Amount, &t.SettledAmount, &t.AbsorbedCost, &t.ChargedCost, &t.Reason, &t.RequestHash, &t.LeaseToken, &t.PollAttempts, &t.CreatedAt); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(b, &t.Snapshot); err != nil {
@@ -90,7 +90,22 @@ func (r *globalAIOPCV2Ledger) GetOwned(ctx context.Context, userID, keyID, group
 	return scanV2Task(r.db.QueryRowContext(ctx, `SELECT `+v2TaskCols+` FROM globalaiopc_v2_video_tasks WHERE user_id=$1 AND api_key_id=$2 AND group_id=$3 AND task_id=$4`, userID, keyID, groupID, taskID))
 }
 func (r *globalAIOPCV2Ledger) GetByPrincipal(ctx context.Context, userID, keyID int64, taskID string) (*service.GlobalAIOPCV2Task, error) {
-	return scanV2Task(r.db.QueryRowContext(ctx, `SELECT `+v2TaskCols+` FROM globalaiopc_v2_video_tasks WHERE user_id=$1 AND api_key_id=$2 AND task_id=$3`, userID, keyID, taskID))
+	return scanV2Task(r.db.QueryRowContext(ctx, `SELECT `+v2TaskCols+` FROM globalaiopc_v2_video_tasks WHERE user_id=$1 AND api_key_id=$2 AND task_id=$3 AND snapshot->>'official_seedance' IS DISTINCT FROM 'true'`, userID, keyID, taskID))
+}
+
+func (r *globalAIOPCV2Ledger) GetOfficialSeedanceByPrincipal(ctx context.Context, userID, keyID int64, publicID string) (*service.GlobalAIOPCV2Task, error) {
+	if !service.IsGlobalAIOPCV2OfficialSeedancePublicID(publicID) {
+		return nil, sql.ErrNoRows
+	}
+	hash := strings.TrimPrefix(publicID, "sdv2-")
+	t, err := scanV2Task(r.db.QueryRowContext(ctx, `SELECT `+v2TaskCols+` FROM globalaiopc_v2_video_tasks WHERE user_id=$1 AND api_key_id=$2 AND idempotency_hash=$3 AND snapshot->>'official_seedance'='true'`, userID, keyID, hash))
+	if err != nil {
+		return nil, err
+	}
+	if service.GlobalAIOPCV2OfficialSeedancePublicID(t) != publicID {
+		return nil, sql.ErrNoRows
+	}
+	return t, nil
 }
 
 func (r *globalAIOPCV2Ledger) Reserve(ctx context.Context, in service.GlobalAIOPCV2Reservation) (*service.GlobalAIOPCV2Task, bool, error) {
@@ -124,7 +139,26 @@ func (r *globalAIOPCV2Ledger) Reserve(ctx context.Context, in service.GlobalAIOP
 	// budgets, rolling spend limits or shared-account compensation. Validate the
 	// current rows, not a stale scheduler/auth cache. Hold until the debit commits.
 	var ok int
-	err = tx.QueryRowContext(ctx, v2AdmissionQuery+` FOR SHARE OF k,g,ag,a`, in.UserID, in.APIKeyID, in.GroupID, in.AccountID).Scan(&ok)
+	admissionQuery := v2AdmissionQuery
+	admissionArgs := []any{in.UserID, in.APIKeyID, in.GroupID, in.AccountID}
+	if in.Snapshot.OfficialSeedance {
+		admissionQuery += ` AND a.extra->'globalaiopc_v2_catalog'->>'identity'=$5
+			AND EXISTS (SELECT 1 FROM jsonb_array_elements(a.extra->'globalaiopc_v2_catalog'->'skus') current_sku
+				WHERE current_sku->>'sku'=$6 AND current_sku->>'revision'=$7 AND current_sku->>'configured'='true'
+				AND current_sku->>'model_key'=$10 AND current_sku->>'billing_unit'='TIME_TOKEN_BASED'
+				AND current_sku->>'unit_price'=$11 AND $12::bigint BETWEEN 4 AND CASE WHEN $8='doubao-seedance-2-5-260628' THEN 30 ELSE 15 END
+				AND $11::text::numeric * $12::bigint = $13::numeric
+				AND ($9::text='' OR $13::numeric <= NULLIF($9::text,'')::numeric))
+			AND a.extra->'globalaiopc_v2_rule_official_seedance'->'rules'->$6->>'identity'=$5
+			AND a.extra->'globalaiopc_v2_rule_official_seedance'->'rules'->$6->>'public_model'=$8
+			AND a.extra->'globalaiopc_v2_rule_official_seedance'->'rules'->$6->>'enabled'='true'
+			AND a.extra->'globalaiopc_v2_rule_official_seedance'->'rules'->$6->'rule'->>'sku_revision'=$7
+			AND a.extra->'globalaiopc_v2_rule_official_seedance'->'rules'->$6->'rule'->>'max_credits'=$9
+			AND a.extra->'globalaiopc_v2_rule_official_seedance'->'rules'->$6->'rule'->>'confirmed'='true'
+			AND a.extra->'globalaiopc_v2_rule_official_seedance'->'rules'->$6->'rule'->>'sku'=$6`
+		admissionArgs = append(admissionArgs, in.Snapshot.AccountIdentity, in.Snapshot.SKU, in.Snapshot.SKURevision, in.Snapshot.PublicModel, in.Snapshot.RuleMaxCredits, in.Snapshot.ModelKey, in.Snapshot.UnitPrice, in.Snapshot.DurationSeconds, in.Snapshot.MaxCredits)
+	}
+	err = tx.QueryRowContext(ctx, admissionQuery+` FOR SHARE OF k,g,ag,a`, admissionArgs...).Scan(&ok)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, service.ErrGlobalAIOPCV2BillingUnsupported
 	}
@@ -300,6 +334,19 @@ func finalizeV2(ctx context.Context, tx *sql.Tx, t *service.GlobalAIOPCV2Task, s
 		return nil, err
 	}
 	key := fmt.Sprintf("globalaiopc-v2:%d", t.ID)
+	model, endpoint := t.Snapshot.ModelKey, service.GlobalAIOPCV2TasksPath
+	if t.Snapshot.OfficialSeedance {
+		upstream, ok := service.GlobalAIOPCV2OfficialSeedanceUpstreamModel(t.Snapshot.PublicModel)
+		if !ok || upstream != t.Snapshot.ModelKey {
+			return nil, service.ErrGlobalAIOPCV2InvalidEvidence
+		}
+		model, endpoint = t.Snapshot.PublicModel, service.SeedanceTasksPath
+		if service.GlobalAIOPCV2OfficialSeedancePublicID(t) == "" {
+			return nil, service.ErrGlobalAIOPCV2InvalidEvidence
+		}
+		// request_id is VARCHAR(64); keep the full scoped digest without the public prefix.
+		key = t.IdempotencyHash
+	}
 	var logID int64
 	// Account statistics represent procurement (net credits × conversion), not
 	// the user's retail price. Refunded jobs have no net account spend.
@@ -315,14 +362,14 @@ func finalizeV2(ctx context.Context, tx *sql.Tx, t *service.GlobalAIOPCV2Task, s
 			total_cost,actual_cost,rate_multiplier,account_stats_cost,account_rate_multiplier,billing_type,request_type,media_type,
 			billing_mode,billing_status,inbound_endpoint,upstream_endpoint)
 		VALUES ($1,$2,$3,$4,$5,$6,$6,$6,$7::numeric,$7::numeric,1,$9::numeric*$10::numeric,1,0,1,'video',
-			'upstream_credits','applied','/v2/model-center/tasks','/v2/model-center/tasks') RETURNING id,user_id,created_at,actual_cost
+			'upstream_credits','applied',$11,$11) RETURNING id,user_id,created_at,actual_cost
 	), rollup AS (
 		INSERT INTO user_usage_daily_stats(user_id,usage_date,requests,actual_cost,night_requests)
 		SELECT user_id,(created_at AT TIME ZONE $8)::date,1,actual_cost,(EXTRACT(HOUR FROM created_at AT TIME ZONE $8)<6)::int FROM logged
 		ON CONFLICT(user_id,usage_date) DO UPDATE SET requests=user_usage_daily_stats.requests+1,
 			actual_cost=user_usage_daily_stats.actual_cost+EXCLUDED.actual_cost,
 			night_requests=user_usage_daily_stats.night_requests+EXCLUDED.night_requests,updated_at=NOW()
-	) SELECT id FROM logged`, t.UserID, t.APIKeyID, t.GroupID, t.AccountID, key, t.Snapshot.ModelKey, cost, usageStatsTimezoneName(), netCredits, t.Snapshot.CreditRate).Scan(&logID)
+	) SELECT id FROM logged`, t.UserID, t.APIKeyID, t.GroupID, t.AccountID, key, model, cost, usageStatsTimezoneName(), netCredits, t.Snapshot.CreditRate, endpoint).Scan(&logID)
 	if err != nil {
 		return nil, err
 	}

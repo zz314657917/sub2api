@@ -169,7 +169,7 @@ func TestFilterModelMarketCatalogHidesUnauthorizedExclusiveGroups(t *testing.T) 
 }
 
 func TestFilterModelMarketCatalogFinalRetailPreview(t *testing.T) {
-	for _, id := range []string{"seedance-2-5-special", "seedance-2-5-relay-special", "seedance-2-0-special", "seedance-2-5"} {
+	for _, id := range []string{"seedance-2-5-special", "seedance-2-5-relay-special", "seedance-2-0-special", "seedance-2-5", "doubao-seedance-video", "group-1783505248249"} {
 		t.Run(id, func(t *testing.T) {
 			const retail = "✪0.1475/秒"
 			catalog := &service.ModelMarketCatalog{Groups: []service.ModelMarketGroup{{
@@ -190,12 +190,11 @@ func TestFilterModelMarketCatalogFinalRetailPreview(t *testing.T) {
 			require.NoError(t, json.Unmarshal(wire, &card))
 			require.JSONEq(t, `[42]`, string(card["supported_group_ids"]))
 			require.Equal(t, retail, public.Groups[0].Rows[0].OurPrice)
-			if id == "seedance-2-5" {
-				// The token-billed edition still offers account-group price previews.
-				require.JSONEq(t, string(private), mustMarshalCatalogForTest(t, public))
+			require.NotContains(t, card, "price_multiplier")
+			require.NotContains(t, card, "supported_groups")
+			if !strings.HasSuffix(id, "-special") {
+				require.Equal(t, catalog.Groups[0].Rows, public.Groups[0].Rows)
 			} else {
-				require.NotContains(t, card, "price_multiplier")
-				require.NotContains(t, card, "supported_groups")
 				require.NotContains(t, string(wire), "supplier")
 				require.NotContains(t, string(wire), "discount")
 			}
@@ -236,8 +235,10 @@ func TestModelMarketCatalogHTTPUsesOnlyRetailPolicyValues(t *testing.T) {
 	NewSettingHandler(svc, "test").GetModelMarketCatalog(c)
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := rec.Body.String()
-	require.Contains(t, body, "Flash 为官方价的 76.23%")
-	require.Contains(t, body, "ORelay）为 87.12%")
+	require.Contains(t, body, "不代表已开通")
+	require.Contains(t, body, "¥53.361/M token")
+	require.Contains(t, body, "23.77%")
+	require.NotContains(t, body, "sd_2.5_discount_v1")
 	require.Contains(t, body, "0.393209873 积分/秒")
 	for _, private := range []string{"official_multiplier", "special_multiplier", "1.12345678", "0.35 积分/秒"} {
 		require.NotContains(t, body, private)

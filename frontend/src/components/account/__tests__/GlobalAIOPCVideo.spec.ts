@@ -4,7 +4,7 @@ import SaleForm from '../GlobalAIOPCSaleForm.vue'
 import ReviewPanel from '../GlobalAIOPCReviewPanel.vue'
 import VideoView from '@/views/admin/GlobalAIOPCVideoView.vue'
 import type { SaleRule, VideoSKU } from '@/api/admin/globalaiopcVideo'
-const api = vi.hoisted(() => ({ catalog: vi.fn(), sync: vi.fn(), save: vi.fn(), reviews: vi.fn(), reconcile: vi.fn() }))
+const api = vi.hoisted(() => ({ catalog: vi.fn(), sync: vi.fn(), save: vi.fn(), previewOfficial: vi.fn(), confirmOfficial: vi.fn(), reviews: vi.fn(), reconcile: vi.fn() }))
 const accounts = vi.hoisted(() => vi.fn())
 vi.mock('@/api/admin/globalaiopcVideo', () => ({ videoAdmin: api }))
 vi.mock('@/api/admin/accounts', () => ({ list: accounts, default: { list: accounts } }))
@@ -81,6 +81,65 @@ describe('V2 per-account sale contract', () => {
     await w.get(input('cost-multiplier')).setValue('1.25')
     await w.get('form').trigger('submit')
     expect(w.emitted('save')?.[0][0]).toEqual({ sku: 'Hd-001', sku_revision: 'a1', mode: 'cost_multiplier', credit_rate: '0.1', max_credits: '5', cost_multiplier: '1.25', confirmed: false })
+  })
+  it('previews an explicit official SKU selection and confirms only against that preview snapshot', async () => {
+    const account = (id: number, owner_user_id: number | null, enabled: boolean) => ({ id, name: `test-${id}`, owner_user_id, platform: 'openai', type: 'apikey', extra: { globalaiopc_v2_enabled: enabled } })
+    accounts.mockResolvedValue({ items: [account(3, null, true)], pages: 1 })
+    const officialSKU: VideoSKU = { ...fixture, sku: 'official-720', revision: 'sku-r1', official_public_model: 'doubao-seedance-2-5-260628', official_status: 'available', price_display: '44.1 积分 / 百万 Token', has_reference_video: false }
+    const catalog = { catalog_revision: 'catalog-r1', skus: [officialSKU], rules: {} }
+    api.catalog.mockResolvedValue(catalog)
+    api.previewOfficial.mockResolvedValue({ catalog_revision: 'catalog-r1', preview_version: 'preview-r1', items: [{ sku: 'official-720', sku_revision: 'sku-r1', max_credits: '', public_model: officialSKU.official_public_model, resolution: '720p', has_reference_video: false, account_price_display: officialSKU.price_display, account_input_token_price: '44.1', account_output_token_price: '44.1', estimated_unit_price: '52.92', estimated_billing_unit: 'million_total_tokens', reserve_credits_per_second: '1.5', max_duration_seconds: 30, estimated_max_charge: '54.00000000', cost_multiplier: '1.20' }] })
+    api.confirmOfficial.mockResolvedValue({ ...catalog, skus: [{ ...officialSKU, official_status: 'confirmed', official_enabled: true, official_rule_revision: 'sku-r1' }] })
+    const w = mount(VideoView, { global: { stubs: { AppLayout: { template: '<div><slot/></div>' }, RouterLink: true } } })
+    await flushPromises()
+    await w.get('select').setValue('3'); await flushPromises()
+    await w.get('[aria-label="开售：official-720"]').setValue(true)
+    await w.get('section[aria-labelledby="official-sale-heading"] form').trigger('submit'); await flushPromises()
+    expect(api.previewOfficial).toHaveBeenCalledWith(3, { catalog_revision: 'catalog-r1', items: [{ sku: 'official-720', sku_revision: 'sku-r1', max_credits: '' }] })
+    expect(w.text()).toContain('52.92 本站余额单位 / 百万输入与输出 Token 合计')
+    expect(w.text()).toContain('自动预留：1.5 积分/秒 × 生成秒数 × 1.20')
+    expect(w.text()).toContain('最长 30 秒，最高预留 54.00000000 本站余额单位')
+    await w.findAll('button').find(b => b.text() === '确认变更 1 项')!.trigger('click'); await flushPromises()
+    expect(api.confirmOfficial).toHaveBeenCalledWith(3, { catalog_revision: 'catalog-r1', items: [{ sku: 'official-720', sku_revision: 'sku-r1', max_credits: '' }], preview_version: 'preview-r1' })
+    expect(w.text()).toContain('已确认开售 1 个官方折扣版规格。')
+    expect(w.text()).toContain('按实扣 × 官方版倍率 · 自动预留')
+    expect(w.text()).not.toContain('禁止出售')
+  })
+  it('stops stale bindings by their old revision and defaults the new revision to automatic reservation', async () => {
+    accounts.mockResolvedValue({ items: [{ id: 3, name: 'test', platform: 'openai', type: 'apikey', extra: { globalaiopc_v2_enabled: true } }], pages: 1 })
+    const stale = { ...fixture, official_public_model: 'doubao-seedance-2-5-260628', official_status: 'blocked', official_enabled: true, official_rule_revision: 'old' }
+    const catalog = { catalog_revision: 'current', skus: [stale], rules: {} }
+    const disabled = [{ sku: fixture.sku, sku_revision: 'old' }]
+    api.catalog.mockResolvedValue(catalog)
+    api.previewOfficial.mockResolvedValue({ catalog_revision: 'current', preview_version: 'stop', items: null, disabled_skus: disabled })
+    api.confirmOfficial.mockResolvedValue({ ...catalog, skus: [{ ...stale, official_enabled: false, official_status: 'available' }] })
+    const w = mount(VideoView, { global: { stubs: { AppLayout: { template: '<div><slot/></div>' }, RouterLink: true } } })
+    await flushPromises(); await w.get('select').setValue('3'); await flushPromises()
+    expect(w.text()).toContain('不可开售')
+    expect(w.text()).not.toContain('已确认开售')
+    await w.get('[aria-label="停售：Hd-001"]').setValue(true)
+    await w.get('section[aria-labelledby="official-sale-heading"] form').trigger('submit'); await flushPromises()
+    await w.findAll('button').find(b => b.text() === '确认变更 1 项')!.trigger('click'); await flushPromises()
+    expect(api.confirmOfficial).toHaveBeenCalledWith(3, { catalog_revision: 'current', items: [], disable_skus: disabled, preview_version: 'stop' })
+    expect(w.get<HTMLInputElement>('[aria-label="单笔上限：Hd-001"]').element.value).toBe('')
+    expect(w.find('[aria-label="重新开售：Hd-001"]').exists()).toBe(false)
+  })
+  it('invalidates an official preview when the selected cap changes', async () => {
+    const account = { id: 3, name: 'test-3', owner_user_id: null, platform: 'openai', type: 'apikey', extra: { globalaiopc_v2_enabled: true } }
+    accounts.mockResolvedValue({ items: [account], pages: 1 })
+    api.catalog.mockResolvedValue({ catalog_revision: 'catalog-r1', skus: [{ ...fixture, official_public_model: 'doubao-seedance-2-5-260628', official_status: 'available' }], rules: {} })
+    api.previewOfficial.mockResolvedValue({ catalog_revision: 'catalog-r1', preview_version: 'preview-r1', items: [{ sku: 'Hd-001', sku_revision: 'a1', max_credits: '100', public_model: 'doubao-seedance-2-5-260628', resolution: '720p', has_reference_video: false, estimated_max_charge: '10', cost_multiplier: '1.2' }] })
+    const w = mount(VideoView, { global: { stubs: { AppLayout: { template: '<div><slot/></div>' }, RouterLink: true } } })
+    await flushPromises(); await w.get('select').setValue('3'); await flushPromises()
+    const cap = w.get('[aria-label="单笔上限：Hd-001"]')
+    await cap.setValue('100')
+    const form = w.get('section[aria-labelledby="official-sale-heading"] form')
+    expect(form.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    await w.get('[aria-label="开售：Hd-001"]').setValue(true)
+    await form.trigger('submit'); await flushPromises()
+    expect(w.findAll('button').some(b => b.text() === '确认变更 1 项')).toBe(true)
+    await cap.setValue('110')
+    expect(w.findAll('button').some(b => b.text() === '确认变更 1 项')).toBe(false)
   })
   it('lists only enabled system accounts across pages, uses exact account for sync and resets on switch', async () => {
     const account = (id: number, owner_user_id: number | null, enabled: boolean) => ({ id, name: `test-${id}`, owner_user_id, platform: 'openai', type: 'apikey', extra: { globalaiopc_v2_enabled: enabled } })

@@ -110,8 +110,12 @@ func (s *SettingService) GetPublicModelMarketCatalog(ctx context.Context) (*Mode
 	applySeedanceSpecialQuotes(catalog, policy.EffectiveSpecial(), false)
 	for i := range catalog.Groups {
 		g := &catalog.Groups[i]
-		if g.Category == ModelMarketCategoryVideo && (g.ID == "seedance-2-5" || strings.EqualFold(g.Title, "Doubao Seedance 2.5")) {
-			g.Description = strings.TrimSpace(g.Description + "\n" + fmt.Sprintf("官方版参考报价：标准版、Flash 为官方价的 %s%%；官转版（ORelay）为 %s%%。不含按秒特价版。", official.Mul(decimal.RequireFromString(seedance25MarketRate)).Shift(2), official.Mul(decimal.RequireFromString(seedance25RelayMarketRate)).Shift(2)))
+		if g.Category != ModelMarketCategoryVideo {
+			continue
+		}
+		switch g.ID {
+		case "seedance-2-5", "doubao-seedance-video", "group-1783505248249":
+			g.Description = strings.TrimSpace(g.Description + "\n仅供参考，不代表已开通。请用调用密钥查询 /v1/sub2api/video/prices，最终费用以本站账单为准。")
 		}
 	}
 	return catalog, nil
@@ -783,10 +787,7 @@ func seedanceQuoteRow(rows []ModelMarketPriceRow, ref ModelMarketPriceRow, allow
 	return bySpec
 }
 
-const (
-	seedance25MarketRate      = "0.63"
-	seedance25RelayMarketRate = "0.72"
-)
+const seedance25MarketRate = "0.63"
 
 // The previous release stored retail quotes, not ownership markers. Match the
 // shipped row, list price and retail value before replacing it; an edited price

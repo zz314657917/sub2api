@@ -152,8 +152,21 @@ func v2WalkModel(id string, parent, node v2TreeModel, ref *bool, seen map[string
 	if depth > 12 || node.ModelKey == "" || parent.ModelKey == "" {
 		return errors.New("invalid price tree model")
 	}
-	if v := v2ReferenceDimension(node.ModelName); v != nil {
-		ref = v
+	labelRef := v2ReferenceDimension(node.ModelName)
+	model, official := officialModelByUpstream(parent.ModelKey)
+	if official {
+		if childRef := model.childRef(node.ModelKey); childRef != nil {
+			if labelRef != nil && *labelRef != *childRef {
+				return errors.New("conflicting official Seedance reference-video dimensions")
+			}
+			labelRef = childRef
+		}
+		if ref != nil && labelRef != nil && *ref != *labelRef {
+			return errors.New("conflicting official Seedance reference-video dimensions")
+		}
+	}
+	if labelRef != nil {
+		ref = labelRef
 	}
 	for _, row := range node.BillingSKUs {
 		if row.ModelType != "" && !strings.EqualFold(row.ModelType, "video") && !strings.EqualFold(row.ModelType, "video_gen") {
@@ -164,17 +177,22 @@ func v2WalkModel(id string, parent, node v2TreeModel, ref *bool, seen map[string
 		}
 		seen[row.BillingSKUKey] = true
 		resolution := strings.TrimSpace(row.ModelAlias)
+		_, dim, hasSuffix := strings.Cut(row.BillingSKUKey, ".resolution_")
 		if !v2ResolutionRE.MatchString(resolution) {
-			_, dim, ok := strings.Cut(row.BillingSKUKey, ".resolution_")
-			if ok && v2ResolutionRE.MatchString(dim) {
+			resolution = ""
+			if hasSuffix && v2ResolutionRE.MatchString(dim) {
 				resolution = dim
-			} else {
-				resolution = ""
 			}
+		} else if official && hasSuffix && !strings.EqualFold(resolution, dim) {
+			return errors.New("conflicting official Seedance resolutions")
 		}
 		s := GlobalAIOPCV2SKU{SKU: row.BillingSKUKey, ModelKey: parent.ModelKey, ChildModelKey: node.ModelKey, DisplayName: parent.ModelName, BillingUnit: row.BillingType, UnitPrice: row.Price.UnitPrice.String(), InputTokenPrice: row.Price.InputTokenPrice.String(), OutputTokenPrice: row.Price.OutputTokenPrice.String(), PriceDisplay: row.PriceDisplay, OfficialDiscountEligible: v2DiscountRE.MatchString(strings.TrimSpace(row.PriceDisplay)), Resolution: resolution, HasReferenceVideo: ref, Configured: v2UsableTreePrice(row)}
+		// The raw row already includes both fee fields. Preserve the revision of existing rules on resync.
 		rev, _ := json.Marshal([]any{id, s, row})
 		s.Revision = v2Digest(rev)
+		if official {
+			s.PriceRatio, s.ExtraUnitPrice = row.Price.PriceRatio.String(), row.Price.ExtraUnitPrice.String()
+		}
 		*out = append(*out, s)
 		if len(*out) > 20000 {
 			return errors.New("too many video SKUs")

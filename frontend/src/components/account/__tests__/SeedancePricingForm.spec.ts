@@ -19,7 +19,7 @@ describe('V2 Seedance pricing controls', () => {
     expect(api.seedancePolicy).not.toHaveBeenCalled()
     await w.findAll('button').find(b => b.text() === 'Seedance 定价倍率')!.trigger('click')
     await flushPromises()
-    expect(w.get('[aria-label="官方版展示倍率"]').attributes('placeholder')).toBe('1.15')
+    expect(w.get('[aria-label="官方折扣版结算倍率"]').attributes('placeholder')).toBe('1.15')
     expect(w.text()).toContain('当前生效：2 倍')
   })
   it('sends only the changed override, including an explicit clear', async () => {
