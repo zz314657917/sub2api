@@ -71,8 +71,9 @@ func (r *welfareRepository) RechargeDrawRecentWinners(ctx context.Context, limit
 	if err != nil {
 		return nil, err
 	}
-	rows, err := exec.QueryContext(ctx, `SELECT e.round_id, rc.value
+	rows, err := exec.QueryContext(ctx, `SELECT e.round_id, rc.value, COALESCE(u.username, ''), COALESCE(u.email, '')
 		FROM welfare_recharge_draw_entries e JOIN welfare_recharge_draw_rounds r ON r.id=e.round_id`+rechargeDrawPaidJoin+`
+		LEFT JOIN users u ON u.id = e.user_id AND u.deleted_at IS NULL
 		WHERE r.settled_at IS NOT NULL ORDER BY r.settled_at DESC, r.id DESC, rc.id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
@@ -81,9 +82,11 @@ func (r *welfareRepository) RechargeDrawRecentWinners(ctx context.Context, limit
 	result := make([]service.WelfareRechargeDrawRecentWinner, 0)
 	for rows.Next() {
 		var winner service.WelfareRechargeDrawRecentWinner
-		if err := rows.Scan(&winner.RoundID, &winner.RewardAmount); err != nil {
+		var username, email string
+		if err := rows.Scan(&winner.RoundID, &winner.RewardAmount, &username, &email); err != nil {
 			return nil, err
 		}
+		winner.DisplayName = service.DrawWinnerDisplayName(username, email)
 		result = append(result, winner)
 	}
 	return result, rows.Err()

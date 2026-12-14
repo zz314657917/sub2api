@@ -9,6 +9,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestWelfareRechargeDrawWinnerDisplayName(t *testing.T) {
+	for _, test := range []struct{ username, email, want string }{
+		{" 小星星 ", "alice@example.com", "小星星"},
+		{"  ", "alice@example.com", "a***e@example.com"},
+		{"alice@example.com", "", "a***e@example.com"},
+		{"", "测试者@example.com", "测***者@example.com"},
+		{"", "ab@example.com", "a***@example.com"},
+		{"", "a@example.com", "***@example.com"},
+		{"", "", ""},
+		{"", "not-an-email", ""},
+		{"", "a@b@example.com", ""},
+	} {
+		require.Equal(t, test.want, DrawWinnerDisplayName(test.username, test.email))
+	}
+}
+
 func TestWelfareRechargeDrawParams(t *testing.T) {
 	for _, params := range []WelfareRechargeDrawParams{{60, 6, 5, 500, nil}, {1, 1, 0.01, 0.01, nil}, {1000, 1000, 10000, WelfareRechargeDrawMaximum, nil}} {
 		require.True(t, params.valid(), "%+v", params)

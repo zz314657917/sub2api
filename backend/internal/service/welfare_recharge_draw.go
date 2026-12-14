@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
@@ -74,6 +75,31 @@ type WelfareRechargeDrawEntry struct {
 type WelfareRechargeDrawRecentWinner struct {
 	RoundID      int64   `json:"round_id"`
 	RewardAmount float64 `json:"reward_amount"`
+	DisplayName  string  `json:"display_name,omitempty"`
+}
+
+func DrawWinnerDisplayName(username, email string) string {
+	name := strings.TrimSpace(username)
+	if name != "" && !strings.Contains(name, "@") {
+		return name
+	}
+	// A username can itself be an email. Never publish it verbatim.
+	if name == "" {
+		name = strings.TrimSpace(email)
+	}
+	local, domain, ok := strings.Cut(name, "@")
+	if !ok || local == "" || domain == "" || strings.ContainsAny(domain, "@ \t\r\n") {
+		return ""
+	}
+	chars := []rune(local)
+	masked := "***"
+	if len(chars) > 1 {
+		masked = string(chars[0]) + masked
+	}
+	if len(chars) > 2 {
+		masked += string(chars[len(chars)-1])
+	}
+	return masked + "@" + domain
 }
 
 type WelfareRechargeDrawView struct {

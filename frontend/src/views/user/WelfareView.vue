@@ -101,9 +101,12 @@
           <section class="card order-last flex min-h-0 min-w-0 flex-col p-5 sm:p-6 lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:self-stretch">
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('welfare.draw.recentWinners') }}</h2>
             <ul v-if="draw.recent_winners.length" class="mt-4 space-y-2 lg:h-0 lg:flex-auto lg:overflow-y-auto">
-              <li v-for="(winner, index) in draw.recent_winners" :key="index" class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 px-3 py-2.5 text-sm dark:bg-dark-700">
-                <span>{{ t('welfare.draw.anonymousWinner') }} <span class="text-gray-500 dark:text-gray-300">{{ t('welfare.draw.numberedRound', { id: winner.round_id }) }}</span></span>
-                <span class="font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">{{ formatCreditAmount(winner.reward_amount, { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'always' }) }}</span>
+              <li v-for="(winner, index) in draw.recent_winners" :key="index" class="flex items-center gap-2 rounded-lg bg-gray-50 px-3 py-2.5 text-sm dark:bg-dark-700">
+                <span class="flex min-w-0 flex-1 items-center gap-1">
+                  <bdi class="truncate">{{ winner.display_name || t('welfare.draw.anonymousWinner') }}</bdi>
+                  <span class="shrink-0 text-gray-500 dark:text-gray-300">{{ t('welfare.draw.numberedRound', { id: winner.round_id }) }}</span>
+                </span>
+                <span class="shrink-0 font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">{{ formatCreditAmount(winner.reward_amount, { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'always' }) }}</span>
               </li>
             </ul>
             <p v-else class="mt-4 text-sm text-gray-500 dark:text-gray-400">{{ t('welfare.draw.noRecentWinners') }}</p>

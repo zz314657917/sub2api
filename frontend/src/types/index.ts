@@ -1480,7 +1480,7 @@ export interface WelfareRechargeDrawEntry {
 }
 
 export interface WelfareRechargeDraw {
-  recent_winners: { round_id: number; reward_amount: number }[]
+  recent_winners: { round_id: number; reward_amount: number; display_name?: string }[]
   my_wins: WelfareRechargeDrawEntry[]
   participation_count: number
   win_count: number

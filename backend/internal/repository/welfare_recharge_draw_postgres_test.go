@@ -209,9 +209,13 @@ func TestWelfareRechargeDrawPostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, myWins, 1)
 	require.Equal(t, a.ID, myWins[0].RoundID)
+	exec(`UPDATE users SET username='小星星' WHERE id=$1`, high)
+	exec(`UPDATE users SET username='', email='alice@example.test' WHERE id=$1`, at)
 	recent, err := repo.RechargeDrawRecentWinners(ctx, 6)
 	require.NoError(t, err)
 	require.Len(t, recent, 6)
+	require.Equal(t, "小星星", recent[0].DisplayName)
+	require.Equal(t, "a***e@example.test", recent[1].DisplayName)
 	require.Equal(t, b.ID, recent[0].RoundID)
 	require.Equal(t, float64(5), recent[0].RewardAmount)
 

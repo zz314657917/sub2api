@@ -191,6 +191,18 @@ describe('welfare balances and eligibility', () => {
     }
   })
 
+  it('shows public winner names, masked emails and the anonymous fallback', async () => {
+    const wrapper = await mountWelfare({ ...overview, recharge_draw: {
+      ...enabledDraw.recharge_draw!,
+      recent_winners: [
+        { round_id: 2, reward_amount: 5, display_name: '小星星' },
+        { round_id: 2, reward_amount: 5, display_name: 'a***e@example.com' },
+        { round_id: 1, reward_amount: 5 },
+      ],
+    } })
+    expect(wrapper.findAll('li bdi').map(name => name.text())).toEqual(['小星星', 'a***e@example.com', 'Anonymous user'])
+  })
+
   it.each([false, true])('shows canceled entries independently of an open round (%s)', async (hasOpenRound) => {
     const wrapper = await mountWelfare({ ...overview, recharge_draw: {
       recent_winners: [], my_wins: [], participation_count: 1, win_count: 0,
