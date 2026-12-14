@@ -59,6 +59,15 @@ func (s *PaymentOrderExpiryService) Stop() {
 }
 
 func (s *PaymentOrderExpiryService) runOnce() {
+	beCtx, beCancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
+	beRecovered, beErr := s.paymentSvc.ReconcilePersistedBEpusdtOrders(beCtx)
+	beCancel()
+	if beErr != nil {
+		slog.Warn("[PaymentOrderExpiry] failed to recover persisted BEpusdt payments", "error", beErr)
+	} else if beRecovered > 0 {
+		slog.Info("[PaymentOrderExpiry] recovered persisted BEpusdt payments", "count", beRecovered)
+	}
+
 	if membership := s.paymentSvc.membershipSvc; membership != nil {
 		vipCtx, done := context.WithTimeout(context.Background(), expiryCheckTimeout)
 		if err := membership.reconcileVIPRecharge(vipCtx); err != nil {

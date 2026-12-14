@@ -186,6 +186,7 @@ type TopUserStat struct {
 
 type PaymentService struct {
 	providerMu               sync.Mutex
+	providerFactoryForTest   func(string, string, map[string]string) (payment.Provider, error)
 	providersLoaded          bool
 	entClient                *dbent.Client
 	registry                 *payment.Registry
@@ -275,6 +276,9 @@ func (s *PaymentService) loadProviders(ctx context.Context) {
 		return
 	}
 	for _, inst := range instances {
+		if inst.ProviderKey == payment.TypeBEpusdt {
+			continue // merchant verification is pinned to each order, never to the registry
+		}
 		cfg, err := s.loadBalancer.GetInstanceConfig(ctx, int64(inst.ID))
 		if err != nil {
 			slog.Warn("[PaymentService] failed to decrypt config for instance", "instanceID", inst.ID, "error", err)

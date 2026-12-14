@@ -355,6 +355,77 @@ describe('PaymentResultView', () => {
     }
   })
 
+  it('keeps purchase hidden while an unverified USDT recovery lookup is unresolved', async () => {
+    vi.useFakeTimers()
+    routeState.query = { resume_token: 'resume-usdt-pending' }
+    const snapshot = JSON.stringify({ ...recoverySnapshotFactory('resume-usdt-pending'), paymentType: 'usdt' })
+    window.localStorage.setItem(PAYMENT_RECOVERY_STORAGE_KEY, snapshot)
+    resolveOrderPublicByResumeToken.mockRejectedValue(new Error('offline'))
+
+    const wrapper = mountResult()
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('payment.result.backToRecharge')
+    expect(window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY)).toBe(snapshot)
+    wrapper.unmount()
+  })
+
+  it('shows paid-but-uncredited failure for anonymous USDT lookup without offering another purchase', async () => {
+    routeState.query = { out_trade_no: 'legacy-usdt-failed', trade_status: 'TRADE_SUCCESS' }
+    verifyOrder.mockRejectedValue(new Error('auth required'))
+    verifyOrderPublic.mockResolvedValue({
+      data: {
+        out_trade_no: 'legacy-usdt-failed',
+        status: 'FAILED',
+        paid: true,
+        fulfillment_failed: true,
+        created_at: '2026-04-20T12:00:00Z',
+        expires_at: '2026-04-20T12:30:00Z',
+      },
+    })
+
+    const wrapper = mountResult()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('payment.result.usdtFulfillmentErrorTitle')
+    expect(wrapper.text()).toContain('payment.result.usdtFulfillmentError')
+    expect(wrapper.text()).toContain('payment.result.usdtFulfillmentOrderHint')
+    expect(wrapper.text()).not.toContain('payment.result.failed')
+    expect(wrapper.text()).not.toContain('payment.result.backToRecharge')
+    expect(wrapper.text()).toContain('payment.result.viewOrders')
+    wrapper.unmount()
+  })
+
+  it('shows paid-but-uncredited failure for authenticated USDT order data', async () => {
+    routeState.query = { resume_token: 'resume-usdt-failed' }
+    resolveOrderPublicByResumeToken.mockResolvedValue({
+      data: { ...orderFactory('FAILED'), payment_type: 'usdt', paid_at: '2026-04-20T12:01:00Z' },
+    })
+
+    const wrapper = mountResult()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('payment.result.usdtFulfillmentErrorTitle')
+    expect(wrapper.text()).toContain('payment.result.usdtFulfillmentError')
+    expect(wrapper.text()).not.toContain('payment.result.backToRecharge')
+    wrapper.unmount()
+  })
+
+  it('keeps ordinary EasyPay failures as ordinary payment failures', async () => {
+    routeState.query = { resume_token: 'resume-easypay-failed' }
+    resolveOrderPublicByResumeToken.mockResolvedValue({
+      data: { ...orderFactory('FAILED'), payment_type: 'easypay', paid_at: '2026-04-20T12:01:00Z' },
+    })
+
+    const wrapper = mountResult()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('payment.result.failed')
+    expect(wrapper.text()).not.toContain('payment.result.usdtFulfillmentErrorTitle')
+    expect(wrapper.text()).toContain('payment.result.backToRecharge')
+    wrapper.unmount()
+  })
+
   it('keeps a snapshot when only unverified legacy URL fields are available', async () => {
     routeState.query = { out_trade_no: 'legacy-return', trade_status: 'TRADE_SUCCESS', money: '88' }
     const snapshot = JSON.stringify(recoverySnapshotFactory('resume-42'))
@@ -369,6 +440,60 @@ describe('PaymentResultView', () => {
     } finally {
       wrapper.unmount()
     }
+  })
+
+  it('does not show USDT balance success until the persisted order is completed', async () => {
+    vi.useFakeTimers()
+    routeState.query = { resume_token: 'resume-usdt', status: 'success' }
+    resolveOrderPublicByResumeToken
+      .mockResolvedValueOnce({ data: { ...orderFactory('RECHARGING'), payment_type: 'usdt' } })
+      .mockResolvedValueOnce({ data: { ...orderFactory('COMPLETED'), payment_type: 'usdt' } })
+    const wrapper = mount(PaymentResultView, { global: { stubs: { OrderStatusBadge: true } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('payment.result.processing')
+    expect(refreshUser).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.text()).toContain('payment.result.success')
+    expect(refreshUser).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it.each(['PAID', 'RECHARGING'])('shows USDT %s as paid processing and clears only its matching recovery snapshot', async (status) => {
+    routeState.query = { resume_token: 'resume-42' }
+    window.localStorage.setItem(PAYMENT_RECOVERY_STORAGE_KEY, JSON.stringify({ ...recoverySnapshotFactory('resume-42'), paymentType: 'usdt' }))
+    resolveOrderPublicByResumeToken.mockResolvedValue({
+      data: { ...orderFactory(status), payment_type: 'usdt' },
+    })
+
+    const wrapper = mountResult()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('payment.result.usdtPaidProcessing')
+    expect(wrapper.text()).not.toContain('payment.result.backToRecharge')
+    expect(wrapper.text()).toContain('payment.result.viewOrders')
+    expect(window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY)).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('waits for fulfillment on the minimal anonymous order result', async () => {
+    routeState.query = { out_trade_no: 'legacy-usdt', trade_status: 'TRADE_SUCCESS' }
+    window.localStorage.setItem(PAYMENT_RECOVERY_STORAGE_KEY, JSON.stringify({
+      ...recoverySnapshotFactory('resume-42'), paymentType: 'usdt', outTradeNo: 'legacy-usdt',
+    }))
+    getOrder.mockResolvedValueOnce({ data: null })
+    verifyOrder.mockRejectedValue(new Error('auth required'))
+    verifyOrderPublic.mockResolvedValue({
+      data: { out_trade_no: 'legacy-usdt', status: 'PAID', paid: true, fulfillment_pending: true },
+    })
+    const wrapper = mount(PaymentResultView, { global: { stubs: { OrderStatusBadge: true } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('payment.result.usdtPaidProcessing')
+    expect(wrapper.text()).not.toContain('payment.result.backToRecharge')
+    expect(window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY)).toBeNull()
+    expect(wrapper.text()).not.toContain('payment.result.success')
+    expect(refreshUser).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('keeps the successful result when refreshing the user balance fails', async () => {

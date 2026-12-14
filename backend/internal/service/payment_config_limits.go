@@ -4,12 +4,28 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/paymentproviderinstance"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
+
+func managedMethodEnabled(cfg *PaymentConfig) bool {
+	return cfg != nil && cfg.Enabled && !cfg.BalanceDisabled && slices.Contains(cfg.EnabledTypes, payment.TypeBEpusdt)
+}
+
+func (s *PaymentConfigService) filterManagedUSDT(ctx context.Context, instances []*dbent.PaymentProviderInstance) []*dbent.PaymentProviderInstance {
+	if !slices.ContainsFunc(instances, isManagedUSDT) {
+		return instances
+	}
+	cfg, err := s.GetPaymentConfig(ctx)
+	if err != nil || !managedMethodEnabled(cfg) || s.managedClient() == nil || len(s.encryptionKey) != payment.AES256KeySize {
+		return slices.DeleteFunc(instances, isManagedUSDT)
+	}
+	return instances
+}
 
 // GetAvailableMethodLimits collects all payment types from enabled provider
 // instances and returns limits for each, plus the global widest range.
@@ -20,6 +36,7 @@ func (s *PaymentConfigService) GetAvailableMethodLimits(ctx context.Context) (*M
 	if err != nil {
 		return nil, fmt.Errorf("query provider instances: %w", err)
 	}
+	instances = s.filterManagedUSDT(ctx, instances)
 	typeInstances := pcGroupByPaymentType(instances)
 	typeInstances = s.pcApplyEnabledVisibleMethodInstances(ctx, typeInstances, instances)
 	resp := &MethodLimitsResponse{
@@ -80,11 +97,12 @@ func (s *PaymentConfigService) GetMethodLimits(ctx context.Context, types []stri
 	if err != nil {
 		return nil, fmt.Errorf("query provider instances: %w", err)
 	}
+	instances = s.filterManagedUSDT(ctx, instances)
 	result := make([]MethodLimits, 0, len(types))
 	for _, pt := range types {
 		var matching []*dbent.PaymentProviderInstance
 		for _, inst := range instances {
-			if payment.InstanceSupportsType(inst.SupportedTypes, pt) {
+			if pcBEpusdtMethodMatches(inst, pt) && payment.InstanceSupportsType(inst.SupportedTypes, pt) {
 				matching = append(matching, inst)
 			}
 		}
@@ -111,6 +129,7 @@ func (s *PaymentConfigService) ValidateMethodCurrencyConsistency(ctx context.Con
 		return "", fmt.Errorf("query provider instances: %w", err)
 	}
 
+	instances = s.filterManagedUSDT(ctx, instances)
 	typeInstances := pcGroupByPaymentType(instances)
 	typeInstances = s.pcApplyEnabledVisibleMethodInstances(ctx, typeInstances, instances)
 	matching := typeInstances[method]
@@ -186,10 +205,16 @@ func pcGroupByPaymentType(instances []*dbent.PaymentProviderInstance) map[string
 			continue
 		}
 		for _, t := range splitTypes(inst.SupportedTypes) {
-			add(t, inst)
+			if pcBEpusdtMethodMatches(inst, t) {
+				add(t, inst)
+			}
 		}
 	}
 	return typeInstances
+}
+
+func pcBEpusdtMethodMatches(inst *dbent.PaymentProviderInstance, method string) bool {
+	return method != payment.TypeBEpusdt && (inst.ProviderKey == payment.TypeBEpusdt) == (method == payment.TypeUSDT)
 }
 
 // pcInstanceTypeLimits extracts per-type limits from a provider instance.

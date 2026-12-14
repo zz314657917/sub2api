@@ -1,0 +1,73 @@
+# Optional overlay; use python3 usdt-one-stop.py --help. Never point your
+# public reverse proxy at bepusdt:8080. Terminate HTTPS at the host and
+# forward only the dedicated cashier domain to 127.0.0.1:18081.
+x-usdt: &usdt
+  image: sub2api-usdt-guard:8a91be6
+  pull_policy: never
+  user: '1000:1000'
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+
+services:
+  sub2api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: sub2api-local:usdt-managed
+    pull_policy: never
+    environment:
+      - USDT_MANAGED=1
+      - TOTP_ENCRYPTION_KEY=${TOTP_ENCRYPTION_KEY:?Restore the stable site key}
+    volumes:
+      - usdt_credentials:/run/usdt:ro
+    networks:
+      - sub2api-network
+      - usdt-private
+
+  usdt-init:
+    <<: *usdt
+    profiles: [provision]
+    network_mode: none
+    command: [init]
+    environment:
+      USDT_SITE_BINDING: ${USDT_SITE_BINDING:?Use usdt-one-stop.py}
+    volumes:
+      - usdt_database:/var/lib/bepusdt
+      - usdt_credentials:/run/usdt
+
+  bepusdt:
+    <<: *usdt
+    build:
+      context: ../backend
+      dockerfile: ../deploy/Dockerfile.usdt
+    restart: unless-stopped
+    environment:
+      USDT_SITE_BINDING: ${USDT_SITE_BINDING:?Use usdt-one-stop.py}
+    networks: [usdt-private]
+    volumes:
+      - usdt_database:/var/lib/bepusdt
+      - usdt_credentials:/run/usdt:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/pay/checkout/health']
+      interval: 15s
+      timeout: 4s
+      retries: 5
+
+  usdt-cashier:
+    <<: *usdt
+    restart: unless-stopped
+    command: [proxy]
+    networks: [usdt-private]
+    ports: ['127.0.0.1:18081:8081']
+    depends_on:
+      bepusdt:
+        condition: service_healthy
+
+networks:
+  # No inbound ports on the gateway. Egress is necessary for chain queries,
+  # exchange rates and delivery of signed HTTPS callbacks.
+  usdt-private: {}
+volumes:
+  usdt_credentials: {}
+  usdt_database: {}

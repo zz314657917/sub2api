@@ -29,7 +29,16 @@
             {{ statusTitle }}
           </h2>
           <p v-if="isPending" class="mt-2 text-sm text-gray-500 dark:text-gray-400">
-            {{ t('payment.result.processingHint') }}
+            {{ t(isUSDTProcessing ? 'payment.result.usdtPaidProcessing' : 'payment.result.processingHint') }}
+          </p>
+          <p v-if="isUSDTFulfillmentError" class="mt-2 text-sm text-red-600 dark:text-red-400">
+            {{ t('payment.result.usdtFulfillmentError') }}
+          </p>
+          <p v-if="isUSDTFulfillmentError && order?.out_trade_no" class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+            {{ t('payment.result.usdtFulfillmentOrderHint', { orderNo: order.out_trade_no }) }}
+          </p>
+          <p v-if="order && isUSDTOrder(order) && ['CANCELLED', 'EXPIRED'].includes(displayOrderStatus(order.status))" class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+            {{ t('payment.usdtStopTransfer') }}
           </p>
         </div>
         <!-- Order Info -->
@@ -65,7 +74,7 @@
             </div>
             <div class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.status') }}</span>
-              <OrderStatusBadge :status="displayOrderStatus(order.status)" />
+              <OrderStatusBadge :status="displayOrderStatus(order.status)" :fulfillment-failed="isUSDTFulfillmentError" />
             </div>
           </div>
         </div>
@@ -88,8 +97,8 @@
         </div>
         <!-- Actions -->
         <div class="flex gap-3">
-          <button class="btn btn-secondary flex-1" @click="router.push('/purchase')">{{ t('payment.result.backToRecharge') }}</button>
-          <button class="btn btn-primary flex-1" @click="router.push('/orders')">{{ t('payment.result.viewOrders') }}</button>
+          <button v-if="!isUSDTFulfillmentError && !isUSDTProcessing && !usdtRecoveryUnverified" class="btn btn-secondary flex-1" @click="router.push('/purchase')">{{ t('payment.result.backToRecharge') }}</button>
+          <button class="btn btn-primary flex-1" :class="{ 'w-full': isUSDTFulfillmentError || isUSDTProcessing || usdtRecoveryUnverified }" @click="router.push('/orders')">{{ t('payment.result.viewOrders') }}</button>
         </div>
       </template>
     </div>
@@ -146,6 +155,7 @@ let statusRefreshTimer: ReturnType<typeof setTimeout> | null = null
 let disposed = false
 let userBalanceRefreshStarted = false
 const refreshAttempts = ref(0)
+const usdtRecoveryUnverified = ref(false)
 const isActive = () => !disposed
 
 /** Subscription and group-buy order.amount is the principal; balance amount is credited currency, not the charge principal. */
@@ -178,11 +188,20 @@ const localeCode = computed(() => {
 })
 
 const isSuccess = computed(() => {
-  return isSuccessStatus(order.value?.status)
+  return isSuccessStatus(order.value)
 })
 
 const isPending = computed(() => {
-  return isPendingStatus(order.value?.status)
+  return isPendingStatus(order.value)
+})
+
+const isUSDTProcessing = computed(() => hasPendingFulfillment(order.value))
+
+const isUSDTFulfillmentError = computed(() => {
+  const resolved = order.value
+  if (!resolved || normalizeOrderStatus(resolved.status) !== 'FAILED') return false
+  if ('fulfillment_failed' in resolved && resolved.fulfillment_failed === true) return true
+  return isUSDTOrder(resolved) && 'paid_at' in resolved && Boolean((resolved as PaymentOrder).paid_at)
 })
 
 const statusTitle = computed(() => {
@@ -191,6 +210,9 @@ const statusTitle = computed(() => {
   }
   if (isPending.value) {
     return t('payment.result.processing')
+  }
+  if (isUSDTFulfillmentError.value) {
+    return t('payment.result.usdtFulfillmentErrorTitle')
   }
   return t('payment.result.failed')
 })
@@ -211,6 +233,10 @@ function formatOrderAmount(nextOrder: PaymentOrder): string {
 
 function setResolvedOrder(nextOrder: ResolvedOrder | null): void {
   order.value = nextOrder
+  if (nextOrder) {
+    usdtRecoveryUnverified.value = false
+    clearRecoverySnapshotForTerminalStatus(nextOrder)
+  }
   if (nextOrder && 'currency' in nextOrder && nextOrder.currency) {
     currency.value = normalizePaymentCurrency(nextOrder.currency)
   }
@@ -218,7 +244,7 @@ function setResolvedOrder(nextOrder: ResolvedOrder | null): void {
 }
 
 function refreshUserBalanceForSuccessfulOrder(nextOrder: ResolvedOrder | null): void {
-  if (!nextOrder || userBalanceRefreshStarted || !isSuccessStatus(nextOrder.status)) {
+  if (!nextOrder || userBalanceRefreshStarted || !isSuccessStatus(nextOrder)) {
     return
   }
   if ('order_type' in nextOrder && nextOrder.order_type !== 'balance') {
@@ -255,12 +281,25 @@ function displayOrderStatus(status: string): OrderStatus {
   return normalizeOrderStatus(status) as OrderStatus
 }
 
-function isSuccessStatus(status: string | null | undefined): boolean {
-  return SUCCESS_STATUSES.has(normalizeOrderStatus(status))
+function isUSDTOrder(nextOrder: ResolvedOrder | null): boolean {
+  return hasPaymentType(nextOrder) && nextOrder.payment_type === 'usdt'
 }
 
-function isPendingStatus(status: string | null | undefined): boolean {
-  return PENDING_STATUSES.has(normalizeOrderStatus(status))
+function isSuccessStatus(nextOrder: ResolvedOrder | null): boolean {
+  const status = normalizeOrderStatus(nextOrder?.status)
+  if (hasPendingFulfillment(nextOrder)) return false
+  return isUSDTOrder(nextOrder) ? status === 'COMPLETED' : SUCCESS_STATUSES.has(status)
+}
+
+function hasPendingFulfillment(nextOrder: ResolvedOrder | null): boolean {
+  if (nextOrder && 'fulfillment_pending' in nextOrder && nextOrder.fulfillment_pending === true) return true
+  const status = normalizeOrderStatus(nextOrder?.status)
+  return isUSDTOrder(nextOrder) && (status === 'PAID' || status === 'RECHARGING')
+}
+
+function isPendingStatus(nextOrder: ResolvedOrder | null): boolean {
+  const status = normalizeOrderStatus(nextOrder?.status)
+  return hasPendingFulfillment(nextOrder) || PENDING_STATUSES.has(status)
 }
 
 function readRouteQueryString(key: string): string {
@@ -343,7 +382,8 @@ function clearStatusRefreshTimer(): void {
 }
 
 function clearRecoverySnapshotForTerminalStatus(nextOrder: ResolvedOrder): void {
-  if (!normalizeOrderStatus(nextOrder.status) || isPendingStatus(nextOrder.status) || typeof window === 'undefined') return
+  const status = normalizeOrderStatus(nextOrder.status)
+  if (!status || (PENDING_STATUSES.has(status) && !hasPendingFulfillment(nextOrder)) || typeof window === 'undefined') return
 
   // Another checkout may have replaced the snapshot while this request was in flight.
   const storage = window.localStorage
@@ -370,10 +410,9 @@ function scheduleStatusRefresh(refreshOrder: (() => Promise<ResolvedOrder | null
     if (!isActive()) return
     if (refreshedOrder) {
       setResolvedOrder(refreshedOrder)
-      clearRecoverySnapshotForTerminalStatus(refreshedOrder)
     }
 
-    if (isPendingStatus(order.value?.status)) {
+    if (isPendingStatus(order.value)) {
       scheduleStatusRefresh(refreshOrder)
     }
   }, STATUS_REFRESH_INTERVAL_MS)
@@ -394,6 +433,7 @@ onMounted(async () => {
   if (restored?.orderId) {
     orderId = restored.orderId
   }
+  usdtRecoveryUnverified.value = restored?.paymentType === 'usdt'
   if (restored?.currency) {
     currency.value = normalizePaymentCurrency(restored.currency)
   }
@@ -463,10 +503,8 @@ onMounted(async () => {
     return shouldUsePublicOutTradeNo ? resolveOrderFromOutTradeNo(outTradeNo) : null
   }
 
-  if (isPendingStatus(order.value?.status)) {
+  if (isPendingStatus(order.value)) {
     scheduleStatusRefresh(refreshOrder)
-  } else if (order.value) {
-    clearRecoverySnapshotForTerminalStatus(order.value)
   }
   loading.value = false
 })

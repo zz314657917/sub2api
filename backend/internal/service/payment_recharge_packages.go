@@ -273,7 +273,14 @@ func (s *PaymentService) creditBalanceOrder(ctx context.Context, o *dbent.Paymen
 		_, claimed := claims[firstRechargePackageBonusRedeemCode(o.UserID, decision.Package.PayAmount)]
 		amount := decision.Package.credit(!claimed)
 		if amount != o.Amount {
-			o, err = client.PaymentOrder.UpdateOneID(o.ID).SetAmount(amount).Save(ctx)
+			// Preserve the exact BEpusdt claim version. SetAmount otherwise
+			// advances updated_at, causing markFailed's claim CAS to miss this
+			// worker and leave a paid order stuck in RECHARGING.
+			update := client.PaymentOrder.UpdateOneID(o.ID).SetAmount(amount)
+			if isBEpusdtOrder(o) {
+				update.SetUpdatedAt(o.UpdatedAt)
+			}
+			o, err = update.Save(ctx)
 			if err != nil {
 				return nil, err
 			}

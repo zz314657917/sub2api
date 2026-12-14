@@ -30,9 +30,15 @@ func (s *PaymentService) GetWebhookProvider(ctx context.Context, providerKey, ou
 // Official WeChat Pay may require multiple candidates because the callback body
 // cannot be bound to a merchant before decryption.
 func (s *PaymentService) GetWebhookProviders(ctx context.Context, providerKey, outTradeNo string) ([]payment.Provider, error) {
+	if strings.EqualFold(strings.TrimSpace(providerKey), payment.TypeBEpusdt) {
+		return nil, payment.ErrProviderNotFound // BEpusdt uses the dedicated pinned verifier.
+	}
 	if outTradeNo != "" {
 		order, err := s.entClient.PaymentOrder.Query().Where(paymentorder.OutTradeNo(outTradeNo)).Only(ctx)
 		if err == nil {
+			if isBEpusdtOrder(order) {
+				return nil, payment.ErrProviderNotFound
+			}
 			if psHasPinnedProviderInstance(order) {
 				prov, err := s.getPinnedOrderProvider(ctx, order)
 				if err != nil {
@@ -89,6 +95,9 @@ func (s *PaymentService) getPinnedOrderProvider(ctx context.Context, o *dbent.Pa
 	}
 	if inst == nil {
 		return nil, fmt.Errorf("order %d provider instance is missing", o.ID)
+	}
+	if inst.ProviderKey == payment.TypeBEpusdt {
+		return nil, payment.ErrProviderNotFound
 	}
 	return s.createProviderFromInstance(ctx, inst)
 }

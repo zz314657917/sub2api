@@ -299,6 +299,53 @@ func TestUpdateProviderInstanceAllowsEnablingVisibleMethodProviderFromDifferentS
 	require.NoError(t, err)
 }
 
+func TestBEpusdtConfirmationIsBoundToGatewayAndFresh(t *testing.T) {
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+	svc := NewPaymentConfigService(client, &paymentConfigSettingRepoStub{}, []byte("0123456789abcdef0123456789abcdef"))
+	base := map[string]string{"gatewayUrl": "https://gateway.example", "notifyUrl": "https://merchant.example/api/v1/payment/webhook/bepusdt", "apiToken": "test-token"}
+	_, err := svc.CreateProviderInstance(ctx, CreateProviderInstanceRequest{ProviderKey: payment.TypeBEpusdt, Name: "BE test", Config: base, SupportedTypes: []string{payment.TypeUSDT}, Enabled: true})
+	require.ErrorContains(t, err, "USDT_ONLY_CONFIRMATION_REQUIRED")
+	withConfirm := cloneProviderConfig(base)
+	withConfirm["usdtOnlyConfirmed"] = "true"
+	withConfirm["_usdtOnlyConfirmedGateway"] = "https://attacker.example"
+	inst, err := svc.CreateProviderInstance(ctx, CreateProviderInstanceRequest{ProviderKey: payment.TypeBEpusdt, Name: "BE test", Config: withConfirm, SupportedTypes: []string{payment.TypeUSDT}, Enabled: true})
+	require.NoError(t, err)
+	require.Equal(t, "true", withConfirm["usdtOnlyConfirmed"], "service must not mutate request map")
+	stored, err := svc.decryptConfig(inst.Config)
+	require.NoError(t, err)
+	require.Equal(t, base["gatewayUrl"], stored["_usdtOnlyConfirmedGateway"])
+	response, err := svc.ProviderResponse(inst)
+	require.NoError(t, err)
+	require.NotContains(t, response.Config, "_usdtOnlyConfirmedGateway")
+	require.NotContains(t, response.Config, "usdtOnlyConfirmed")
+
+	// Editing only the display name must not require confirmation or rewrite config.
+	configBefore := inst.Config
+	name := "Renamed BE"
+	inst, err = svc.UpdateProviderInstance(ctx, inst.ID, UpdateProviderInstanceRequest{Name: &name})
+	require.NoError(t, err)
+	require.Equal(t, configBefore, inst.Config)
+
+	changed := map[string]string{"gatewayUrl": "https://new-gateway.example"}
+	_, err = svc.UpdateProviderInstance(ctx, inst.ID, UpdateProviderInstanceRequest{Config: changed})
+	require.ErrorContains(t, err, "USDT_ONLY_CONFIRMATION_REQUIRED")
+	changed["usdtOnlyConfirmed"] = "true"
+	updated, err := svc.UpdateProviderInstance(ctx, inst.ID, UpdateProviderInstanceRequest{Config: changed})
+	require.NoError(t, err)
+	saved, err := svc.decryptConfig(updated.Config)
+	require.NoError(t, err)
+	require.Equal(t, "https://new-gateway.example", saved["_usdtOnlyConfirmedGateway"])
+
+	disable := false
+	_, err = svc.UpdateProviderInstance(ctx, inst.ID, UpdateProviderInstanceRequest{Enabled: &disable})
+	require.NoError(t, err)
+	_, err = svc.UpdateProviderInstance(ctx, inst.ID, UpdateProviderInstanceRequest{Config: map[string]string{"gatewayUrl": "https://disabled-change.example"}})
+	require.NoError(t, err)
+	_, err = svc.UpdateProviderInstance(ctx, inst.ID, UpdateProviderInstanceRequest{Enabled: boolPtrValue(true)})
+	require.ErrorContains(t, err, "USDT_ONLY_CONFIRMATION_REQUIRED")
+}
+
 func TestUpdateProviderInstancePersistsEnabledAndSupportedTypes(t *testing.T) {
 	t.Parallel()
 

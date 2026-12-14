@@ -458,11 +458,16 @@ func TestGetPaymentConfigKeepsStoredEnabledTypes(t *testing.T) {
 }
 
 func newPaymentConfigServiceTestClient(t *testing.T) *dbent.Client {
+	return newPaymentConfigServiceTestClientWithSQLiteOptions(t, "")
+}
+
+func newPaymentConfigServiceTestClientWithSQLiteOptions(t *testing.T, options string) *dbent.Client {
 	t.Helper()
 
 	dbName := fmt.Sprintf(
-		"file:%s?mode=memory&cache=shared",
+		"file:%s?mode=memory&cache=shared%s",
 		strings.NewReplacer("/", "_", " ", "_").Replace(t.Name()),
+		options,
 	)
 	db, err := sql.Open("sqlite", dbName)
 	if err != nil {

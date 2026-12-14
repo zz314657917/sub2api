@@ -67,7 +67,28 @@ func (h *PaymentWebhookHandler) AirwallexWebhook(c *gin.Context) {
 	h.handleNotify(c, payment.TypeAirwallex)
 }
 
-// handleNotify is the shared logic for all provider webhook handlers.
+// BEpusdtWebhook accepts only native signed notifications. The upstream sender
+// treats HTTP 200 as final regardless of the body, so failures must not ACK.
+func (h *PaymentWebhookHandler) BEpusdtWebhook(c *gin.Context) {
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxWebhookBodySize))
+	if err != nil {
+		c.String(http.StatusBadRequest, "invalid notification")
+		return
+	}
+	if err := h.paymentService.HandleBEpusdtWebhook(c.Request.Context(), string(body)); err != nil {
+		if errors.Is(err, service.ErrBEpusdtInvalidNotification) {
+			c.String(http.StatusBadRequest, "invalid notification")
+			return
+		}
+		// Neither the signed body nor provider credentials belong in logs.
+		slog.Warn("[Payment Webhook] BEpusdt notification not settled")
+		c.String(http.StatusServiceUnavailable, "retry")
+		return
+	}
+	writeSuccessResponse(c, payment.TypeBEpusdt)
+}
+
+// handleNotify is the shared logic for all other provider webhook handlers.
 func (h *PaymentWebhookHandler) handleNotify(c *gin.Context, providerKey string) {
 	var rawBody string
 	if c.Request.Method == http.MethodGet {

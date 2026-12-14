@@ -201,7 +201,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores'
 import { paymentAPI } from '@/api/payment'
-import { extractI18nErrorMessage } from '@/utils/apiError'
+import { extractApiErrorCode, extractI18nErrorMessage } from '@/utils/apiError'
 import { formatOrderDateTime } from '@/components/payment/orderUtils'
 import { formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
 import type { CreateInvoiceRequest, InvoiceRequest, InvoiceStatus, InvoiceSummary, InvoiceType, PaymentOrder } from '@/types/payment'
@@ -310,12 +310,23 @@ async function confirmCancel() {
   if (!cancelTargetId.value) return
   actionLoading.value = true
   try {
-    await paymentAPI.cancelOrder(cancelTargetId.value)
-    appStore.showSuccess(t('common.success'))
+    const targetOrderId = cancelTargetId.value
+    const orderToCancel = orders.value.find(order => order.id === targetOrderId)
+    const response = await paymentAPI.cancelOrder(targetOrderId)
+    const cancelMessage = String(response?.data?.message || '').trim().toLowerCase()
+    const usdtOrder = orderToCancel?.payment_type === 'usdt'
+    const paymentUncertain = cancelMessage === 'already_paid' || (usdtOrder && !cancelMessage)
+    if (!paymentUncertain) appStore.showSuccess(t('common.success'))
     cancelTargetId.value = null
     await fetchOrders()
-    await fetchInvoiceSummary()
+    if (!paymentUncertain) await fetchInvoiceSummary()
   } catch (err: unknown) {
+    const code = extractApiErrorCode(err)
+    if (code === 'INVALID_STATUS' || code === 'already_paid') {
+      cancelTargetId.value = null
+      await fetchOrders()
+      return
+    }
     appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
   } finally {
     actionLoading.value = false

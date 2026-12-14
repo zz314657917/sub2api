@@ -57,6 +57,7 @@ function mountDialog(options: { editing?: ProviderInstance | null } = {}) {
         { value: 'wxpay', label: 'WeChat Pay' },
         { value: 'stripe', label: 'Stripe' },
         { value: 'airwallex', label: 'Airwallex' },
+        { value: 'bepusdt', label: 'BEpusdt' },
       ],
       enabledKeyOptions: [
         { value: 'alipay', label: 'Alipay' },
@@ -85,6 +86,54 @@ function mountDialog(options: { editing?: ProviderInstance | null } = {}) {
     },
   })
 }
+
+describe('BEpusdt configuration', () => {
+  it('requires USDT-only confirmation for enabled gateway changes and saves the confirmation', async () => {
+    const provider = providerFactory({
+      provider_key: 'bepusdt', name: 'USDT merchant', supported_types: ['usdt'],
+      config: { gatewayUrl: 'https://cashier.example', notifyUrl: 'https://merchant.example/api/v1/payment/webhook/bepusdt' },
+    })
+    const wrapper = mountDialog({ editing: provider })
+    wrapper.vm.loadProvider(provider)
+    await nextTick()
+    expect(wrapper.get('input[type="password"]').element).toHaveProperty('value', '')
+    expect(wrapper.text()).toContain('admin.settings.payment.bepusdtManualRefund')
+    expect(wrapper.text()).toContain('admin.settings.payment.bepusdtGuideSummary')
+    expect(wrapper.text()).toContain('admin.settings.payment.bepusdtUsdtOnlyConfirm')
+    const gatewayInput = wrapper.findAll('input[type="text"]').find(input => (input.element as HTMLInputElement).value === 'https://cashier.example')
+    if (!gatewayInput) throw new Error('BEpusdt gateway URL input not found')
+    await gatewayInput.setValue('https://new-cashier.example')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')).toBeUndefined()
+    await wrapper.get('input[type="checkbox"]').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({
+      provider_key: 'bepusdt', supported_types: ['usdt'], payment_mode: 'redirect',
+      refund_enabled: false, allow_user_refund: false,
+      config: { ...provider.config, gatewayUrl: 'https://new-cashier.example', usdtOnlyConfirmed: 'true' },
+    })
+    expect((wrapper.emitted('save')?.[0]?.[0] as { config: object }).config).not.toHaveProperty('apiToken')
+  })
+
+  it('allows a disabled BEpusdt draft to change gateway without confirmation', async () => {
+    const provider = providerFactory({
+      provider_key: 'bepusdt', name: 'Disabled USDT gateway', enabled: false,
+      supported_types: ['usdt'], config: { gatewayUrl: 'https://cashier.example' },
+    })
+    const wrapper = mountDialog({ editing: provider })
+    wrapper.vm.loadProvider(provider)
+    await nextTick()
+    const gatewayInput = wrapper.findAll('input[type="text"]').find(input => (input.element as HTMLInputElement).value === 'https://cashier.example')
+    if (!gatewayInput) throw new Error('BEpusdt gateway URL input not found')
+    await gatewayInput.setValue('https://draft-cashier.example')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({
+      enabled: false,
+      config: { gatewayUrl: 'https://draft-cashier.example' },
+    })
+    expect((wrapper.emitted('save')?.[0]?.[0] as { config: Record<string, string> }).config).not.toHaveProperty('usdtOnlyConfirmed')
+  })
+})
 
 describe('PaymentProviderDialog payment guide', () => {
   it('shows no payment guide for providers without a flow guide', () => {

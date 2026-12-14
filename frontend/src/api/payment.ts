@@ -28,6 +28,8 @@ export interface PublicOrderVerifyResult {
   expires_at: string
   paid_at?: string
   completed_at?: string
+  fulfillment_pending?: boolean
+  fulfillment_failed?: boolean
 }
 
 export const paymentAPI = {
@@ -73,7 +75,7 @@ export const paymentAPI = {
 
   /** Cancel a pending order */
   cancelOrder(id: number) {
-    return apiClient.post(`/payment/orders/${id}/cancel`)
+    return apiClient.post<{ message: string }>(`/payment/orders/${id}/cancel`)
   },
 
   /** Verify order payment status with upstream provider */

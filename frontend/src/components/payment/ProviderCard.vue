@@ -31,6 +31,7 @@
             v-for="pt in availableTypes"
             :key="pt.value"
             type="button"
+            :disabled="provider.provider_key === 'bepusdt'"
             @click="emit('toggleType', pt.value)"
             :class="[
               'rounded px-2 py-0.5 text-xs font-medium transition-all',
@@ -45,8 +46,9 @@
       <!-- Right: toggles + actions -->
       <div class="flex items-center gap-4">
         <ToggleSwitch :label="t('common.enabled')" :checked="provider.enabled" @toggle="emit('toggleField', 'enabled')" />
-        <ToggleSwitch :label="t('admin.settings.payment.refundEnabled')" :checked="provider.refund_enabled" @toggle="emit('toggleField', 'refund_enabled')" />
-        <ToggleSwitch v-if="provider.refund_enabled" :label="t('admin.settings.payment.allowUserRefund')" :checked="provider.allow_user_refund" @toggle="emit('toggleField', 'allow_user_refund')" />
+        <span v-if="provider.provider_key === 'bepusdt'" class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.bepusdtManualRefund') }}</span>
+        <ToggleSwitch v-else :label="t('admin.settings.payment.refundEnabled')" :checked="provider.refund_enabled" @toggle="emit('toggleField', 'refund_enabled')" />
+        <ToggleSwitch v-if="provider.provider_key !== 'bepusdt' && provider.refund_enabled" :label="t('admin.settings.payment.allowUserRefund')" :checked="provider.allow_user_refund" @toggle="emit('toggleField', 'allow_user_refund')" />
         <div class="flex items-center gap-2 border-l border-gray-200 pl-3 dark:border-dark-600">
           <button type="button" @click="emit('edit')" class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-[#f3e7df] hover:text-[#a9583e] dark:hover:bg-primary-900/20 dark:hover:text-primary-300">
             <Icon name="edit" size="sm" />
@@ -77,6 +79,7 @@ const PROVIDER_KEY_LABELS: Record<string, string> = {
   wxpay: 'admin.settings.payment.providerWxpay',
   stripe: 'admin.settings.payment.providerStripe',
   airwallex: 'admin.settings.payment.providerAirwallex',
+  bepusdt: 'admin.settings.payment.providerBEpusdt',
 }
 
 const props = defineProps<{

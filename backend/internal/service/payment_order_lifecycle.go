@@ -130,6 +130,16 @@ func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, 
 	if err != nil {
 		return "", fmt.Errorf("update order status: %w", err)
 	}
+	if c == 0 && isBEpusdtOrder(o) {
+		current, err := s.entClient.PaymentOrder.Get(ctx, o.ID)
+		if err != nil {
+			return "", fmt.Errorf("load current BEpusdt order: %w", err)
+		}
+		if current.PaidAt != nil {
+			return checkPaidResultAlreadyPaid, nil
+		}
+		return "", nil // another local transition won
+	}
 	if c > 0 {
 		auditAction := "ORDER_CANCELLED"
 		if fs == OrderStatusExpired {
@@ -154,8 +164,11 @@ func (s *PaymentService) reconcilePaid(ctx context.Context, o *dbent.PaymentOrde
 }
 
 func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.PaymentOrder, opts checkPaidOptions) string {
+	if isBEpusdtOrder(o) {
+		return "" // local state only; no trusted upstream query or cancel
+	}
 	prov, err := s.getOrderProvider(ctx, o)
-	if err != nil {
+	if err != nil || prov.ProviderKey() == payment.TypeBEpusdt {
 		return ""
 	}
 	queryRef := paymentOrderQueryReference(o, prov)
@@ -349,25 +362,100 @@ func (s *PaymentService) VerifyOrderPublic(ctx context.Context, outTradeNo strin
 	return o, nil
 }
 
-func normalizeOrderLookupOutTradeNo(raw string) (string, error) {
-	outTradeNo := strings.TrimSpace(raw)
-	if outTradeNo == "" {
-		return "", infraerrors.BadRequest("INVALID_OUT_TRADE_NO", "out_trade_no is required")
+func validOrderLookupOutTradeNo(value string) bool {
+	if value == "" || len(value) > 64 || strings.TrimSpace(value) != value {
+		return false
 	}
-	if len(outTradeNo) > 64 {
-		return "", infraerrors.BadRequest("INVALID_OUT_TRADE_NO", "out_trade_no is invalid")
-	}
-	for _, ch := range outTradeNo {
+	for _, ch := range value {
 		switch {
 		case ch >= 'a' && ch <= 'z':
 		case ch >= 'A' && ch <= 'Z':
 		case ch >= '0' && ch <= '9':
 		case ch == '_' || ch == '-':
 		default:
-			return "", infraerrors.BadRequest("INVALID_OUT_TRADE_NO", "out_trade_no is invalid")
+			return false
 		}
 	}
+	return true
+}
+
+func normalizeOrderLookupOutTradeNo(raw string) (string, error) {
+	outTradeNo := strings.TrimSpace(raw)
+	if outTradeNo == "" {
+		return "", infraerrors.BadRequest("INVALID_OUT_TRADE_NO", "out_trade_no is required")
+	}
+	if !validOrderLookupOutTradeNo(outTradeNo) {
+		return "", infraerrors.BadRequest("INVALID_OUT_TRADE_NO", "out_trade_no is invalid")
+	}
 	return outTradeNo, nil
+}
+
+const bepusdtRecoveryBatchLimit = 25
+const bepusdtRecoveryBackoff = 2 * time.Minute
+
+// ReconcilePersistedBEpusdtOrders retries fulfillment only from durable paid
+// records. It intentionally never contacts the gateway or creates payment facts.
+func (s *PaymentService) ReconcilePersistedBEpusdtOrders(ctx context.Context) (int, error) {
+	now := time.Now()
+	stale := now.Add(-bepusdtStaleFulfillmentAge)
+	backoff := now.Add(-bepusdtRecoveryBackoff)
+	orders, err := s.entClient.PaymentOrder.Query().Where(
+		paymentorder.OrderTypeEQ(payment.OrderTypeBalance),
+		paymentorder.PaymentTypeEQ(payment.TypeUSDT),
+		paymentorder.ProviderKeyEQ(payment.TypeBEpusdt),
+		paymentorder.PaidAtNotNil(), paymentorder.CompletedAtIsNil(),
+		paymentorder.Or(
+			paymentorder.StatusEQ(OrderStatusPaid),
+			paymentorder.And(paymentorder.StatusEQ(OrderStatusFailed), paymentorder.UpdatedAtLT(backoff)),
+			paymentorder.And(paymentorder.StatusEQ(OrderStatusRecharging), paymentorder.UpdatedAtLT(stale)),
+		),
+	).Order(dbent.Asc(paymentorder.FieldUpdatedAt), dbent.Asc(paymentorder.FieldID)).Limit(bepusdtRecoveryBatchLimit).All(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("query persisted BEpusdt payments: %w", err)
+	}
+	recovered := 0
+	attempted := 0
+	for _, order := range orders {
+		if attempted >= bepusdtRecoveryBatchLimit {
+			break
+		}
+		eligible := order.Status == OrderStatusPaid ||
+			(order.Status == OrderStatusFailed && order.UpdatedAt.Before(backoff)) ||
+			(order.Status == OrderStatusRecharging && order.UpdatedAt.Before(stale))
+		if !eligible {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return recovered, err
+		}
+		attempted++
+		recoverCtx, cancel := context.WithTimeout(ctx, bepusdtSettlementTimeout)
+		err := s.recoverPersistedBEpusdtFulfillment(recoverCtx, order)
+		cancel()
+		if err == nil {
+			current, loadErr := s.entClient.PaymentOrder.Get(ctx, order.ID)
+			if loadErr == nil && current.CompletedAt != nil && current.Status == OrderStatusCompleted {
+				recovered++
+			}
+			continue
+		}
+		// Keep retry state diagnosable and move its updated_at forward for bounded
+		// backoff. Never expose the provider snapshot, token, or raw database error.
+		reason := "automatic BEpusdt fulfillment recovery failed"
+		failureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		_, updateErr := s.entClient.PaymentOrder.Update().Where(
+			paymentorder.IDEQ(order.ID), paymentorder.PaidAtEQ(*order.PaidAt), paymentorder.CompletedAtIsNil(),
+			paymentorder.PaymentTradeNoEQ(order.PaymentTradeNo),
+			paymentorder.StatusEQ(order.Status), paymentorder.UpdatedAtEQ(order.UpdatedAt),
+		).SetStatus(OrderStatusFailed).SetFailedAt(time.Now()).SetFailedReason(reason).Save(failureCtx)
+		cancel()
+		if updateErr != nil {
+			slog.Error("[PaymentOrderExpiry] BEpusdt recovery failure record could not be saved", "orderID", order.ID)
+		} else {
+			slog.Warn("[PaymentOrderExpiry] BEpusdt fulfillment recovery needs attention", "orderID", order.ID)
+		}
+	}
+	return recovered, nil
 }
 
 func (s *PaymentService) ExpireTimedOutOrders(ctx context.Context) (int, error) {

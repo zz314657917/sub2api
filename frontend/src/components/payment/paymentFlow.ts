@@ -16,9 +16,14 @@ const VISIBLE_METHOD_ALIASES = {
   wxpay_direct: 'wxpay',
   stripe: 'stripe',
   airwallex: 'airwallex',
+  usdt: 'usdt',
 } as const
 
-export type VisiblePaymentMethod = 'alipay' | 'wxpay' | 'stripe' | 'airwallex'
+export type VisiblePaymentMethod = typeof VISIBLE_METHOD_ALIASES[keyof typeof VISIBLE_METHOD_ALIASES]
+
+export function canUsePaymentMethod(method: string, orderType: OrderType): boolean {
+  return normalizeVisibleMethod(method) !== 'usdt' || orderType === 'balance'
+}
 export type StripeVisibleMethod = 'alipay' | 'wechat_pay'
 export type PaymentLaunchKind =
   | 'qr_waiting'
@@ -96,12 +101,12 @@ function isWechatNativePayUrl(url: string): boolean {
   return url.trim().toLowerCase().startsWith('weixin://wxpay/')
 }
 
-export function getVisibleMethods(methods: Record<string, MethodLimit>): Record<string, MethodLimit> {
+export function getVisibleMethods(methods: Record<string, MethodLimit>, orderType: OrderType = 'balance'): Record<string, MethodLimit> {
   const visible: Record<string, MethodLimit> = {}
 
   Object.entries(methods).forEach(([type, limit]) => {
     const normalized = normalizeVisibleMethod(type)
-    if (!normalized) return
+    if (!normalized || !canUsePaymentMethod(normalized, orderType)) return
 
     const isCanonical = type === normalized
     const existing = visible[normalized]
@@ -166,6 +171,12 @@ export function decidePaymentLaunch(
     paymentMode: (result.payment_mode || '').trim(),
     resumeToken: result.resume_token || '',
   }, context.now)
+
+  if (visibleMethod === 'usdt') {
+    const kind = context.orderType === 'balance' && /^https:\/\//i.test(baseState.payUrl)
+      ? 'redirect_waiting' : 'unhandled'
+    return { kind, paymentState: baseState, recovery: baseState }
+  }
 
   if (visibleMethod === 'airwallex' && baseState.clientSecret && baseState.intentId) {
     if (!context.airwallexRouteUrl) {

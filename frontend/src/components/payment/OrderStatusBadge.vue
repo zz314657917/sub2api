@@ -3,7 +3,7 @@
     class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium"
     :class="statusClass"
   >
-    {{ statusLabel }}
+    {{ props.fulfillmentFailed ? t('payment.result.usdtFulfillmentStatus') : statusLabel }}
   </span>
 </template>
 
@@ -14,6 +14,7 @@ import type { OrderStatus } from '@/types/payment'
 
 const props = defineProps<{
   status: OrderStatus
+  fulfillmentFailed?: boolean
 }>()
 
 const { t } = useI18n()

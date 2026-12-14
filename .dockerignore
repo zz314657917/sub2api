@@ -52,6 +52,9 @@ coverage/
 .env
 .env.*
 !.env.example
+**/.env
+**/.env.*
+!**/.env.example
 
 # Local config
 config.yaml

@@ -109,7 +109,7 @@
                               :disabled="!method.available"
                               @click="selectedMethod = method.type"
                             >
-                              <span class="block font-semibold">{{ paymentMethodLabel(method.type) }}</span>
+                              <span class="flex items-center gap-2 font-semibold"><img v-if="method.type === 'usdt'" :src="usdtIcon" alt="" class="h-5 w-5" />{{ paymentMethodLabel(method.type) }}</span>
                               <span v-if="method.fee_rate > 0" class="pricing-caption mt-1 block text-xs">{{ t('payment.fee') }} {{ method.fee_rate }}%</span>
                             </button>
                           </div>
@@ -135,6 +135,7 @@
                             <span class="pricing-muted">{{ t('payment.paymentMethod') }}</span>
                             <span class="pricing-strong font-semibold">{{ selectedMethodLabel }}</span>
                           </div>
+                          <p v-if="selectedMethod === 'usdt'" class="pricing-muted text-xs">{{ t('payment.usdtCheckoutHint') }}</p>
                           <div v-if="feeRate > 0" class="flex items-center justify-between gap-4">
                             <span class="pricing-muted">{{ t('payment.fee') }} ({{ feeRate }}%)</span>
                             <span class="pricing-strong font-semibold">{{ formatSelectedPaymentAmount(rechargePreview.feeAmount) }}</span>
@@ -592,10 +593,12 @@ import { isMobileDevice } from '@/utils/device'
 import { hasPeakRate, formatPeakRateWindow, serverTimezoneLabel, type PeakRateFields } from '@/utils/peak-rate'
 import type { SubscriptionPlan, CheckoutInfoResponse, CreateOrderResult, OrderType, RechargePackage, PaymentOrder, CreateInvoiceRequest, InvoiceSummary, InvoiceType } from '@/types/payment'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import usdtIcon from '@/assets/icons/usdt.svg'
 import { METHOD_ORDER, getPaymentPopupFeatures } from '@/components/payment/providerConfig'
 import {
   PAYMENT_RECOVERY_STORAGE_KEY,
   buildCreateOrderPayload,
+  canUsePaymentMethod,
   clearPaymentRecoverySnapshot,
   decidePaymentLaunch,
   getVisibleMethods,
@@ -1279,8 +1282,8 @@ function selectDefaultMethodIfNeeded(force = false) {
 
 async function loadCheckoutInfo(preservePlan = true) {
   const previousPlanId = preservePlan ? selectedPlan.value?.id : undefined
-  const { data } = await paymentAPI.getCheckoutInfo()
-  checkout.value = data
+  const checkoutRes = await paymentAPI.getCheckoutInfo()
+  checkout.value = checkoutRes.data
   selectDefaultMethodIfNeeded()
   ensureSelectedRechargePackage()
   if (previousPlanId) {
@@ -1416,7 +1419,7 @@ const canSubmit = computed(() =>
 
 // Subscription-specific: method options based on plan price
 function subscriptionMethodsForPrice(planPrice: number): PaymentMethodOption[] {
-  return enabledMethods.value.map((type) => ({
+  return enabledMethods.value.filter(type => canUsePaymentMethod(type, 'subscription')).map((type) => ({
     type,
     fee_rate: feeRate.value,
     available: visibleMethods.value[type]?.available !== false && amountFitsMethod(planPrice, type),
@@ -1562,10 +1565,11 @@ async function confirmSubscribe() {
 }
 
 async function createOrder(orderAmount: number, orderType: OrderType, planId?: number, options: CreateOrderOptions = {}) {
+  const requestType = normalizeVisibleMethod(options.paymentType || selectedMethod.value) || options.paymentType || selectedMethod.value
+  if (!canUsePaymentMethod(requestType, orderType)) return
   submitting.value = true
   errorMessage.value = ''
   errorHintMessage.value = ''
-  const requestType = normalizeVisibleMethod(options.paymentType || selectedMethod.value) || options.paymentType || selectedMethod.value
   try {
     const payload = buildCreateOrderPayload({
       amount: orderAmount,
@@ -1705,7 +1709,7 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
       return
     }
     if (decision.kind === 'redirect_waiting' && decision.paymentState.payUrl) {
-      if (isMobileDevice()) {
+      if (visibleMethod === 'usdt' || isMobileDevice()) {
         window.location.href = decision.paymentState.payUrl
         return
       }

@@ -12,6 +12,7 @@ import (
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
 	"github.com/Wei-Shaw/sub2api/ent/paymentproviderinstance"
+	"github.com/Wei-Shaw/sub2api/internal/usdtgate"
 )
 
 // Strategy represents a load balancing strategy for provider instance selection.
@@ -138,6 +139,16 @@ func (lb *DefaultLoadBalancer) queryEnabledInstances(
 	var matched []*dbent.PaymentProviderInstance
 	expectedWxpayJSAPIAppID := wxpayJSAPIAppIDFromContext(ctx)
 	for _, inst := range instances {
+		if inst.ProviderKey == TypeBEpusdt && paymentType == TypeUSDT {
+			config, cfgErr := lb.decryptConfig(inst.Config)
+			if cfgErr != nil || config["gatewayUrl"] == "" || config["_usdtOnlyConfirmedGateway"] != config["gatewayUrl"] {
+				slog.Warn("skip BEpusdt instance without current USDT-only confirmation", "instance_id", inst.ID)
+				continue
+			}
+		}
+		if (inst.ProviderKey == TypeBEpusdt) != (paymentType == TypeUSDT) || paymentType == TypeBEpusdt {
+			continue
+		}
 		// Stripe: match by provider_key because supported_types lists sub-types (card,link,alipay,wxpay),
 		// not "stripe" itself. The checkout page aggregates all sub-types under "stripe".
 		if paymentType == TypeStripe {
@@ -335,7 +346,7 @@ func (lb *DefaultLoadBalancer) decryptConfig(stored string) (map[string]string, 
 	// Deprecated: legacy AES-256-GCM ciphertext fallback — scheduled for removal.
 	if len(lb.encryptionKey) == AES256KeySize {
 		//nolint:staticcheck // SA1019: intentional legacy fallback, scheduled for removal
-		if plaintext, err := Decrypt(stored, lb.encryptionKey); err == nil {
+		if plaintext, err := Decrypt(strings.TrimPrefix(stored, usdtgate.ConfigPrefix), lb.encryptionKey); err == nil {
 			if err := json.Unmarshal([]byte(plaintext), &config); err == nil {
 				return config, nil
 			}

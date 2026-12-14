@@ -109,7 +109,8 @@ vi.mock("@/composables/useClipboard", () => ({
   }),
 }));
 
-vi.mock("@/utils/apiError", () => ({
+vi.mock("@/utils/apiError", async () => ({
+  ...await vi.importActual<typeof import("@/utils/apiError")>("@/utils/apiError"),
   extractApiErrorMessage: () => "error",
 }));
 
@@ -585,6 +586,7 @@ function mountView() {
         Toggle: ToggleStub,
         Icon: true,
         ConfirmDialog: true,
+        ManagedUsdtSettings: true,
         PaymentProviderList: true,
         PaymentProviderDialog: true,
         VipSettingsCard: true,
@@ -1321,6 +1323,53 @@ describe("admin SettingsView payment visible method controls", () => {
     ).toBeUndefined();
   });
 
+  it("keeps managed provider controls separate from manual enablement", async () => {
+    getSettings.mockResolvedValue({ ...baseSettingsResponse, payment_enabled_types: ["bepusdt"] });
+    getProviders.mockResolvedValue({ data: [
+      { id: 7, provider_key: "bepusdt", enabled: true, managed: true },
+      { id: 8, provider_key: "bepusdt", enabled: true },
+    ] });
+    const wrapper = mountView();
+    await flushPromises();
+    await openPaymentTab(wrapper);
+    const managed = wrapper.getComponent({ name: "ManagedUsdtSettings" });
+    expect(managed.props("paymentEnabled")).toBe(true);
+    await wrapper.findAll("button").find(node => node.text() === "admin.settings.payment.providerBEpusdt")!.trigger("click");
+    await flushPromises();
+    expect(managed.props("paymentEnabled")).toBe(false);
+    expect(updateProvider).toHaveBeenCalledTimes(1);
+    expect(updateProvider).toHaveBeenCalledWith(8, { enabled: false });
+    managed.vm.$emit("saved");
+    expect(getProviders).toHaveBeenCalledTimes(2);
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("explains how to disable managed USDT before manual creation or quick enable, without switching modes", async () => {
+    const conflict = { status: 409, reason: "USDT_MANAGED_MODE_CONFLICT" };
+    createProvider.mockRejectedValueOnce(conflict);
+    updateProvider.mockRejectedValueOnce(conflict);
+    const wrapper = mountView();
+    await flushPromises();
+    await openPaymentTab(wrapper);
+    showError.mockClear();
+    const manual = { provider_key: "bepusdt", enabled: true };
+    wrapper.getComponent({ name: "PaymentProviderDialog" }).vm.$emit("save", manual);
+    await flushPromises();
+    expect(showError).toHaveBeenLastCalledWith("admin.settings.payment.managedUsdt.disableManagedFirst");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    try {
+      wrapper.getComponent({ name: "PaymentProviderList" }).vm.$emit("toggleField", { ...manual, id: 8, enabled: false }, "enabled");
+      await flushPromises();
+      expect(showError).toHaveBeenCalledTimes(2);
+      expect(showError).toHaveBeenLastCalledWith("admin.settings.payment.managedUsdt.disableManagedFirst");
+      expect(updateProvider).toHaveBeenCalledTimes(1);
+      expect(updateProvider).toHaveBeenCalledWith(8, { enabled: true, config: { usdtOnlyConfirmed: "true" } });
+      expect(deleteProvider).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it("updates provider enablement immediately and reloads providers", async () => {
     const provider = {
       id: 7,
@@ -1364,6 +1413,7 @@ describe("admin SettingsView payment visible method controls", () => {
           Toggle: ToggleStub,
           Icon: true,
           ConfirmDialog: true,
+          ManagedUsdtSettings: true,
           PaymentProviderList: PaymentProviderListStub,
           PaymentProviderDialog: true,
           VipSettingsCard: true,

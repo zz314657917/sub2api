@@ -16,6 +16,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/payment/provider"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/usdtgate"
 )
 
 // ErrPaymentProviderResponsePersist indicates that the provider accepted the
@@ -121,9 +122,11 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 	}
 	resp, err := s.invokeProvider(ctx, order, req, cfg, limitAmount, payAmountStr, payAmount, plan, sel)
 	if err != nil {
-		_, _ = s.entClient.PaymentOrder.UpdateOneID(order.ID).
-			SetStatus(OrderStatusFailed).
-			Save(ctx)
+		if sel.ProviderKey != payment.TypeBEpusdt {
+			_, _ = s.entClient.PaymentOrder.UpdateOneID(order.ID).SetStatus(OrderStatusFailed).Save(ctx)
+		} else if !errors.Is(err, ErrPaymentProviderResponsePersist) {
+			_, _ = s.entClient.PaymentOrder.Update().Where(paymentorder.IDEQ(order.ID), paymentorder.StatusEQ(OrderStatusPending), paymentorder.PaymentTradeNoEQ("")).SetStatus(OrderStatusFailed).Save(ctx)
+		}
 		return nil, err
 	}
 	return resp, nil
@@ -166,6 +169,11 @@ func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderReq
 		return nil, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if sel != nil && sel.ProviderKey == payment.TypeBEpusdt && sel.Config["managed"] == "1" {
+		if err := s.configService.lockManagedOrder(ctx, tx, sel, req.ReturnURL); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.checkPendingLimit(ctx, tx, req.UserID, cfg.MaxPendingOrders); err != nil {
 		return nil, err
 	}
@@ -184,6 +192,11 @@ func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderReq
 	providerSnapshot := buildPaymentOrderProviderSnapshot(sel, req)
 	if providerSnapshot == nil {
 		providerSnapshot = map[string]any{"schema_version": 2}
+	}
+	if sel != nil && sel.ProviderKey == payment.TypeBEpusdt {
+		if err := s.pinBEpusdtVerifier(providerSnapshot, sel, outTradeNo); err != nil {
+			return nil, err
+		}
 	}
 	providerSnapshot["legacy_welfare_first_recharge_disabled"] = 1
 	if req.OrderType == payment.OrderTypeBalance {
@@ -397,17 +410,32 @@ func (s *PaymentService) checkDailyLimit(ctx context.Context, tx *dbent.Tx, user
 }
 
 func (s *PaymentService) selectCreateOrderInstance(ctx context.Context, req CreateOrderRequest, cfg *PaymentConfig, payAmount float64) (*payment.InstanceSelection, error) {
+	providerKey := ""
+	if req.PaymentType == payment.TypeUSDT {
+		if req.OrderType != payment.OrderTypeBalance {
+			return nil, infraerrors.BadRequest("BEPUSDT_BALANCE_ONLY", "USDT is available only for balance recharge")
+		}
+		providerKey = payment.TypeBEpusdt
+	} else if strings.EqualFold(strings.TrimSpace(req.PaymentType), payment.TypeUSDT) || strings.EqualFold(strings.TrimSpace(req.PaymentType), payment.TypeBEpusdt) {
+		return nil, infraerrors.BadRequest("INVALID_PAYMENT_METHOD", "invalid payment method")
+	}
 	selectCtx, err := s.prepareCreateOrderSelectionContext(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	sel, err := s.loadBalancer.SelectInstance(selectCtx, "", req.PaymentType, payment.Strategy(cfg.LoadBalanceStrategy), payAmount)
+	sel, err := s.loadBalancer.SelectInstance(selectCtx, providerKey, req.PaymentType, payment.Strategy(cfg.LoadBalanceStrategy), payAmount)
 	if err != nil {
 		return nil, infraerrors.ServiceUnavailable("PAYMENT_GATEWAY_ERROR", "method_not_configured").
 			WithMetadata(map[string]string{"payment_type": req.PaymentType})
 	}
 	if sel == nil {
 		return nil, infraerrors.TooManyRequests("NO_AVAILABLE_INSTANCE", "no_available_instance")
+	}
+	if sel.ProviderKey == payment.TypeBEpusdt && sel.Config["managed"] == "1" && !managedMethodEnabled(cfg) {
+		return nil, infraerrors.Forbidden("PAYMENT_DISABLED", "托管 USDT 充值未开启")
+	}
+	if (req.PaymentType == payment.TypeUSDT) != (sel.ProviderKey == payment.TypeBEpusdt) {
+		return nil, infraerrors.BadRequest("INVALID_PAYMENT_METHOD", "payment method does not match the selected provider")
 	}
 	return sel, nil
 }
@@ -448,7 +476,11 @@ func (s *PaymentService) usesOfficialWxpayVisibleMethod(ctx context.Context) boo
 }
 
 func (s *PaymentService) invokeProvider(ctx context.Context, order *dbent.PaymentOrder, req CreateOrderRequest, cfg *PaymentConfig, limitAmount float64, payAmountStr string, payAmount float64, plan *dbent.SubscriptionPlan, sel *payment.InstanceSelection) (*CreateOrderResponse, error) {
-	prov, err := provider.CreateProvider(sel.ProviderKey, sel.InstanceID, sel.Config)
+	createProvider := provider.CreateProvider
+	if s.providerFactoryForTest != nil {
+		createProvider = s.providerFactoryForTest
+	}
+	prov, err := createProvider(sel.ProviderKey, sel.InstanceID, sel.Config)
 	if err != nil {
 		slog.Error("[PaymentService] CreateProvider failed", "provider", sel.ProviderKey, "instance", sel.InstanceID, "error", err)
 		// If the provider returned a structured ApplicationError (e.g. WXPAY_CONFIG_MISSING_KEY),
@@ -465,7 +497,12 @@ func (s *PaymentService) invokeProvider(ctx context.Context, order *dbent.Paymen
 	}
 	subject := s.buildPaymentSubject(plan, limitAmount, cfg, sel)
 	outTradeNo := order.OutTradeNo
-	canonicalReturnURL, err := CanonicalizeReturnURL(req.ReturnURL, req.SrcHost, req.SrcURL)
+	var canonicalReturnURL string
+	if sel.ProviderKey == payment.TypeBEpusdt && sel.Config["managed"] == "1" {
+		canonicalReturnURL, err = usdtgate.ReturnURL(sel.Config, req.ReturnURL)
+	} else {
+		canonicalReturnURL, err = CanonicalizeReturnURL(req.ReturnURL, req.SrcHost, req.SrcURL)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -496,7 +533,12 @@ func (s *PaymentService) invokeProvider(ctx context.Context, order *dbent.Paymen
 		IsMobile:    req.IsMobile,
 		ReturnURL:   providerReturnURL,
 	}, sel, outTradeNo, payAmountStr, subject)
-	pr, err := prov.CreatePayment(ctx, providerReq)
+	var pr *payment.CreatePaymentResponse
+	if sel.ProviderKey == payment.TypeBEpusdt && sel.Config["managed"] == "1" {
+		pr, err = s.configService.createManagedPayment(ctx, order.ID, sel, prov, providerReq)
+	} else {
+		pr, err = prov.CreatePayment(ctx, providerReq)
+	}
 	if err != nil {
 		slog.Error("[PaymentService] CreatePayment failed", "provider", sel.ProviderKey, "instance", sel.InstanceID, "error", err)
 		if appErr := new(infraerrors.ApplicationError); errors.As(err, &appErr) {
@@ -505,7 +547,7 @@ func (s *PaymentService) invokeProvider(ctx context.Context, order *dbent.Paymen
 		return nil, classifyCreatePaymentError(req, sel.ProviderKey, err)
 	}
 	sanitizeCreatePaymentResponseDetails(pr)
-	_, err = s.entClient.PaymentOrder.UpdateOneID(order.ID).
+	persisted, err := s.entClient.PaymentOrder.UpdateOneID(order.ID).
 		SetNillablePaymentTradeNo(psNilIfEmpty(pr.TradeNo)).
 		SetNillablePayURL(psNilIfEmpty(pr.PayURL)).
 		SetNillableQrCode(psNilIfEmpty(pr.QRCode)).
@@ -514,6 +556,9 @@ func (s *PaymentService) invokeProvider(ctx context.Context, order *dbent.Paymen
 		Save(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrPaymentProviderResponsePersist, err)
+	}
+	if sel.ProviderKey == payment.TypeBEpusdt && (persisted.Status == OrderStatusCancelled || persisted.Status == OrderStatusExpired) {
+		return nil, infraerrors.BadRequest("INVALID_STATUS", "order is closed; do not transfer USDT")
 	}
 	s.writeAuditLog(ctx, order.ID, "ORDER_CREATED", fmt.Sprintf("user:%d", req.UserID), map[string]any{
 		"paymentAmount":  req.Amount,

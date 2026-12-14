@@ -51,6 +51,35 @@ export interface UpdatePaymentConfigRequest {
   help_text?: string
 }
 
+export type ManagedUsdtNetwork = 'trc20' | 'erc20' | 'bep20'
+
+interface ManagedUsdtDestination {
+  gateway_origin: string
+  callback_origin: string
+  return_origins: string[]
+  network: ManagedUsdtNetwork
+  address: string
+}
+
+export interface ManagedUsdtStatus extends ManagedUsdtDestination {
+  available: boolean
+  configured: boolean
+  enabled: boolean
+  ready: boolean
+  reason: string
+  revision: string
+  provider_id?: number
+}
+
+export type ManagedUsdtUpdate =
+  | { revision: string; enabled: false }
+  | (ManagedUsdtDestination & {
+      revision: string
+      enabled: true
+      usdt_only_confirmed: true
+      address_change_confirmed?: true
+    })
+
 export interface RefundResult {
   success: boolean
   warning?: string
@@ -82,6 +111,14 @@ export const adminPaymentAPI = {
   /** Update payment configuration */
   updateConfig(data: UpdatePaymentConfigRequest) {
     return apiClient.put('/admin/payment/config', data)
+  },
+
+  getManagedUsdt() {
+    return apiClient.get<ManagedUsdtStatus>('/admin/payment/usdt-managed')
+  },
+
+  updateManagedUsdt(data: ManagedUsdtUpdate) {
+    return apiClient.put<ManagedUsdtStatus>('/admin/payment/usdt-managed', data)
   },
 
   // ==================== Dashboard ====================

@@ -1,0 +1,18 @@
+FROM golang:1.27.5-alpine AS builder
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY cmd/usdt-gateway/ ./cmd/usdt-gateway/
+COPY internal/usdtgate/ ./internal/usdtgate/
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /guard ./cmd/usdt-gateway
+
+FROM v03413/bepusdt:8a91be6@sha256:53c17c0cc9fddc87dab86f9e8438093f6bb91e603eb6efe9b9e5eb363f04ea6b
+COPY --from=builder /guard /usr/local/bin/usdt-guard
+# Named volumes inherit these permissions on first mount. UID matches Sub2API.
+# Gin records the private login path. Discard both lumberjack sinks and the
+# upstream's own stdout/stderr, not merely the Compose logging driver.
+RUN mkdir -p /var/lib/bepusdt /run/usdt /var/log/bepusdt && \
+    chown 1000:1000 /var/lib/bepusdt /run/usdt && chmod 0700 /var/lib/bepusdt /run/usdt && \
+    ln -s /dev/null /var/log/bepusdt/bepusdt.log && ln -s /dev/null /var/log/bepusdt/task.log
+USER 1000:1000
+ENTRYPOINT ["/bin/sh", "-ec", "umask 077; case \"$1\" in init|check|proxy) exec usdt-guard \"$1\";; start) usdt-guard start; exec bepusdt start --sqlite /var/lib/bepusdt/sqlite.db --log /var/log/bepusdt >/dev/null 2>&1;; *) exit 2;; esac", "usdt"]
+CMD ["start"]

@@ -29,6 +29,9 @@ var ErrOrderNotFound = errors.New("payment order not found")
 // --- Payment Notification & Fulfillment ---
 
 func (s *PaymentService) HandlePaymentNotification(ctx context.Context, n *payment.PaymentNotification, pk string) error {
+	if strings.EqualFold(strings.TrimSpace(pk), payment.TypeBEpusdt) {
+		return ErrBEpusdtInvalidNotification // dedicated signed webhook only
+	}
 	if n.Status != payment.NotificationStatusSuccess {
 		return nil
 	}
@@ -72,6 +75,9 @@ func (s *PaymentService) confirmPayment(ctx context.Context, oid int64, tradeNo 
 	if err != nil {
 		slog.Error("order not found", "orderID", oid)
 		return nil
+	}
+	if isBEpusdtOrder(o) {
+		return ErrBEpusdtInvalidNotification
 	}
 	instanceProviderKey := ""
 	if inst, instErr := s.getOrderProviderInstance(ctx, o); instErr == nil && inst != nil {
@@ -270,14 +276,19 @@ func (s *PaymentService) ExecuteGroupBuyFulfillment(ctx context.Context, oid int
 		return nil
 	}
 	if err := s.groupBuySvc.HandleGroupBuyOrderPaid(ctx, oid); err != nil {
-		s.markFailed(ctx, oid, err)
+		s.markFailed(ctx, oid, balanceFulfillmentClaim{}, err)
 		return err
 	}
 	if err := s.markCompleted(ctx, o, "GROUP_BUY_SEAT_PAID"); err != nil {
-		s.markFailed(ctx, oid, err)
+		s.markFailed(ctx, oid, balanceFulfillmentClaim{}, err)
 		return err
 	}
 	return nil
+}
+
+type balanceFulfillmentClaim struct {
+	bePusdt   bool
+	updatedAt time.Time
 }
 
 func (s *PaymentService) ExecuteBalanceFulfillment(ctx context.Context, oid int64) error {
@@ -291,18 +302,71 @@ func (s *PaymentService) ExecuteBalanceFulfillment(ctx context.Context, oid int6
 	if psIsRefundStatus(o.Status) {
 		return infraerrors.BadRequest("INVALID_STATUS", "refund-related order cannot fulfill")
 	}
-	if o.Status != OrderStatusPaid && o.Status != OrderStatusFailed {
+	beOrder := isBEpusdtOrder(o)
+	if beOrder {
+		if err := s.validatePersistedBEpusdtPayment(o); err != nil {
+			return infraerrors.BadRequest("INVALID_STATUS", "BEpusdt payment evidence is invalid")
+		}
+	}
+	if o.Status != OrderStatusPaid && o.Status != OrderStatusFailed && !(beOrder && o.Status == OrderStatusRecharging) {
 		return infraerrors.BadRequest("INVALID_STATUS", "order cannot fulfill in status "+o.Status)
 	}
-	c, err := s.entClient.PaymentOrder.Update().Where(paymentorder.IDEQ(oid), paymentorder.StatusIn(OrderStatusPaid, OrderStatusFailed)).SetStatus(OrderStatusRecharging).Save(ctx)
+	// Keep the claim timestamp in the same location as the value read from
+	// storage, and advance by one persisted microsecond for a distinct CAS
+	// version. Stale-claim eligibility is checked with Go time comparisons
+	// below rather than SQLite's timezone-unaware string comparison.
+	claimTime := time.Now().In(o.UpdatedAt.Location()).Truncate(time.Microsecond)
+	minClaimTime := o.UpdatedAt.Truncate(time.Microsecond).Add(time.Microsecond)
+	if claimTime.Before(minClaimTime) {
+		claimTime = minClaimTime
+	}
+	claim := s.entClient.PaymentOrder.Update().Where(paymentorder.IDEQ(oid))
+	if beOrder {
+		if o.PaidAt == nil || o.OrderType != payment.OrderTypeBalance || o.CompletedAt != nil {
+			return infraerrors.BadRequest("INVALID_STATUS", "BEpusdt order lacks durable paid evidence")
+		}
+		claim.Where(
+			paymentorder.StatusEQ(o.Status),
+			paymentorder.UpdatedAtEQ(o.UpdatedAt),
+			paymentorder.PaidAtNotNil(),
+			paymentorder.CompletedAtIsNil(),
+			paymentorder.OrderTypeEQ(payment.OrderTypeBalance),
+		)
+		if o.Status == OrderStatusRecharging {
+			// Compare instants in Go. SQLite stores timestamps as text, and its
+			// lexical LT does not normalize offsets such as +08:00 vs UTC.
+			if o.UpdatedAt.After(time.Now().Add(-bepusdtStaleFulfillmentAge)) {
+				return infraerrors.Conflict("CONFLICT", "BEpusdt payment not yet fulfilled: order is being processed")
+			}
+		}
+		// Keep every BEpusdt claim (including admin retries) shorter than the
+		// stale-claim recovery window used by verified callbacks.
+		boundedCtx, cancel := context.WithTimeout(ctx, bepusdtSettlementTimeout)
+		defer cancel()
+		ctx = boundedCtx
+	} else {
+		// Preserve the original ordinary-payment state gate: only a paid or
+		// failed order can be claimed, never an order another worker claimed.
+		claim.Where(paymentorder.StatusIn(OrderStatusPaid, OrderStatusFailed))
+	}
+	claim.SetStatus(OrderStatusRecharging)
+	if beOrder {
+		claim.SetUpdatedAt(claimTime)
+		claim.ClearFailedAt().ClearFailedReason()
+	}
+	c, err := claim.Save(ctx)
 	if err != nil {
 		return fmt.Errorf("lock: %w", err)
 	}
 	if c == 0 {
 		return nil
 	}
+	claimVersion := balanceFulfillmentClaim{bePusdt: beOrder}
+	if beOrder {
+		claimVersion.updatedAt = claimTime
+	}
 	if err := s.doBalance(ctx, o); err != nil {
-		s.markFailed(ctx, oid, err)
+		s.markFailed(ctx, oid, claimVersion, err)
 		return err
 	}
 	return nil
@@ -564,7 +628,7 @@ func (s *PaymentService) ExecuteSubscriptionFulfillment(ctx context.Context, oid
 		return nil
 	}
 	if err := s.doSub(ctx, o); err != nil {
-		s.markFailed(ctx, oid, err)
+		s.markFailed(ctx, oid, balanceFulfillmentClaim{}, err)
 		return err
 	}
 	return nil
@@ -929,19 +993,28 @@ func (s *PaymentService) updateClaimedAffiliateRebateAudit(ctx context.Context, 
 	return nil
 }
 
-func (s *PaymentService) markFailed(ctx context.Context, oid int64, cause error) {
+func (s *PaymentService) markFailed(ctx context.Context, oid int64, claim balanceFulfillmentClaim, cause error) {
 	now := time.Now()
 	r := psErrMsg(cause)
-	// Only mark FAILED if still in RECHARGING state — prevents overwriting
-	// a COMPLETED order when markCompleted failed but fulfillment succeeded.
-	c, e := s.entClient.PaymentOrder.Update().
-		Where(paymentorder.IDEQ(oid), paymentorder.StatusEQ(OrderStatusRecharging)).
-		SetStatus(OrderStatusFailed).SetFailedAt(now).SetFailedReason(r).Save(ctx)
+	// Only the exact claim version may be failed. In particular, an old BEpusdt
+	// worker must not overwrite a newer retry's RECHARGING state.
+	updateCtx := ctx
+	cancel := func() {}
+	if claim.bePusdt {
+		updateCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	}
+	defer cancel()
+	query := s.entClient.PaymentOrder.Update().
+		Where(paymentorder.IDEQ(oid), paymentorder.StatusEQ(OrderStatusRecharging))
+	if claim.bePusdt {
+		query.Where(paymentorder.UpdatedAtEQ(claim.updatedAt), paymentorder.PaidAtNotNil(), paymentorder.CompletedAtIsNil())
+	}
+	c, e := query.SetStatus(OrderStatusFailed).SetFailedAt(now).SetFailedReason(r).SetUpdatedAt(now.UTC().Truncate(time.Microsecond)).Save(updateCtx)
 	if e != nil {
 		slog.Error("mark FAILED", "orderID", oid, "error", e)
 	}
 	if c > 0 {
-		s.writeAuditLog(ctx, oid, "FULFILLMENT_FAILED", "system", map[string]any{"reason": r})
+		s.writeAuditLog(updateCtx, oid, "FULFILLMENT_FAILED", "system", map[string]any{"reason": r})
 	}
 }
 
@@ -952,6 +1025,18 @@ func (s *PaymentService) RetryFulfillment(ctx context.Context, oid int64) error 
 	}
 	if o.PaidAt == nil {
 		return infraerrors.BadRequest("INVALID_STATUS", "order is not paid")
+	}
+	if isBEpusdtOrder(o) {
+		if o.OrderType != payment.OrderTypeBalance || o.PaymentType != payment.TypeUSDT ||
+			psStringValue(o.ProviderKey) != payment.TypeBEpusdt || o.ProviderSnapshot["provider_key"] != payment.TypeBEpusdt ||
+			o.CompletedAt != nil || (o.Status != OrderStatusPaid && o.Status != OrderStatusFailed && o.Status != OrderStatusRecharging) {
+			return infraerrors.BadRequest("INVALID_STATUS", "BEpusdt order is not eligible for fulfillment retry")
+		}
+		if o.Status == OrderStatusRecharging && o.UpdatedAt.After(time.Now().Add(-bepusdtStaleFulfillmentAge)) {
+			return infraerrors.Conflict("CONFLICT", "order is being processed")
+		}
+		s.writeAuditLog(ctx, oid, "RECHARGE_RETRY", "admin", map[string]any{"detail": "admin manual retry"})
+		return s.ExecuteBalanceFulfillment(ctx, oid)
 	}
 	if psIsRefundStatus(o.Status) {
 		return infraerrors.BadRequest("INVALID_STATUS", "refund-related order cannot retry")

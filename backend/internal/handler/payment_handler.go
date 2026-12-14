@@ -664,13 +664,15 @@ type PublicOrderResult struct {
 // PublicOrderVerifyResult is returned by the legacy anonymous out_trade_no
 // lookup. Keep this intentionally minimal because out_trade_no is not secret.
 type PublicOrderVerifyResult struct {
-	OutTradeNo  string     `json:"out_trade_no"`
-	Status      string     `json:"status"`
-	Paid        bool       `json:"paid"`
-	CreatedAt   time.Time  `json:"created_at"`
-	ExpiresAt   time.Time  `json:"expires_at"`
-	PaidAt      *time.Time `json:"paid_at,omitempty"`
-	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	OutTradeNo         string     `json:"out_trade_no"`
+	Status             string     `json:"status"`
+	Paid               bool       `json:"paid"`
+	CreatedAt          time.Time  `json:"created_at"`
+	ExpiresAt          time.Time  `json:"expires_at"`
+	PaidAt             *time.Time `json:"paid_at,omitempty"`
+	CompletedAt        *time.Time `json:"completed_at,omitempty"`
+	FulfillmentPending bool       `json:"fulfillment_pending,omitempty"`
+	FulfillmentFailed  bool       `json:"fulfillment_failed,omitempty"`
 }
 
 func buildPublicOrderResult(order *dbent.PaymentOrder) PublicOrderResult {
@@ -698,14 +700,20 @@ func buildPublicOrderResult(order *dbent.PaymentOrder) PublicOrderResult {
 }
 
 func buildPublicOrderVerifyResult(order *dbent.PaymentOrder) PublicOrderVerifyResult {
+	fulfillmentFailed := order.PaymentType == payment.TypeUSDT && order.Status == service.OrderStatusFailed && order.PaidAt != nil
 	return PublicOrderVerifyResult{
 		OutTradeNo:  order.OutTradeNo,
 		Status:      order.Status,
-		Paid:        publicOrderStatusPaid(order.Status),
+		Paid:        publicOrderStatusPaid(order.Status) || fulfillmentFailed,
 		CreatedAt:   order.CreatedAt,
 		ExpiresAt:   order.ExpiresAt,
 		PaidAt:      order.PaidAt,
 		CompletedAt: order.CompletedAt,
+		// Keep the anonymous result minimal while avoiding a success screen
+		// before fulfillment (even when the signed resume token is unavailable).
+		FulfillmentPending: order.PaymentType == payment.TypeUSDT &&
+			(order.Status == service.OrderStatusPaid || order.Status == service.OrderStatusRecharging),
+		FulfillmentFailed: fulfillmentFailed,
 	}
 }
 

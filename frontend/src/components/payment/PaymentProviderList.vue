@@ -42,9 +42,19 @@
         <div class="h-5 w-5 animate-spin rounded-full border-2 border-primary-500 border-t-transparent" />
       </div>
 
-      <!-- Provider cards (draggable) -->
+      <div
+        v-for="p in managedProviders"
+        :key="p.id"
+        class="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-gray-200 px-4 py-3 text-sm dark:border-dark-600"
+      >
+        <span class="font-medium">{{ p.name }}</span>
+        <span>{{ p.enabled ? t('common.enabled') : t('common.disabled') }}</span>
+        <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.managedUsdt.readOnly') }}</span>
+      </div>
+
+      <!-- Only manually configured providers can be reordered or edited. -->
       <VueDraggable
-        v-if="providers.length"
+        v-if="localProviders.length"
         v-model="localProviders"
         :animation="200"
         handle=".drag-handle"
@@ -72,7 +82,7 @@
       </VueDraggable>
 
       <!-- Empty -->
-      <div v-else-if="!loading" class="py-6 text-center">
+      <div v-else-if="!loading && !providers.length" class="py-6 text-center">
         <p class="text-sm text-gray-500 dark:text-gray-400">
           {{ canCreate
             ? t('admin.settings.payment.noProviders')
@@ -92,7 +102,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { VueDraggable } from 'vue-draggable-plus'
 import Icon from '@/components/icons/Icon.vue'
@@ -122,10 +132,11 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
+const managedProviders = computed(() => props.providers.filter(p => p.managed))
 const localProviders = ref<ProviderInstance[]>([])
 
 watch(() => props.providers, (val) => {
-  localProviders.value = [...val]
+  localProviders.value = val.filter(p => !p.managed)
 }, { immediate: true })
 
 function onDragEnd() {

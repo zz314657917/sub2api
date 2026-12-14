@@ -74,6 +74,7 @@ func RegisterPaymentRoutes(
 		webhook.POST("/wxpay", webhookHandler.WxpayNotify)
 		webhook.POST("/stripe", webhookHandler.StripeWebhook)
 		webhook.POST("/airwallex", webhookHandler.AirwallexWebhook)
+		webhook.POST("/bepusdt", webhookHandler.BEpusdtWebhook)
 	}
 
 	// --- Admin payment endpoints (admin auth) ---
@@ -85,6 +86,8 @@ func RegisterPaymentRoutes(
 		adminGroup.GET("/dashboard", adminPaymentHandler.GetDashboard)
 
 		// Config
+		adminGroup.GET("/usdt-managed", adminPaymentHandler.GetManagedUSDT)
+		adminGroup.PUT("/usdt-managed", adminPaymentHandler.UpdateManagedUSDT)
 		adminGroup.GET("/config", adminPaymentHandler.GetConfig)
 		adminGroup.PUT("/config", adminPaymentHandler.UpdateConfig)
 

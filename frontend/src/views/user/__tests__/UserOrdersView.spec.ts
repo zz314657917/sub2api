@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 import UserOrdersView from '../UserOrdersView.vue'
 
-const { paymentAPI, showError, showSuccess, push } = vi.hoisted(() => ({
+const { paymentAPI, showError, showSuccess, push, extractApiErrorCode } = vi.hoisted(() => ({
   paymentAPI: {
     getMyOrders: vi.fn(),
     getRefundEligibleProviders: vi.fn(),
@@ -14,8 +14,9 @@ const { paymentAPI, showError, showSuccess, push } = vi.hoisted(() => ({
     cancelOrder: vi.fn(),
     requestRefund: vi.fn(),
   },
-  showError: vi.fn(),
-  showSuccess: vi.fn(),
+    showError: vi.fn(),
+    showSuccess: vi.fn(),
+    extractApiErrorCode: vi.fn(),
   push: vi.fn(),
 }))
 
@@ -46,6 +47,7 @@ vi.mock('@/stores', () => ({
 }))
 
 vi.mock('@/utils/apiError', () => ({
+  extractApiErrorCode,
   extractI18nErrorMessage: () => 'common.error',
 }))
 
@@ -140,6 +142,7 @@ describe('UserOrdersView invoices', () => {
     paymentAPI.createInvoice.mockReset().mockResolvedValue({ data: invoice({ id: 8, status: 'pending', downloadable: false }) })
     paymentAPI.downloadInvoice.mockReset().mockResolvedValue({ data: new Blob(['pdf'], { type: 'application/pdf' }) })
     paymentAPI.cancelOrder.mockReset()
+    extractApiErrorCode.mockReset().mockReturnValue(undefined)
     paymentAPI.requestRefund.mockReset()
     showError.mockReset()
     showSuccess.mockReset()
@@ -196,6 +199,63 @@ describe('UserOrdersView invoices', () => {
     expect(showSuccess).toHaveBeenCalledWith('payment.invoices.submitSuccess')
     expect(paymentAPI.getInvoiceSummary).toHaveBeenCalledTimes(2)
     expect(paymentAPI.getMyInvoices).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes orders without showing success when a pending order was already paid', async () => {
+    paymentAPI.getMyOrders
+      .mockResolvedValueOnce({ data: { items: [{ id: 42, status: 'PENDING', payment_type: 'usdt' }], total: 1 } })
+      .mockResolvedValueOnce({ data: { items: [{ id: 42, status: 'COMPLETED', payment_type: 'usdt' }], total: 1 } })
+    paymentAPI.cancelOrder.mockResolvedValue({ data: { message: 'already_paid' } })
+
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.find('.orders-table-scroll button').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.dialog button').find(button => button.text().includes('payment.orders.cancel'))?.trigger('click')
+    await flushPromises()
+
+    expect(paymentAPI.cancelOrder).toHaveBeenCalledWith(42)
+    expect(paymentAPI.getMyOrders).toHaveBeenCalledTimes(2)
+    expect(showSuccess).not.toHaveBeenCalled()
+    expect(showError).not.toHaveBeenCalled()
+  })
+
+  it('rechecks a USDT cancellation with an empty success message without claiming success', async () => {
+    paymentAPI.getMyOrders
+      .mockResolvedValueOnce({ data: { items: [{ id: 42, status: 'PENDING', payment_type: 'usdt' }], total: 1 } })
+      .mockResolvedValueOnce({ data: { items: [{ id: 42, status: 'RECHARGING', payment_type: 'usdt' }], total: 1 } })
+    paymentAPI.cancelOrder.mockResolvedValue({ data: { message: ' ' } })
+
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.find('.orders-table-scroll button').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.dialog button').find(button => button.text().includes('payment.orders.cancel'))?.trigger('click')
+    await flushPromises()
+
+    expect(paymentAPI.cancelOrder).toHaveBeenCalledWith(42)
+    expect(paymentAPI.getMyOrders).toHaveBeenCalledTimes(2)
+    expect(showSuccess).not.toHaveBeenCalled()
+    expect(showError).not.toHaveBeenCalled()
+  })
+
+  it('refreshes orders without reporting an error when cancellation loses a status race', async () => {
+    paymentAPI.getMyOrders
+      .mockResolvedValueOnce({ data: { items: [{ id: 42, status: 'PENDING' }], total: 1 } })
+      .mockResolvedValueOnce({ data: { items: [{ id: 42, status: 'COMPLETED' }], total: 1 } })
+    paymentAPI.cancelOrder.mockRejectedValue(new Error('status changed'))
+    extractApiErrorCode.mockReturnValue('INVALID_STATUS')
+
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.find('.orders-table-scroll button').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.dialog button').find(button => button.text().includes('payment.orders.cancel'))?.trigger('click')
+    await flushPromises()
+
+    expect(paymentAPI.getMyOrders).toHaveBeenCalledTimes(2)
+    expect(showSuccess).not.toHaveBeenCalled()
+    expect(showError).not.toHaveBeenCalled()
   })
 
   it('downloads an issued invoice from the authenticated API', async () => {

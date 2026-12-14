@@ -61,6 +61,26 @@ describe('getVisibleMethods', () => {
   })
 })
 
+describe('BEpusdt USDT recharge', () => {
+  it('offers USDT only for balance and rejects the provider key as an alias', () => {
+    const methods = { usdt: methodLimit(), alipay: methodLimit(), bepusdt: methodLimit() }
+    expect(Object.keys(getVisibleMethods(methods, 'balance'))).toEqual(['usdt', 'alipay'])
+    expect(Object.keys(getVisibleMethods(methods, 'subscription'))).toEqual(['alipay'])
+    expect(Object.keys(getVisibleMethods(methods, 'group_buy'))).toEqual(['alipay'])
+  })
+
+  it('launches only the hosted cashier and preserves the resume token and CNY amount', () => {
+    const result = createOrderResult({ pay_url: 'https://cashier.example/pay/checkout/trade', currency: 'CNY', resume_token: 'resume-usdt' })
+    const context = { visibleMethod: 'usdt', orderType: 'balance' as const, isMobile: false }
+    const decision = decidePaymentLaunch(result, context)
+    expect(decision.kind).toBe('redirect_waiting')
+    expect(decision.recovery).toMatchObject({ currency: 'CNY', paymentType: 'usdt', resumeToken: 'resume-usdt', payUrl: result.pay_url })
+    expect(decidePaymentLaunch(createOrderResult({ pay_url: 'http://cashier.example/pay/checkout/trade' }), context).kind).toBe('unhandled')
+    expect(decidePaymentLaunch(result, { ...context, orderType: 'subscription' }).kind).toBe('unhandled')
+    expect(decidePaymentLaunch(createOrderResult({ qr_code: 'not-a-cashier' }), context).kind).toBe('unhandled')
+  })
+})
+
 describe('decidePaymentLaunch', () => {
   it('uses Stripe popup waiting flow for desktop Alipay client secret', () => {
     const decision = decidePaymentLaunch(createOrderResult({

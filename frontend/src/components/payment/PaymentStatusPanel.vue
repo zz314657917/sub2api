@@ -45,7 +45,7 @@
             </svg>
           </div>
           <p class="text-lg font-bold text-gray-900 dark:text-white">{{ t('payment.qr.cancelled') }}</p>
-          <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('payment.qr.cancelledDesc') }}</p>
+          <p class="text-sm text-gray-500 dark:text-gray-400">{{ t(paymentType === 'usdt' ? 'payment.usdtStopTransfer' : 'payment.qr.cancelledDesc') }}</p>
           <button class="btn btn-primary" @click="handleDone">{{ t('common.confirm') }}</button>
         </div>
       </div>
@@ -61,13 +61,34 @@
             </svg>
           </div>
           <p class="text-lg font-bold text-gray-900 dark:text-white">{{ t('payment.qr.expired') }}</p>
-          <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('payment.qr.expiredDesc') }}</p>
+          <p class="text-sm text-gray-500 dark:text-gray-400">{{ t(paymentType === 'usdt' ? 'payment.usdtStopTransfer' : 'payment.qr.expiredDesc') }}</p>
           <button class="btn btn-primary" @click="handleDone">{{ t('common.confirm') }}</button>
         </div>
       </div>
     </template>
 
+    <template v-else-if="outcome === 'payment_error'">
+      <div class="card p-6 space-y-2 text-center text-sm text-red-600 dark:text-red-400">
+          <p class="font-semibold">{{ t('payment.result.usdtFulfillmentErrorTitle') }}</p>
+          <p>{{ t('payment.result.usdtFulfillmentError') }}</p>
+        <p v-if="paidOrder?.out_trade_no" class="text-gray-600 dark:text-gray-300">
+          {{ t('payment.result.usdtFulfillmentOrderHint', { orderNo: paidOrder.out_trade_no }) }}
+        </p>
+      </div>
+    </template>
+
     <!-- ═══ Active States: QR or Popup waiting ═══ -->
+
+    <!-- A USDT transfer is final once paid; keep checking fulfillment, never offer payment controls. -->
+    <template v-else-if="paidProcessing || expiryChecking || awaitingOrderCheck">
+      <div class="card p-6 text-center">
+        <div class="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-primary-500 border-t-transparent"></div>
+        <p class="mt-4 text-sm text-gray-600 dark:text-gray-300">{{ t(paidProcessing ? 'payment.result.usdtPaidProcessing' : 'common.processing') }}</p>
+        <p v-if="paidOrder?.out_trade_no" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+          {{ t('payment.result.usdtFulfillmentOrderHint', { orderNo: paidOrder.out_trade_no }) }}
+        </p>
+      </div>
+    </template>
 
     <!-- QR Code Mode -->
     <template v-else-if="qrUrl">
@@ -127,7 +148,7 @@ import { useI18n } from 'vue-i18n'
 import { usePaymentStore } from '@/stores/payment'
 import { useAppStore } from '@/stores'
 import { paymentAPI } from '@/api/payment'
-import { extractI18nErrorMessage } from '@/utils/apiError'
+import { extractApiErrorCode, extractI18nErrorMessage } from '@/utils/apiError'
 import { getPaymentPopupFeatures } from '@/components/payment/providerConfig'
 import { formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
 import { formatCreditAmount } from '@/utils/credits'
@@ -147,9 +168,10 @@ const props = defineProps<{
   currency?: string
 }>()
 
-type PaymentOutcome = 'success' | 'cancelled' | 'expired'
+type PaymentOutcome = 'success' | 'cancelled' | 'expired' | 'payment_error'
+type SettledOutcome = Exclude<PaymentOutcome, 'payment_error'>
 
-const emit = defineEmits<{ done: []; success: []; settled: [outcome: PaymentOutcome] }>()
+const emit = defineEmits<{ done: []; success: []; settled: [outcome: SettledOutcome] }>()
 
 const i18n = useI18n()
 const { t } = i18n
@@ -161,6 +183,9 @@ const qrUrl = ref('')
 const remainingSeconds = ref(0)
 const cancelling = ref(false)
 const paidOrder = ref<PaymentOrder | null>(null)
+const paidProcessing = ref(false)
+const expiryChecking = ref(false)
+const awaitingOrderCheck = ref(false)
 const paymentCurrency = computed(() => normalizePaymentCurrency(props.currency))
 const localeCode = computed(() => {
   const raw = i18n.locale as unknown
@@ -178,6 +203,11 @@ let pollTimer: ReturnType<typeof setInterval> | null = null
 let countdownTimer: ReturnType<typeof setInterval> | null = null
 let verifyAttempts = 0
 let lastVerifyAt = 0
+let disposed = false
+let orderGeneration = 0
+let pollingGeneration: number | null = null
+let pollingPromise: Promise<void> | null = null
+let paymentUncertain = false
 
 const VERIFY_RETRY_INTERVAL_MS = 15000
 const VERIFY_RETRY_MAX_ATTEMPTS = 6
@@ -232,11 +262,26 @@ function formatOrderAmount(order: PaymentOrder): string {
 }
 
 function isSuccessStatus(status: string | null | undefined): boolean {
-  return status === 'COMPLETED' || status === 'PAID' || status === 'RECHARGING'
+  return props.paymentType === 'usdt'
+    ? status === 'COMPLETED'
+    : status === 'COMPLETED' || status === 'PAID' || status === 'RECHARGING'
+}
+
+type PaymentPollOutcome = PaymentOutcome | 'paid_processing'
+
+function paymentStatusOutcome(order: PaymentOrder): PaymentPollOutcome | null {
+  const status = String(order.status || '').trim().toUpperCase()
+  if (isSuccessStatus(status)) return 'success'
+  if (props.paymentType === 'usdt' && status === 'FAILED' && order.paid_at) return 'payment_error'
+  if (props.paymentType === 'usdt' && (status === 'PAID' || status === 'RECHARGING')) return 'paid_processing'
+  if (status === 'CANCELLED') return 'cancelled'
+  if (status === 'EXPIRED' || status === 'FAILED') return 'expired'
+  return null
 }
 
 function reopenPopup() {
   if (props.payUrl) {
+    if (props.paymentType === 'usdt' && new URL(props.payUrl, window.location.href).protocol !== 'https:') return
     const win = window.open(props.payUrl, 'paymentPopup', getPaymentPopupFeatures())
     if (!win || win.closed) {
       window.location.href = props.payUrl
@@ -247,19 +292,24 @@ function reopenPopup() {
 function setOutcome(next: PaymentOutcome) {
   if (outcome.value === next) return
   outcome.value = next
-  emit('settled', next)
+  if (next !== 'payment_error') emit('settled', next)
 }
 
 async function renderQR() {
   await nextTick()
-  if (!qrCanvas.value || !qrUrl.value) return
+  if (!qrCanvas.value) return
+  if (!qrUrl.value) {
+    const context = qrCanvas.value.getContext('2d')
+    context?.clearRect(0, 0, qrCanvas.value.width, qrCanvas.value.height)
+    return
+  }
   await QRCode.toCanvas(qrCanvas.value, qrUrl.value, {
     width: 220, margin: 2,
     errorCorrectionLevel: 'M',
   })
 }
 
-async function tryRecoverPendingOrder(order: PaymentOrder): Promise<PaymentOrder> {
+async function tryRecoverPendingOrder(order: PaymentOrder, targetOrderId: number, targetGeneration: number): Promise<PaymentOrder> {
   if (!isWxpay.value) return order
   const outTradeNo = String(order.out_trade_no || '').trim()
   if (!outTradeNo) return order
@@ -274,52 +324,116 @@ async function tryRecoverPendingOrder(order: PaymentOrder): Promise<PaymentOrder
   verifyAttempts += 1
   try {
     const result = await paymentAPI.verifyOrder(outTradeNo)
-    return result.data ?? order
+    return !disposed && props.orderId === targetOrderId && orderGeneration === targetGeneration ? result.data ?? order : order
   } catch {
     return order
   }
 }
 
-async function pollStatus() {
-  if (!props.orderId || outcome.value) return
-  let order = await paymentStore.pollOrderStatus(props.orderId)
-  if (!order) return
-  order = await tryRecoverPendingOrder(order)
-  if (isSuccessStatus(order.status)) {
-    cleanup()
-    paidOrder.value = order
-    setOutcome('success')
-    emit('success')
-  } else if (order.status === 'CANCELLED') {
-    cleanup()
-    setOutcome('cancelled')
-  } else if (order.status === 'EXPIRED' || order.status === 'FAILED') {
-    cleanup()
-    setOutcome('expired')
+function pollStatus(): Promise<void> {
+  if (!props.orderId || outcome.value) return Promise.resolve()
+  const targetGeneration = orderGeneration
+  if (pollingGeneration === targetGeneration) return pollingPromise ?? Promise.resolve()
+  const targetOrderId = props.orderId
+  pollingGeneration = targetGeneration
+  const request = pollStatusForOrder(targetOrderId, targetGeneration).finally(() => {
+    if (pollingGeneration === targetGeneration) {
+      pollingGeneration = null
+      pollingPromise = null
+    }
+  })
+  pollingPromise = request
+  return request
+}
+
+async function pollStatusForOrder(targetOrderId: number, targetGeneration: number): Promise<void> {
+  let order: PaymentOrder | null = null
+  try {
+    order = await paymentStore.pollOrderStatus(targetOrderId, () => !disposed && props.orderId === targetOrderId && orderGeneration === targetGeneration)
+  } catch {
+    return
   }
+  if (!order || disposed || props.orderId !== targetOrderId || orderGeneration !== targetGeneration) return
+  order = await tryRecoverPendingOrder(order, targetOrderId, targetGeneration)
+  if (disposed || props.orderId !== targetOrderId || orderGeneration !== targetGeneration) return
+  if (awaitingOrderCheck.value && order.id === targetOrderId && order.payment_type === 'usdt'
+    && order.status === 'PENDING' && !order.paid_at && remainingSeconds.value > 0) {
+    awaitingOrderCheck.value = false
+    void renderQR()
+  }
+  const nextOutcome = paymentStatusOutcome(order)
+  if (nextOutcome === 'paid_processing') {
+    paymentUncertain = false
+    paidProcessing.value = true
+    expiryChecking.value = false
+    paidOrder.value = order
+    if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null }
+    remainingSeconds.value = 0
+    return
+  }
+  if (nextOutcome) {
+    paymentUncertain = false
+    expiryChecking.value = false
+    cleanup()
+    if (nextOutcome === 'success' || nextOutcome === 'payment_error') paidOrder.value = order
+    setOutcome(nextOutcome)
+    if (nextOutcome === 'success') emit('success')
+  }
+}
+
+async function checkExpiry() {
+  if (expiryChecking.value || outcome.value) return
+  const targetOrderId = props.orderId
+  const targetGeneration = orderGeneration
+  expiryChecking.value = true
+  await pollStatus()
+  if (disposed || props.orderId !== targetOrderId || orderGeneration !== targetGeneration || outcome.value || paidProcessing.value || paymentUncertain) return
+  expiryChecking.value = false
+  setOutcome('expired')
+  cleanup()
 }
 
 function startCountdown(seconds: number) {
   remainingSeconds.value = Math.max(0, seconds)
   const deadline = Date.now() + remainingSeconds.value * 1000
-  if (remainingSeconds.value <= 0) { setOutcome('expired'); return }
+  if (remainingSeconds.value <= 0) { void checkExpiry(); return }
   countdownTimer = setInterval(() => {
     remainingSeconds.value = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
-    if (remainingSeconds.value <= 0) { setOutcome('expired'); cleanup() }
+    if (remainingSeconds.value <= 0) {
+      if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null }
+      void checkExpiry()
+    }
   }, 1000)
 }
 
 async function handleCancel() {
   if (!props.orderId || cancelling.value) return
   cancelling.value = true
+  const targetOrderId = props.orderId
+  const targetGeneration = orderGeneration
   try {
-    await paymentAPI.cancelOrder(props.orderId)
+    const response = await paymentAPI.cancelOrder(targetOrderId)
+    if (disposed || props.orderId !== targetOrderId || orderGeneration !== targetGeneration || paidProcessing.value || outcome.value) return
+    const cancelMessage = String(response?.data?.message || '').trim().toLowerCase()
+    if (props.paymentType === 'usdt' && (!cancelMessage || cancelMessage === 'already_paid')) {
+      paymentUncertain = true
+      expiryChecking.value = true
+      await pollStatus()
+      return
+    }
     cleanup()
     setOutcome('cancelled')
   } catch (err: unknown) {
+    if (disposed || props.orderId !== targetOrderId || orderGeneration !== targetGeneration || paidProcessing.value || outcome.value) return
+    if (props.paymentType === 'usdt' && ['INVALID_STATUS', 'already_paid'].includes(extractApiErrorCode(err) || '')) {
+      paymentUncertain = true
+      expiryChecking.value = true
+      await pollStatus()
+      return
+    }
     appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
   } finally {
-    cancelling.value = false
+    if (orderGeneration === targetGeneration) cancelling.value = false
   }
 }
 
@@ -330,18 +444,30 @@ function cleanup() {
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null }
 }
 
-// Initialize on mount
-qrUrl.value = props.qrCode
-verifyAttempts = 0
-lastVerifyAt = 0
-let seconds = 30 * 60
-if (props.expiresAt) {
-  seconds = Math.floor((new Date(props.expiresAt).getTime() - Date.now()) / 1000)
-}
-startCountdown(seconds)
-pollTimer = setInterval(pollStatus, 3000)
-renderQR()
-
-watch(() => qrUrl.value, () => renderQR())
-onUnmounted(() => cleanup())
+watch(() => [props.orderId, props.qrCode, props.expiresAt, props.paymentType, props.payUrl, props.orderType, props.currency] as const, () => {
+  orderGeneration += 1
+  cleanup()
+  outcome.value = null
+  paidProcessing.value = false
+  expiryChecking.value = false
+  paymentUncertain = false
+  cancelling.value = false
+  pollingGeneration = null
+  pollingPromise = null
+  qrUrl.value = props.qrCode
+  void renderQR()
+  paidOrder.value = null
+  verifyAttempts = 0
+  lastVerifyAt = 0
+  let nextSeconds = 30 * 60
+  if (props.expiresAt) nextSeconds = Math.floor((new Date(props.expiresAt).getTime() - Date.now()) / 1000)
+  awaitingOrderCheck.value = props.paymentType === 'usdt'
+  startCountdown(nextSeconds)
+  pollTimer = setInterval(pollStatus, 3000)
+  if (awaitingOrderCheck.value) void pollStatus()
+}, { immediate: true })
+onUnmounted(() => {
+  disposed = true
+  cleanup()
+})
 </script>

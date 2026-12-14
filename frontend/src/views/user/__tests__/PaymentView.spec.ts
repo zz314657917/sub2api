@@ -783,7 +783,7 @@ describe('PaymentView pricing layout', () => {
     }
   })
 
-  it('prices and submits a subscription in its fallback currency without changing the limited recharge choice', async () => {
+  it('prices and submits a subscription in its fallback currency without changing the USDT recharge choice', async () => {
     routeState.query = {}
     window.localStorage.clear()
     createOrder.mockReset()
@@ -797,6 +797,7 @@ describe('PaymentView pricing layout', () => {
       balance_recharge_multiplier: 5,
       recharge_fee_rate: 2,
       methods: {
+        usdt: { ...method, currency: 'CNY' },
         stripe: { ...method, currency: 'USD' },
         wxpay: { ...method, currency: 'CNY', single_max: 100 },
       },
@@ -810,17 +811,18 @@ describe('PaymentView pricing layout', () => {
     })
     try {
       await flushPromises()
-      const wxpay = wrapper.findAll('.pricing-recharge-card .pricing-method-option').find(button => button.text().includes('payment.methods.wxpay'))
-      expect(wxpay).toBeDefined()
-      await wxpay!.trigger('click')
-      expect(wxpay!.classes()).toContain('pricing-method-option--selected')
+      const usdt = wrapper.findAll('.pricing-recharge-card .pricing-method-option').find(button => button.text().includes('payment.methods.usdt'))
+      expect(usdt).toBeDefined()
+      await usdt!.trigger('click')
+      expect(usdt!.classes()).toContain('pricing-method-option--selected')
       expect(wrapper.get('.pricing-plan-price').text()).toContain('$128')
       await wrapper.get('.pricing-plan-card button').trigger('click')
       const dialog = wrapper.get('.test-subscription-dialog')
       expect(dialog.text()).toContain('$128')
       expect(dialog.text()).toContain('$2.56')
       expect(dialog.text()).toContain('$130.56')
-      expect(wxpay!.classes()).toContain('pricing-method-option--selected')
+      expect(dialog.text()).not.toContain('payment.methods.usdt')
+      expect(usdt!.classes()).toContain('pricing-method-option--selected')
       await dialog.get('button.btn-stripe').trigger('click')
       await flushPromises()
       expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({

@@ -7516,6 +7516,12 @@
 
           <VipSettingsCard v-if="activeTab === 'payment'" />
 
+          <ManagedUsdtSettings
+            v-if="activeTab === 'payment'"
+            :payment-enabled="form.payment_enabled && isPaymentTypeEnabled('bepusdt')"
+            @saved="loadProviders"
+          />
+
           <!-- Provider Management -->
           <PaymentProviderList
             v-if="form.payment_enabled"
@@ -8052,6 +8058,7 @@ import AppLayout from "@/components/layout/AppLayout.vue";
 import Icon from "@/components/icons/Icon.vue";
 import Select from "@/components/common/Select.vue";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
+import ManagedUsdtSettings from "@/components/payment/ManagedUsdtSettings.vue";
 import PaymentProviderList from "@/components/payment/PaymentProviderList.vue";
 import PaymentProviderDialog from "@/components/payment/PaymentProviderDialog.vue";
 import GroupBadge from "@/components/common/GroupBadge.vue";
@@ -8071,7 +8078,7 @@ import {
   stepUpBlockReason,
 } from "@/composables/useStepUp";
 import { affiliatesAPI, type AffiliateAdminEntry, type SimpleUser as AffiliateSimpleUser } from "@/api/admin/affiliates";
-import { extractApiErrorMessage, extractI18nErrorMessage } from "@/utils/apiError";
+import { extractApiErrorCode, extractApiErrorMessage, extractI18nErrorMessage } from "@/utils/apiError";
 import { useAppStore } from "@/stores";
 import { useAdminSettingsStore } from "@/stores/adminSettings";
 import { normalizeVisibleMethod } from "@/components/payment/paymentFlow";
@@ -11498,6 +11505,7 @@ const allPaymentTypes = computed(() => [
   { value: "wxpay", label: t("payment.methods.wxpay") },
   { value: "stripe", label: t("payment.methods.stripe") },
   { value: "airwallex", label: t("payment.methods.airwallex") },
+  { value: "bepusdt", label: t("admin.settings.payment.providerBEpusdt") },
 ]);
 
 function isPaymentTypeEnabled(type: string): boolean {
@@ -11522,7 +11530,7 @@ function togglePaymentType(type: string) {
 
 async function disableProvidersByType(type: string) {
   const matching = providers.value.filter(
-    (p) => p.provider_key === type && p.enabled,
+    (p) => !p.managed && p.provider_key === type && p.enabled,
   );
   for (const p of matching) {
     try {
@@ -11555,6 +11563,7 @@ const providerKeyOptions = computed(() => [
   { value: "wxpay", label: t("admin.settings.payment.providerWxpay") },
   { value: "stripe", label: t("admin.settings.payment.providerStripe") },
   { value: "airwallex", label: t("admin.settings.payment.providerAirwallex") },
+  { value: "bepusdt", label: t("admin.settings.payment.providerBEpusdt") },
 ]);
 
 const enabledProviderKeyOptions = computed(() => {
@@ -11682,13 +11691,20 @@ function showProviderEnablementConflict(
   );
 }
 
+function showProviderError(err: unknown) {
+  const message = extractApiErrorCode(err) === "USDT_MANAGED_MODE_CONFLICT"
+    ? t("admin.settings.payment.managedUsdt.disableManagedFirst")
+    : extractI18nErrorMessage(err, t, "payment.errors", t("common.error"));
+  appStore.showError(message);
+}
+
 async function loadProviders() {
   providersLoading.value = true;
   try {
     const res = await adminAPI.payment.getProviders();
     providers.value = res.data || [];
   } catch (err: unknown) {
-    appStore.showError(extractI18nErrorMessage(err, t, "payment.errors", t("common.error")));
+    showProviderError(err);
   } finally {
     providersLoading.value = false;
   }
@@ -11737,7 +11753,7 @@ async function handleSaveProvider(payload: Partial<ProviderInstance>) {
     // Auto-save settings so provider changes take effect immediately
     await saveSettings();
   } catch (err: unknown) {
-    appStore.showError(extractI18nErrorMessage(err, t, "payment.errors", t("common.error")));
+    showProviderError(err);
   } finally {
     providerSaving.value = false;
   }
@@ -11753,6 +11769,9 @@ async function handleToggleField(
   else newValue = !provider.allow_user_refund;
 
   if (field === "enabled" && newValue) {
+    if (provider.provider_key === "bepusdt" && !window.confirm(t("admin.settings.payment.bepusdtQuickEnableConfirm"))) {
+      return;
+    }
     const conflict = findProviderEnablementConflict({
       id: provider.id,
       provider_key: provider.provider_key,
@@ -11766,7 +11785,10 @@ async function handleToggleField(
     }
   }
 
-  const payload: Record<string, boolean> = { [field]: newValue };
+  const payload: Record<string, unknown> = { [field]: newValue };
+  if (field === "enabled" && newValue && provider.provider_key === "bepusdt") {
+    payload.config = { usdtOnlyConfirmed: "true" };
+  }
   // Cascade: turning off refund_enabled also turns off allow_user_refund
   if (field === "refund_enabled" && !newValue) {
     payload.allow_user_refund = false;
@@ -11775,7 +11797,7 @@ async function handleToggleField(
     await adminAPI.payment.updateProvider(provider.id, payload);
     await loadProviders();
   } catch (err: unknown) {
-    appStore.showError(extractI18nErrorMessage(err, t, "payment.errors", t("common.error")));
+    showProviderError(err);
   }
 }
 
@@ -11800,7 +11822,7 @@ async function handleToggleType(provider: ProviderInstance, type: string) {
     } as any);
     await loadProviders();
   } catch (err: unknown) {
-    appStore.showError(extractI18nErrorMessage(err, t, "payment.errors", t("common.error")));
+    showProviderError(err);
   }
 }
 
@@ -11822,7 +11844,7 @@ async function handleReorderProviders(
     );
     await loadProviders();
   } catch (err: unknown) {
-    appStore.showError(extractI18nErrorMessage(err, t, "payment.errors", t("common.error")));
+    showProviderError(err);
     loadProviders();
   }
 }
@@ -11835,7 +11857,7 @@ async function handleDeleteProvider() {
     showDeleteProviderDialog.value = false;
     loadProviders();
   } catch (err: unknown) {
-    appStore.showError(extractI18nErrorMessage(err, t, "payment.errors", t("common.error")));
+    showProviderError(err);
   }
 }
 

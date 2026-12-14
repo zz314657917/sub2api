@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/payment/provider"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/usdtgate"
 )
 
 // validateProviderConfig runs the provider's constructor to surface config-level
@@ -36,6 +37,7 @@ func (s *PaymentConfigService) ListProviderInstances(ctx context.Context) ([]*db
 
 // ProviderInstanceResponse is the API response for a provider instance.
 type ProviderInstanceResponse struct {
+	Managed         bool              `json:"managed,omitempty"`
 	ID              int64             `json:"id"`
 	ProviderKey     string            `json:"provider_key"`
 	Name            string            `json:"name"`
@@ -58,19 +60,28 @@ func (s *PaymentConfigService) ListProviderInstancesWithConfig(ctx context.Conte
 	}
 	result := make([]ProviderInstanceResponse, 0, len(instances))
 	for _, inst := range instances {
-		resp := ProviderInstanceResponse{
-			ID: int64(inst.ID), ProviderKey: inst.ProviderKey, Name: inst.Name,
-			SupportedTypes: splitTypes(inst.SupportedTypes), Limits: inst.Limits,
-			Enabled: inst.Enabled, RefundEnabled: inst.RefundEnabled, AllowUserRefund: inst.AllowUserRefund,
-			SortOrder: inst.SortOrder, PaymentMode: inst.PaymentMode,
-		}
-		resp.Config, err = s.decryptAndMaskConfig(inst.ProviderKey, inst.Config)
+		resp, err := s.ProviderResponse(inst)
 		if err != nil {
 			return nil, fmt.Errorf("decrypt config for instance %d: %w", inst.ID, err)
 		}
 		result = append(result, resp)
 	}
 	return result, nil
+}
+
+// ProviderResponse builds the admin DTO without secrets or ciphertext.
+func (s *PaymentConfigService) ProviderResponse(inst *dbent.PaymentProviderInstance) (ProviderInstanceResponse, error) {
+	cfg, err := s.decryptAndMaskConfig(inst.ProviderKey, inst.Config)
+	managed := isManagedUSDT(inst)
+	if managed {
+		cfg = map[string]string{}
+	}
+	return ProviderInstanceResponse{Managed: managed,
+		ID: inst.ID, ProviderKey: inst.ProviderKey, Name: inst.Name, Config: cfg,
+		SupportedTypes: splitTypes(inst.SupportedTypes), Limits: inst.Limits,
+		Enabled: inst.Enabled, RefundEnabled: inst.RefundEnabled, AllowUserRefund: inst.AllowUserRefund,
+		SortOrder: inst.SortOrder, PaymentMode: inst.PaymentMode,
+	}, err
 }
 
 // decryptAndMaskConfig returns the stored config with sensitive fields omitted.
@@ -87,6 +98,9 @@ func (s *PaymentConfigService) decryptAndMaskConfig(providerKey, encrypted strin
 	}
 	masked := make(map[string]string, len(cfg))
 	for k, v := range cfg {
+		if providerKey == payment.TypeBEpusdt && (k == "usdtOnlyConfirmed" || k == "_usdtOnlyConfirmedGateway") {
+			continue
+		}
 		if isSensitiveProviderConfigField(providerKey, k) {
 			continue
 		}
@@ -115,6 +129,7 @@ var providerSensitiveConfigFields = map[string]map[string]struct{}{
 	payment.TypeWxpay:     {"privatekey": {}, "apiv3key": {}, "publickey": {}},
 	payment.TypeStripe:    {"secretkey": {}, "webhooksecret": {}},
 	payment.TypeAirwallex: {"apikey": {}, "webhooksecret": {}},
+	payment.TypeBEpusdt:   {"apitoken": {}}, // BEpusdt only accepts this credential key.
 }
 
 // providerPendingOrderProtectedConfigFields lists config keys that cannot be
@@ -177,10 +192,19 @@ func (s *PaymentConfigService) countPendingOrdersByPlan(ctx context.Context, pla
 }
 
 var validProviderKeys = map[string]bool{
-	payment.TypeEasyPay: true, payment.TypeAlipay: true, payment.TypeWxpay: true, payment.TypeStripe: true, payment.TypeAirwallex: true,
+	payment.TypeEasyPay: true, payment.TypeAlipay: true, payment.TypeWxpay: true, payment.TypeStripe: true, payment.TypeAirwallex: true, payment.TypeBEpusdt: true,
 }
 
 func (s *PaymentConfigService) CreateProviderInstance(ctx context.Context, req CreateProviderInstanceRequest) (*dbent.PaymentProviderInstance, error) {
+	if req.ProviderKey == payment.TypeBEpusdt && req.Enabled {
+		return s.withManualUSDTLock(ctx, func(sc *PaymentConfigService) (*dbent.PaymentProviderInstance, error) {
+			return sc.createProviderInstance(ctx, req)
+		})
+	}
+	return s.createProviderInstance(ctx, req)
+}
+
+func (s *PaymentConfigService) createProviderInstance(ctx context.Context, req CreateProviderInstanceRequest) (*dbent.PaymentProviderInstance, error) {
 	typesStr := joinTypes(req.SupportedTypes)
 	if err := validateProviderRequest(req.ProviderKey, req.Name, typesStr); err != nil {
 		return nil, err
@@ -188,12 +212,35 @@ func (s *PaymentConfigService) CreateProviderInstance(ctx context.Context, req C
 	if err := s.validateVisibleMethodEnablementConflicts(ctx, 0, req.ProviderKey, typesStr, req.Enabled); err != nil {
 		return nil, err
 	}
+	if req.ProviderKey == payment.TypeBEpusdt {
+		config := cloneProviderConfig(req.Config)
+		if config == nil {
+			config = map[string]string{}
+		}
+		confirmed := config["usdtOnlyConfirmed"] == "true"
+		delete(config, "usdtOnlyConfirmed")
+		// The server-owned binding can never be supplied or overwritten by an admin client.
+		delete(config, "_usdtOnlyConfirmedGateway")
+		if req.Enabled && !confirmed {
+			return nil, infraerrors.BadRequest("USDT_ONLY_CONFIRMATION_REQUIRED", "confirm this dedicated gateway instance only accepts USDT")
+		}
+		if req.Enabled && confirmed {
+			config["_usdtOnlyConfirmedGateway"] = config["gatewayUrl"]
+		}
+		req.Config = config
+	}
 	if req.Enabled {
 		if err := s.validateProviderConfig(req.ProviderKey, req.Config); err != nil {
 			return nil, err
 		}
 	}
-	enc, err := s.encryptConfig(req.Config)
+	if req.ProviderKey == payment.TypeBEpusdt {
+		if req.RefundEnabled || req.AllowUserRefund {
+			return nil, infraerrors.BadRequest("BEPUSDT_MANUAL_REFUND", "BEpusdt refunds are manual")
+		}
+		req.PaymentMode = "redirect"
+	}
+	enc, err := s.encodeProviderConfig(req.ProviderKey, req.Config)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +260,18 @@ func validateProviderRequest(providerKey, name, supportedTypes string) error {
 	if !validProviderKeys[providerKey] {
 		return infraerrors.BadRequest("VALIDATION_ERROR", fmt.Sprintf("invalid provider key: %s", providerKey))
 	}
-	// supported_types can be empty (provider accepts no payment types until configured)
+	return validateProviderMethodMapping(providerKey, supportedTypes)
+}
+
+func validateProviderMethodMapping(providerKey, supportedTypes string) error {
+	if providerKey == payment.TypeBEpusdt && supportedTypes != payment.TypeUSDT {
+		return infraerrors.BadRequest("INVALID_PAYMENT_METHOD", "BEpusdt must use only the USDT payment method")
+	}
+	for _, method := range splitTypes(supportedTypes) {
+		if strings.EqualFold(method, payment.TypeBEpusdt) || (strings.EqualFold(method, payment.TypeUSDT) && providerKey != payment.TypeBEpusdt) {
+			return infraerrors.BadRequest("INVALID_PAYMENT_METHOD", "USDT must use the BEpusdt provider")
+		}
+	}
 	return nil
 }
 
@@ -225,6 +283,19 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 	if err != nil {
 		return nil, fmt.Errorf("load provider instance: %w", err)
 	}
+	if isManagedUSDT(current) {
+		return nil, managedProtected()
+	}
+	if current.ProviderKey == payment.TypeBEpusdt && req.Enabled != nil && *req.Enabled {
+		return s.withManualUSDTLock(ctx, func(sc *PaymentConfigService) (*dbent.PaymentProviderInstance, error) {
+			return sc.updateProviderInstance(ctx, id, req, current)
+		})
+	}
+	return s.updateProviderInstance(ctx, id, req, current)
+}
+
+func (s *PaymentConfigService) updateProviderInstance(ctx context.Context, id int64, req UpdateProviderInstanceRequest, current *dbent.PaymentProviderInstance) (*dbent.PaymentProviderInstance, error) {
+	var err error
 	var pendingOrderCount *int
 	getPendingOrderCount := func() (int, error) {
 		if pendingOrderCount != nil {
@@ -245,19 +316,91 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 	if req.SupportedTypes != nil {
 		nextSupportedTypes = joinTypes(req.SupportedTypes)
 	}
+	if err := validateProviderMethodMapping(current.ProviderKey, nextSupportedTypes); err != nil {
+		return nil, err
+	}
+	beConfirmed := false
+	var mergedConfig map[string]string
+	var currentConfig map[string]string
+	pureDisable := current.ProviderKey == payment.TypeBEpusdt && req.Enabled != nil && !*req.Enabled && req.Config == nil && req.SupportedTypes == nil && req.RefundEnabled == nil && req.AllowUserRefund == nil
+	if current.ProviderKey == payment.TypeBEpusdt {
+		config := cloneProviderConfig(req.Config)
+		beConfirmed = config != nil && config["usdtOnlyConfirmed"] == "true"
+		delete(config, "usdtOnlyConfirmed")
+		delete(config, "_usdtOnlyConfirmedGateway")
+		req.Config = config
+		if !pureDisable {
+			currentConfig, err = s.decryptConfig(current.Config)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt existing config: %w", err)
+			}
+			if currentConfig == nil {
+				currentConfig = map[string]string{}
+			}
+			if req.Config != nil {
+				mergedConfig = cloneProviderConfig(currentConfig)
+				for key, value := range req.Config {
+					if isSensitiveProviderConfigField(current.ProviderKey, key) && (value == "" || strings.Trim(value, "*•") == "") {
+						continue
+					}
+					mergedConfig[key] = value
+				}
+			}
+		}
+		if (req.RefundEnabled != nil && *req.RefundEnabled) || (req.AllowUserRefund != nil && *req.AllowUserRefund) {
+			return nil, infraerrors.BadRequest("BEPUSDT_MANUAL_REFUND", "BEpusdt refunds are manual")
+		}
+		mode := "redirect"
+		req.PaymentMode = &mode
+	}
+	if current.ProviderKey == payment.TypeBEpusdt && nextEnabled {
+		if currentConfig == nil {
+			currentConfig, err = s.decryptConfig(current.Config)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt existing config: %w", err)
+			}
+			if currentConfig == nil {
+				currentConfig = map[string]string{}
+			}
+		}
+		if mergedConfig == nil && !current.Enabled {
+			mergedConfig = cloneProviderConfig(currentConfig)
+		}
+		targetGateway := currentConfig["gatewayUrl"]
+		gatewayChanged := false
+		if mergedConfig != nil {
+			targetGateway = mergedConfig["gatewayUrl"]
+			gatewayChanged = currentConfig["gatewayUrl"] != targetGateway
+		}
+		needsConfirmation := !current.Enabled || gatewayChanged || currentConfig["_usdtOnlyConfirmedGateway"] != targetGateway
+		if needsConfirmation && !beConfirmed {
+			return nil, infraerrors.BadRequest("USDT_ONLY_CONFIRMATION_REQUIRED", "confirm this dedicated gateway instance only accepts USDT")
+		}
+		if beConfirmed {
+			if mergedConfig == nil {
+				mergedConfig = cloneProviderConfig(currentConfig)
+			}
+			mergedConfig["_usdtOnlyConfirmedGateway"] = mergedConfig["gatewayUrl"]
+		}
+	} else if current.ProviderKey == payment.TypeBEpusdt && mergedConfig != nil && currentConfig != nil && currentConfig["gatewayUrl"] != mergedConfig["gatewayUrl"] {
+		delete(mergedConfig, "_usdtOnlyConfirmedGateway")
+	}
 	if err := s.validateVisibleMethodEnablementConflicts(ctx, id, current.ProviderKey, nextSupportedTypes, nextEnabled); err != nil {
 		return nil, err
 	}
-	var mergedConfig map[string]string
-	if req.Config != nil {
-		currentConfig, err := s.decryptConfig(current.Config)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt existing config: %w", err)
+	if current.ProviderKey != payment.TypeBEpusdt && req.Config != nil && mergedConfig == nil {
+		if currentConfig == nil {
+			currentConfig, err = s.decryptConfig(current.Config)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt existing config: %w", err)
+			}
 		}
 		mergedConfig, err = s.mergeConfig(ctx, id, req.Config)
 		if err != nil {
 			return nil, err
 		}
+	}
+	if mergedConfig != nil {
 		if hasPendingOrderProtectedConfigChange(current.ProviderKey, currentConfig, mergedConfig) {
 			count, err := getPendingOrderCount()
 			if err != nil {
@@ -269,7 +412,7 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 			}
 		}
 	}
-	if req.Enabled != nil && !*req.Enabled {
+	if req.Enabled != nil && !*req.Enabled && !pureDisable {
 		count, err := getPendingOrderCount()
 		if err != nil {
 			return nil, err
@@ -288,6 +431,9 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 	}
 	if finalEnabled {
 		configToValidate := mergedConfig
+		if configToValidate == nil && current.ProviderKey == payment.TypeBEpusdt {
+			configToValidate = currentConfig
+		}
 		if configToValidate == nil {
 			configToValidate, err = s.decryptConfig(current.Config)
 			if err != nil {
@@ -303,7 +449,7 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 		u.SetName(*req.Name)
 	}
 	if mergedConfig != nil {
-		enc, err := s.encryptConfig(mergedConfig)
+		enc, err := s.encodeProviderConfig(current.ProviderKey, mergedConfig)
 		if err != nil {
 			return nil, err
 		}
@@ -374,7 +520,20 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 	if req.PaymentMode != nil {
 		u.SetPaymentMode(*req.PaymentMode)
 	}
-	return u.Save(ctx)
+	if current.ProviderKey == payment.TypeBEpusdt {
+		u.Where(paymentproviderinstance.ConfigEQ(current.Config), paymentproviderinstance.EnabledEQ(current.Enabled))
+	}
+	updated, err := u.Save(ctx)
+	if err != nil {
+		if current.ProviderKey == payment.TypeBEpusdt && dbent.IsNotFound(err) {
+			return nil, infraerrors.Conflict("PROVIDER_CONFIG_CHANGED", "provider configuration changed; reload before saving")
+		}
+		return nil, err
+	}
+	if current.ProviderKey == payment.TypeBEpusdt && updated == nil {
+		return nil, infraerrors.Conflict("PROVIDER_CONFIG_CHANGED", "provider configuration changed; reload before saving")
+	}
+	return updated, nil
 }
 
 // GetUserRefundEligibleInstanceIDs returns provider instance IDs that allow user refund.
@@ -394,6 +553,17 @@ func (s *PaymentConfigService) GetUserRefundEligibleInstanceIDs(ctx context.Cont
 	return ids, nil
 }
 
+func cloneProviderConfig(config map[string]string) map[string]string {
+	if config == nil {
+		return nil
+	}
+	cloned := make(map[string]string, len(config))
+	for key, value := range config {
+		cloned[key] = value
+	}
+	return cloned
+}
+
 func (s *PaymentConfigService) mergeConfig(ctx context.Context, id int64, newConfig map[string]string) (map[string]string, error) {
 	inst, err := s.entClient.PaymentProviderInstance.Get(ctx, id)
 	if err != nil {
@@ -409,7 +579,7 @@ func (s *PaymentConfigService) mergeConfig(ctx context.Context, id int64, newCon
 	for k, v := range newConfig {
 		// Preserve existing secrets when the client submits an empty value
 		// (admin UI omits the value to indicate "leave unchanged").
-		if v == "" && isSensitiveProviderConfigField(inst.ProviderKey, k) {
+		if isSensitiveProviderConfigField(inst.ProviderKey, k) && (v == "" || (inst.ProviderKey == payment.TypeBEpusdt && strings.Trim(v, "*•") == "")) {
 			continue
 		}
 		existing[k] = v
@@ -437,7 +607,7 @@ func (s *PaymentConfigService) decryptConfig(stored string) (map[string]string, 
 	// Deprecated: legacy AES-256-GCM ciphertext fallback — scheduled for removal.
 	if len(s.encryptionKey) == payment.AES256KeySize {
 		//nolint:staticcheck // SA1019: intentional legacy fallback, scheduled for removal
-		if plaintext, err := payment.Decrypt(stored, s.encryptionKey); err == nil {
+		if plaintext, err := payment.Decrypt(strings.TrimPrefix(stored, usdtgate.ConfigPrefix), s.encryptionKey); err == nil {
 			if err := json.Unmarshal([]byte(plaintext), &cfg); err == nil {
 				return cfg, nil
 			}
@@ -449,6 +619,13 @@ func (s *PaymentConfigService) decryptConfig(stored string) (map[string]string, 
 }
 
 func (s *PaymentConfigService) DeleteProviderInstance(ctx context.Context, id int64) error {
+	current, err := s.entClient.PaymentProviderInstance.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if isManagedUSDT(current) {
+		return managedProtected()
+	}
 	count, err := s.countPendingOrders(ctx, id)
 	if err != nil {
 		return fmt.Errorf("check pending orders: %w", err)
@@ -458,6 +635,27 @@ func (s *PaymentConfigService) DeleteProviderInstance(ctx context.Context, id in
 			fmt.Sprintf("this instance has %d in-progress orders and cannot be deleted — wait for orders to complete or disable the instance first", count))
 	}
 	return s.entClient.PaymentProviderInstance.DeleteOneID(id).Exec(ctx)
+}
+
+func (s *PaymentConfigService) encodeProviderConfig(providerKey string, cfg map[string]string) (string, error) {
+	if providerKey != payment.TypeBEpusdt {
+		return s.encryptConfig(cfg)
+	}
+	if len(s.encryptionKey) != payment.AES256KeySize {
+		return "", bepusdtEncryptionKeyError()
+	}
+	for key := range cfg {
+		switch key {
+		case provider.BEpusdtTokenKey, "gatewayUrl", "notifyUrl", "_usdtOnlyConfirmedGateway":
+		default:
+			return "", infraerrors.BadRequest("BEPUSDT_INVALID_CONFIG", "unsupported BEpusdt configuration field")
+		}
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return "", err
+	}
+	return payment.Encrypt(string(data), s.encryptionKey)
 }
 
 // encryptConfig serialises a provider config for storage.

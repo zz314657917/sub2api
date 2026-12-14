@@ -17,3 +17,8 @@ redis_data/
 # Temporary files
 *.tmp
 *.log
+
+# Keep only the offline USDT installer regression in the ignored tests folder.
+!tests/
+tests/*
+!tests/test_usdt_one_stop.py

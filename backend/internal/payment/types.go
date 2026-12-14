@@ -18,6 +18,8 @@ const (
 	TypeLink         PaymentType = "link"
 	TypeEasyPay      PaymentType = "easypay"
 	TypeAirwallex    PaymentType = "airwallex"
+	TypeBEpusdt      PaymentType = "bepusdt"
+	TypeUSDT         PaymentType = "usdt"
 )
 
 // Order status constants shared across payment and service layers.

@@ -1,2 +1,13 @@
 .cache/
 .DS_Store
+**/.env
+**/.env.*
+**/config.yaml
+**/config.local.yaml
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/credentials.json
+**/data/
+**/postgres_data/
+**/redis_data/

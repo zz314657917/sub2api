@@ -19,7 +19,7 @@ export type OrderStatus =
   | 'REFUNDED'
   | 'REFUND_FAILED'
 
-export type PaymentType = 'alipay' | 'wxpay' | 'alipay_direct' | 'wxpay_direct' | 'stripe' | 'easypay' | 'airwallex'
+export type PaymentType = 'alipay' | 'wxpay' | 'alipay_direct' | 'wxpay_direct' | 'stripe' | 'easypay' | 'airwallex' | 'usdt'
 
 export type OrderType = 'balance' | 'subscription' | 'group_buy'
 
@@ -218,6 +218,7 @@ export interface PaymentChannel {
 
 export interface ProviderInstance {
   id: number
+  managed?: boolean
   provider_key: string
   name: string
   config: Record<string, string>

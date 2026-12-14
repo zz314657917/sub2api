@@ -69,6 +69,13 @@ func TestWriteSuccessResponse(t *testing.T) {
 			wantBody:        "success",
 		},
 		{
+			name:            "BEpusdt returns native acknowledgement",
+			providerKey:     payment.TypeBEpusdt,
+			wantCode:        http.StatusOK,
+			wantContentType: "text/plain",
+			wantBody:        "success",
+		},
+		{
 			name:            "unknown provider returns plain text success",
 			providerKey:     "unknown_provider",
 			wantCode:        http.StatusOK,

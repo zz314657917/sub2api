@@ -32,8 +32,13 @@
       <!-- Toggles + Payment mode + Supported types (single row) -->
       <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
         <ToggleSwitch :label="t('common.enabled')" :checked="form.enabled" @toggle="form.enabled = !form.enabled" />
-        <ToggleSwitch :label="t('admin.settings.payment.refundEnabled')" :checked="form.refund_enabled" @toggle="form.refund_enabled = !form.refund_enabled; if (!form.refund_enabled) form.allow_user_refund = false" />
-        <ToggleSwitch v-if="form.refund_enabled" :label="t('admin.settings.payment.allowUserRefund')" :checked="form.allow_user_refund" @toggle="form.allow_user_refund = !form.allow_user_refund" />
+        <span v-if="form.provider_key === 'bepusdt'" class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.bepusdtManualRefund') }}</span>
+        <label v-if="form.provider_key === 'bepusdt'" class="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300">
+          <input v-model="usdtOnlyConfirmed" type="checkbox" class="mt-0.5 rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
+          <span>{{ t('admin.settings.payment.bepusdtUsdtOnlyConfirm') }}</span>
+        </label>
+        <ToggleSwitch v-else :label="t('admin.settings.payment.refundEnabled')" :checked="form.refund_enabled" @toggle="form.refund_enabled = !form.refund_enabled; if (!form.refund_enabled) form.allow_user_refund = false" />
+        <ToggleSwitch v-if="form.provider_key !== 'bepusdt' && form.refund_enabled" :label="t('admin.settings.payment.allowUserRefund')" :checked="form.allow_user_refund" @toggle="form.allow_user_refund = !form.allow_user_refund" />
         <div v-if="supportsPaymentMode" class="flex items-center gap-2">
           <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('admin.settings.payment.paymentMode') }}</span>
           <div class="flex gap-1.5">
@@ -161,6 +166,7 @@
               v-model="config[field.key]"
               class="input"
               :placeholder="field.defaultValue || ''"
+              @input="field.key === 'gatewayUrl' ? (usdtOnlyConfirmed = false) : undefined"
             />
             <p v-if="field.hintKey" class="mt-1 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
               {{ t(field.hintKey) }}
@@ -363,6 +369,8 @@ const config = reactive<Record<string, string>>({})
 const limits = reactive<Record<string, Record<string, number>>>({})
 const notifyBaseUrl = ref('')
 const returnBaseUrl = ref('')
+const usdtOnlyConfirmed = ref(false)
+const originalGatewayUrl = ref('')
 const limitsExpanded = ref(false)
 const visibleFields = reactive<Record<string, boolean>>({})
 
@@ -474,6 +482,14 @@ const paymentGuide = computed<PaymentGuide | null>(() => {
     }
   }
 
+  if (form.provider_key === 'bepusdt') {
+    return {
+      summary: t('admin.settings.payment.bepusdtGuideSummary'),
+      note: t('admin.settings.payment.bepusdtGuideNote'),
+      items: [],
+    }
+  }
+
   if (form.provider_key === 'airwallex') {
     return {
       summary: t('admin.settings.payment.airwallexGuideSummary'),
@@ -512,6 +528,8 @@ function toggleType(type: string) {
 }
 
 function onKeyChange() {
+  usdtOnlyConfirmed.value = false
+  originalGatewayUrl.value = ''
   form.supported_types = [...(PROVIDER_SUPPORTED_TYPES[form.provider_key] || [])]
   form.payment_mode = defaultPaymentMode(form.provider_key)
   clearConfig()
@@ -596,6 +614,16 @@ function handleSave() {
     }
   }
 
+  if (form.provider_key === 'bepusdt') {
+    const gatewayUrl = (config.gatewayUrl || '').trim()
+    const gatewayChanged = !!props.editing && gatewayUrl !== originalGatewayUrl.value
+    const enabling = form.enabled && (!props.editing || !props.editing.enabled)
+    if (form.enabled && (enabling || gatewayChanged) && !usdtOnlyConfirmed.value) {
+      emitValidationError(t('admin.settings.payment.bepusdtUsdtOnlyRequired'))
+      return
+    }
+  }
+
   const clearableConfigKeys = new Set(
     (PROVIDER_CONFIG_FIELDS[form.provider_key] || [])
       .filter(field => field.clearable)
@@ -624,14 +652,18 @@ function handleSave() {
     if (paths.returnUrl) filteredConfig['returnUrl'] = returnBase + paths.returnUrl
   }
 
+  if (form.provider_key === 'bepusdt' && usdtOnlyConfirmed.value) {
+    filteredConfig.usdtOnlyConfirmed = 'true'
+  }
+
   emit('save', {
     provider_key: form.provider_key,
     name: form.name,
     supported_types: form.supported_types,
     enabled: form.enabled,
-    payment_mode: supportsPaymentMode.value ? form.payment_mode : '',
-    refund_enabled: form.refund_enabled,
-    allow_user_refund: form.refund_enabled ? form.allow_user_refund : false,
+    payment_mode: form.provider_key === 'bepusdt' ? PAYMENT_MODE_REDIRECT : supportsPaymentMode.value ? form.payment_mode : '',
+    refund_enabled: form.provider_key !== 'bepusdt' && form.refund_enabled,
+    allow_user_refund: form.provider_key !== 'bepusdt' && form.refund_enabled && form.allow_user_refund,
     config: filteredConfig,
     limits: serializeLimits(),
   })
@@ -652,6 +684,8 @@ function reset(defaultKey: string) {
   form.payment_mode = defaultPaymentMode(defaultKey)
   form.refund_enabled = false
   form.allow_user_refund = false
+  usdtOnlyConfirmed.value = false
+  originalGatewayUrl.value = ''
   clearConfig()
   applyDefaults()
 }
@@ -669,6 +703,8 @@ function loadProvider(provider: ProviderInstance) {
     : defaultPaymentMode(provider.provider_key)
   form.refund_enabled = provider.refund_enabled
   form.allow_user_refund = provider.allow_user_refund
+  usdtOnlyConfirmed.value = false
+  originalGatewayUrl.value = provider.provider_key === 'bepusdt' ? (provider.config?.gatewayUrl || '') : ''
   clearConfig()
   // Pre-fill config from API response. Backend omits sensitive fields entirely,
   // so those inputs stay blank — submitting blank preserves the stored secret.
