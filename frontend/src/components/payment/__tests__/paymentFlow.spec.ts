@@ -73,8 +73,10 @@ describe('BEpusdt USDT recharge', () => {
     const result = createOrderResult({ pay_url: 'https://cashier.example/pay/checkout/trade', currency: 'CNY', resume_token: 'resume-usdt' })
     const context = { visibleMethod: 'usdt', orderType: 'balance' as const, isMobile: false }
     const decision = decidePaymentLaunch(result, context)
-    expect(decision.kind).toBe('redirect_waiting')
-    expect(decision.recovery).toMatchObject({ currency: 'CNY', paymentType: 'usdt', resumeToken: 'resume-usdt', payUrl: result.pay_url })
+    expect(decision.kind).toBe('usdt_dialog')
+    expect(decidePaymentLaunch(result, { ...context, isMobile: true }).kind).toBe('usdt_dialog')
+    expect(decision.recovery).toMatchObject({ currency: 'CNY', paymentType: 'usdt', resumeToken: 'resume-usdt', payUrl: '' })
+    expect(decidePaymentLaunch(createOrderResult({ pay_url: 'https://cashier.example/admin' }), context).kind).toBe('unhandled')
     expect(decidePaymentLaunch(createOrderResult({ pay_url: 'http://cashier.example/pay/checkout/trade' }), context).kind).toBe('unhandled')
     expect(decidePaymentLaunch(result, { ...context, orderType: 'subscription' }).kind).toBe('unhandled')
     expect(decidePaymentLaunch(createOrderResult({ qr_code: 'not-a-cashier' }), context).kind).toBe('unhandled')

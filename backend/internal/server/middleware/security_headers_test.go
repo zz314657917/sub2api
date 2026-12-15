@@ -17,6 +17,29 @@ func init() {
 	gin.SetMode(gin.TestMode)
 }
 
+func TestUSDTCheckoutFramePolicy(t *testing.T) {
+	const source = "https://cash.example/pay/checkout/"
+	calls := 0
+	r := gin.New()
+	r.Use(SecurityHeadersWithOptions(config.CSPConfig{Enabled: true}, SecurityHeadersOptions{
+		GetCheckoutSources: func(*gin.Context) []string {
+			calls++
+			return []string{source}
+		},
+	}))
+	for _, path := range []string{"/purchase", "/api/v1/payment/orders/1", "/app.js"} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", path, nil)
+		if path != "/app.js" {
+			req.Header.Set("Accept", "text/html")
+		}
+		r.ServeHTTP(w, req)
+		assert.Equal(t, path == "/purchase", strings.Contains(w.Header().Get("Content-Security-Policy"), source))
+		assert.Equal(t, "DENY", w.Header().Get("X-Frame-Options"))
+	}
+	assert.Equal(t, 1, calls)
+}
+
 func TestGenerateNonce(t *testing.T) {
 	t.Run("generates_valid_base64_string", func(t *testing.T) {
 		nonce, err := GenerateNonce()

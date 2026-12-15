@@ -68,6 +68,28 @@ func (s *PaymentConfigService) managedClient() *managedUSDTGateway {
 	return &managedUSDTGateway{credentials: c}
 }
 
+// USDTCheckoutSources restricts embedded cashiers to confirmed, enabled providers.
+func (s *PaymentConfigService) USDTCheckoutSources(ctx context.Context) []string {
+	instances, err := s.entClient.PaymentProviderInstance.Query().Where(pi.ProviderKeyEQ(payment.TypeBEpusdt), pi.Enabled(true)).All(ctx)
+	if err != nil {
+		return nil
+	}
+	var sources []string
+	seen := map[string]bool{}
+	for _, inst := range instances {
+		cfg, err := s.decryptConfig(inst.Config)
+		if err != nil || cfg["_usdtOnlyConfirmedGateway"] != cfg["gatewayUrl"] {
+			continue
+		}
+		origin := usdtgate.Origin(cfg["gatewayUrl"])
+		if origin != "" && !seen[origin] {
+			sources = append(sources, origin+"/pay/checkout/")
+			seen[origin] = true
+		}
+	}
+	return sources
+}
+
 func isManagedUSDT(inst *dbent.PaymentProviderInstance) bool {
 	return inst != nil && inst.ProviderKey == payment.TypeBEpusdt && strings.HasPrefix(inst.Config, usdtgate.ConfigPrefix)
 }

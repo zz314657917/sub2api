@@ -280,7 +280,8 @@ describe('PaymentStatusPanel', () => {
   })
 
   it('only exposes a restored USDT checkout after an explicit pending response', async () => {
-    pollOrderStatus.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(orderFactory('PENDING', 'usdt'))
+    const url = 'https://cash.example/pay/checkout/Trade42'
+    pollOrderStatus.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ ...orderFactory('PENDING', 'usdt'), usdt_checkout_url: url })
     const wrapper = mount(PaymentStatusPanel, {
       props: { orderId: 42, qrCode: '', expiresAt: '2099-01-01T12:30:00Z', paymentType: 'usdt', payUrl: 'https://pay.example.com/session/42' },
     })
@@ -288,7 +289,13 @@ describe('PaymentStatusPanel', () => {
     await flushPromises()
     expect(wrapper.find('button').exists()).toBe(false)
     await vi.advanceTimersByTimeAsync(3000)
-    expect(wrapper.text()).toContain('payment.qr.openPayWindow')
+    expect(wrapper.get('iframe').attributes('src')).toBe(url)
+    expect(wrapper.get('iframe').attributes('sandbox')).not.toContain('allow-top-navigation')
+    expect(wrapper.text()).not.toContain('payment.qr.openPayWindow')
+    pollOrderStatus.mockResolvedValueOnce(orderFactory('PAID', 'usdt'))
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(wrapper.find('iframe').exists()).toBe(false)
+    expect(wrapper.text()).toContain('payment.result.usdtPaidProcessing')
     await wrapper.setProps({ orderId: 43 })
     expect(wrapper.find('button').exists()).toBe(false)
     wrapper.unmount()

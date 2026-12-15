@@ -75,6 +75,7 @@ func GetNonceFromContext(c *gin.Context) string {
 type SecurityHeadersOptions struct {
 	// GetFrameSrcOrigins returns extra origins to inject into frame-src.
 	GetFrameSrcOrigins func() []string
+	GetCheckoutSources func(*gin.Context) []string
 	// GetFrameAncestors returns frame-ancestors sources for the current request.
 	GetFrameAncestors func(*gin.Context) []string
 }
@@ -123,6 +124,12 @@ func SecurityHeadersWithOptions(cfg config.CSPConfig, opts SecurityHeadersOption
 		}
 
 		if cfg.Enabled {
+			// SPA navigation can start at any HTML entry point. Never query providers for assets or API requests.
+			if opts.GetCheckoutSources != nil && c.Request.Method == "GET" && !strings.HasPrefix(c.Request.URL.Path, "/api/") && strings.Contains(c.GetHeader("Accept"), "text/html") {
+				for _, source := range opts.GetCheckoutSources(c) {
+					finalPolicy = addToDirective(finalPolicy, "frame-src", source)
+				}
+			}
 			// Generate nonce for this request
 			nonce, err := GenerateNonce()
 			if err != nil {

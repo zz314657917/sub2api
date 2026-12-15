@@ -6,7 +6,7 @@
           <div class="h-8 w-8 animate-spin rounded-full border-4 border-[#cc785c] border-t-transparent"></div>
         </div>
         <template v-else>
-          <template v-if="paymentPhase === 'paying'">
+          <template v-if="paymentPhase === 'paying' && !hasUsdtOrder">
             <div class="pricing-card mx-auto w-full max-w-3xl rounded-2xl p-4 sm:p-6">
               <PaymentStatusPanel
                 :order-id="paymentState.orderId"
@@ -147,7 +147,10 @@
                             </div>
                           </div>
                         </div>
-                        <button :class="['btn mt-6 inline-flex w-full items-center justify-center gap-2 py-3 text-base font-bold', paymentButtonClass]" :disabled="!canSubmit || submitting" @click="handleSubmitRecharge">
+                        <button v-if="hasUsdtOrder && selectedMethod === 'usdt'" type="button" class="btn btn-primary mt-6 w-full py-3" @click="paymentPhase = 'paying'">
+                          {{ t('payment.usdtResume', { id: paymentState.orderId }) }}
+                        </button>
+                        <button v-else :class="['btn mt-6 inline-flex w-full items-center justify-center gap-2 py-3 text-base font-bold', paymentButtonClass]" :disabled="!canSubmit || submitting" @click="handleSubmitRecharge">
                           <span v-if="submitting" class="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>
                           <Icon v-else name="shield" size="sm" />
                           {{ submitting ? t('common.processing') : pt('paySecurely') }}
@@ -417,6 +420,27 @@
         </template>
       </div>
     </div>
+    <BaseDialog
+      v-if="hasUsdtOrder"
+      :show="usdtOpen"
+      :title="t('payment.usdtCashier')"
+      width="medium"
+      close-on-click-outside
+      @close="closeUsdt"
+    >
+      <PaymentStatusPanel
+        v-if="usdtOpen"
+        :order-id="paymentState.orderId"
+        qr-code=""
+        :expires-at="paymentState.expiresAt"
+        payment-type="usdt"
+        order-type="balance"
+        currency="CNY"
+        @done="onPaymentDone"
+        @success="onPaymentSuccess"
+        @settled="onPaymentSettled"
+      />
+    </BaseDialog>
     <BaseDialog
       :show="selectedPlan !== null && paymentPhase === 'select'"
       :title="pt('confirmTitle')"
@@ -934,6 +958,14 @@ async function invokeWechatJsapiPayment(payload: Record<string, unknown>): Promi
 }
 
 const paymentState = ref<PaymentRecoverySnapshot>(emptyPaymentState())
+const hasUsdtOrder = computed(() => paymentState.value.paymentType === 'usdt' && !!paymentState.value.orderId)
+const usdtOpen = computed(() => hasUsdtOrder.value && paymentPhase.value === 'paying')
+const usdtSettled = ref(false)
+
+function closeUsdt() {
+  if (usdtSettled.value) onPaymentDone()
+  else paymentPhase.value = 'select'
+}
 
 function persistRecoverySnapshot(snapshot: PaymentRecoverySnapshot) {
   if (typeof window === 'undefined' || !snapshot.orderId) return
@@ -946,6 +978,7 @@ function removeRecoverySnapshot() {
 }
 
 function resetPayment() {
+  usdtSettled.value = false
   paymentPhase.value = 'select'
   paymentState.value = emptyPaymentState()
   removeRecoverySnapshot()
@@ -1105,6 +1138,7 @@ function onPaymentSuccess() {
 }
 
 function onPaymentSettled() {
+  if (hasUsdtOrder.value) usdtSettled.value = true
   removeRecoverySnapshot()
 }
 
@@ -1709,7 +1743,7 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
       return
     }
     if (decision.kind === 'redirect_waiting' && decision.paymentState.payUrl) {
-      if (visibleMethod === 'usdt' || isMobileDevice()) {
+      if (isMobileDevice()) {
         window.location.href = decision.paymentState.payUrl
         return
       }

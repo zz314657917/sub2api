@@ -152,6 +152,7 @@ func TestManagedUSDTActivationAndIsolation(t *testing.T) {
 	state, err = s.ManagedUSDT(ctx, nil)
 	require.NoError(t, err)
 	require.True(t, state.Enabled && state.Ready)
+	require.Equal(t, []string{"https://cash.example/pay/checkout/"}, s.USDTCheckoutSources(ctx))
 	list, err := s.ListProviderInstancesWithConfig(ctx)
 	require.NoError(t, err)
 	require.Len(t, list, 1)
@@ -188,8 +189,10 @@ func TestManagedUSDTActivationAndIsolation(t *testing.T) {
 	state, err = s.ManagedUSDT(ctx, &ManagedUSDTRequest{Revision: state.Revision, Enabled: &off})
 	require.NoError(t, err)
 	require.False(t, state.Enabled)
+	require.Empty(t, s.USDTCheckoutSources(ctx))
 	_, err = s.UpdateProviderInstance(ctx, other.ID, enable)
 	require.NoError(t, err)
+	require.Equal(t, []string{"https://manual.example/pay/checkout/"}, s.USDTCheckoutSources(ctx))
 	req.Revision = state.Revision
 	_, err = s.ManagedUSDT(ctx, &req)
 	require.ErrorContains(t, err, "USDT_MANAGED_MODE_CONFLICT")

@@ -91,6 +91,9 @@ export default {
         },
       },
     },
+    usdtCashier: 'USDT checkout',
+    usdtResume: 'View USDT order #{id}',
+    usdtUnavailable: 'Cashier not showing? Refresh to resume the same order or contact support. Do not pay twice.',
     usdtCheckoutHint: 'The order is priced in CNY. The cashier shows the exact USDT amount and network. Do not transfer after cancellation or expiry.',
     usdtStopTransfer: 'This site cannot cancel a blockchain transfer. Do not send USDT after cancellation or expiry. If you already sent it, check your order history or contact support.',
     methods: {

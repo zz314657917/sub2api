@@ -98,6 +98,7 @@ export interface RechargePackage {
 
 export interface PaymentOrder {
   id: number
+  usdt_checkout_url?: string
   user_id: number
   user_email?: string
   user_name?: string

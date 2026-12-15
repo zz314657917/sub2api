@@ -90,6 +90,26 @@
       </div>
     </template>
 
+    <template v-else-if="paymentType === 'usdt'">
+      <iframe
+        v-if="checkoutUrl"
+        :src="checkoutUrl"
+        :title="t('payment.usdtCashier')"
+        class="block w-full rounded-xl border-0 bg-white"
+        style="height: 62vh; max-height: 660px"
+        sandbox="allow-scripts allow-same-origin"
+        allow="clipboard-write"
+        referrerpolicy="no-referrer"
+      />
+      <p class="text-center text-xs text-gray-500 dark:text-gray-400">{{ t('payment.usdtUnavailable') }}</p>
+      <div class="flex items-center justify-between gap-3 text-sm">
+        <span class="tabular-nums">{{ t('payment.qr.expiresIn') }} {{ countdownDisplay }}</span>
+        <button class="btn btn-secondary w-full max-w-fit" :disabled="cancelling" @click="handleCancel">
+          {{ cancelling ? t('common.processing') : t('payment.qr.cancelOrder') }}
+        </button>
+      </div>
+    </template>
+
     <!-- QR Code Mode -->
     <template v-else-if="qrUrl">
       <div class="card p-6">
@@ -150,6 +170,7 @@ import { useAppStore } from '@/stores'
 import { paymentAPI } from '@/api/payment'
 import { extractApiErrorCode, extractI18nErrorMessage } from '@/utils/apiError'
 import { getPaymentPopupFeatures } from '@/components/payment/providerConfig'
+import { isUsdtCheckoutUrl } from '@/components/payment/paymentFlow'
 import { formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
 import { formatCreditAmount } from '@/utils/credits'
 import type { PaymentOrder } from '@/types/payment'
@@ -186,6 +207,7 @@ const paidOrder = ref<PaymentOrder | null>(null)
 const paidProcessing = ref(false)
 const expiryChecking = ref(false)
 const awaitingOrderCheck = ref(false)
+const checkoutUrl = ref('')
 const paymentCurrency = computed(() => normalizePaymentCurrency(props.currency))
 const localeCode = computed(() => {
   const raw = i18n.locale as unknown
@@ -281,7 +303,7 @@ function paymentStatusOutcome(order: PaymentOrder): PaymentPollOutcome | null {
 
 function reopenPopup() {
   if (props.payUrl) {
-    if (props.paymentType === 'usdt' && new URL(props.payUrl, window.location.href).protocol !== 'https:') return
+    if (props.paymentType === 'usdt') return
     const win = window.open(props.payUrl, 'paymentPopup', getPaymentPopupFeatures())
     if (!win || win.closed) {
       window.location.href = props.payUrl
@@ -356,10 +378,13 @@ async function pollStatusForOrder(targetOrderId: number, targetGeneration: numbe
   if (!order || disposed || props.orderId !== targetOrderId || orderGeneration !== targetGeneration) return
   order = await tryRecoverPendingOrder(order, targetOrderId, targetGeneration)
   if (disposed || props.orderId !== targetOrderId || orderGeneration !== targetGeneration) return
-  if (awaitingOrderCheck.value && order.id === targetOrderId && order.payment_type === 'usdt'
-    && order.status === 'PENDING' && !order.paid_at && remainingSeconds.value > 0) {
-    awaitingOrderCheck.value = false
-    void renderQR()
+  if (props.paymentType === 'usdt') {
+    if (order.id !== targetOrderId || order.payment_type !== 'usdt' || order.order_type !== 'balance') return
+    const pending = order.status === 'PENDING' && !order.paid_at && remainingSeconds.value > 0
+    // Never embed URLs or QR codes from the local recovery snapshot.
+    const url = order.usdt_checkout_url || ''
+    checkoutUrl.value = pending && isUsdtCheckoutUrl(url) ? url : ''
+    if (pending) awaitingOrderCheck.value = false
   }
   const nextOutcome = paymentStatusOutcome(order)
   if (nextOutcome === 'paid_processing') {
@@ -454,7 +479,8 @@ watch(() => [props.orderId, props.qrCode, props.expiresAt, props.paymentType, pr
   cancelling.value = false
   pollingGeneration = null
   pollingPromise = null
-  qrUrl.value = props.qrCode
+  checkoutUrl.value = ''
+  qrUrl.value = props.paymentType === 'usdt' ? '' : props.qrCode
   void renderQR()
   paidOrder.value = null
   verifyAttempts = 0

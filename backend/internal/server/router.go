@@ -78,6 +78,14 @@ func SetupRouter(
 			}
 			return nil
 		},
+		GetCheckoutSources: func(c *gin.Context) []string {
+			if handlers == nil || handlers.Payment == nil {
+				return nil
+			}
+			ctx, cancel := context.WithTimeout(c.Request.Context(), frameSrcRefreshTimeout)
+			defer cancel()
+			return handlers.Payment.USDTCheckoutSources(ctx)
+		},
 		GetFrameAncestors: func(c *gin.Context) []string {
 			if c == nil || c.Request == nil || c.Request.URL == nil || c.Request.URL.Path != "/studio-bridge/session-probe" {
 				return nil

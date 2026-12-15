@@ -91,6 +91,9 @@ export default {
         },
       },
     },
+    usdtCashier: 'USDT 收银台',
+    usdtResume: '查看 USDT 订单 #{id}',
+    usdtUnavailable: '收银台未显示？请刷新页面恢复原订单，仍无法打开请联系客服。请勿重复付款。',
     usdtCheckoutHint: '订单以人民币计价，实际 USDT 金额和网络以收银台为准。订单取消或过期后请勿转账。',
     usdtStopTransfer: '本站无法撤回链上转账。订单取消或过期后请勿转账；如已转账，请查看订单记录或联系客服。',
     methods: {

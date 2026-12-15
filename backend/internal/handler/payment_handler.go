@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -407,7 +408,15 @@ func (h *PaymentHandler) GetOrder(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, sanitizePaymentOrderForResponse(order))
+	result := sanitizePaymentOrderForResponse(order)
+	if order.PaymentType == payment.TypeUSDT && order.OrderType == payment.OrderTypeBalance && order.Status == service.OrderStatusPending && order.PaidAt == nil && order.ExpiresAt.After(time.Now()) {
+		result.USDTCheckoutURL = order.PayURL
+	}
+	response.Success(c, result)
+}
+
+func (h *PaymentHandler) USDTCheckoutSources(ctx context.Context) []string {
+	return h.configService.USDTCheckoutSources(ctx)
 }
 
 // CancelOrder cancels a pending order for the authenticated user.
@@ -791,6 +800,7 @@ func isMobile(c *gin.Context) bool {
 }
 
 type PaymentOrderResult struct {
+	USDTCheckoutURL     *string    `json:"usdt_checkout_url,omitempty"`
 	ID                  int64      `json:"id"`
 	UserID              int64      `json:"user_id"`
 	Amount              float64    `json:"amount"`

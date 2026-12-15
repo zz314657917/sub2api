@@ -783,6 +783,44 @@ describe('PaymentView pricing layout', () => {
     }
   })
 
+  it('opens USDT in-page and reuses the order after closing without losing the selection', async () => {
+    routeState.query = {}
+    window.localStorage.clear()
+    const { data } = checkoutInfoWithPlansFixture()
+    getCheckoutInfo.mockResolvedValue({ data: { ...data, methods: { wxpay: data.methods.wxpay, usdt: data.methods.wxpay },
+      recharge_packages: [50, 88].map(pay_amount => ({ id: `p${pay_amount}`, pay_amount, credited_amount: pay_amount, sort_order: pay_amount })),
+    } })
+    getMyOrders.mockResolvedValue({ data: { items: [], total: 0 } })
+    getBalanceChanges.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 10, pages: 0 })
+    createOrder.mockReset().mockResolvedValue({ ...jsapiOrderFixture('usdt'), payment_type: 'usdt', result_type: 'order_created', pay_url: 'https://cash.example/pay/checkout/Trade42' })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const wrapper = shallowMount(PaymentView, { global: { stubs: {
+      AppLayout: { template: '<div><slot /></div>' },
+      BaseDialog: { props: ['show'], template: `<div v-if="show" class="dialog"><button @click="$emit('close')"/><slot /></div>` },
+    } } })
+    try {
+      await flushPromises()
+      await wrapper.findAll('.pricing-preset')[1].trigger('click')
+      const usdt = wrapper.findAll('.pricing-method-option').find(b => b.text().includes('payment.methods.usdt'))!
+      await usdt.trigger('click')
+      await wrapper.get('.pricing-recharge-summary button').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.dialog payment-status-panel-stub').attributes('orderid')).toBe('123')
+      await wrapper.get('.dialog button').trigger('click')
+      expect(wrapper.find('.dialog').exists()).toBe(false)
+      expect(usdt.classes()).toContain('pricing-method-option--selected')
+      expect(wrapper.findAll('.pricing-preset')[1].classes()).toContain('pricing-preset--selected')
+      await wrapper.get('.pricing-recharge-summary button').trigger('click')
+      expect(wrapper.get('.dialog payment-status-panel-stub').attributes('orderid')).toBe('123')
+      expect(createOrder).toHaveBeenCalledTimes(1)
+      expect(open).not.toHaveBeenCalled()
+    } finally {
+      open.mockRestore()
+      wrapper.unmount()
+      window.localStorage.clear()
+    }
+  })
+
   it('prices and submits a subscription in its fallback currency without changing the USDT recharge choice', async () => {
     routeState.query = {}
     window.localStorage.clear()

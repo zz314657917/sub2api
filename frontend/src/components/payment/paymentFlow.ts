@@ -28,6 +28,7 @@ export type StripeVisibleMethod = 'alipay' | 'wechat_pay'
 export type PaymentLaunchKind =
   | 'qr_waiting'
   | 'redirect_waiting'
+  | 'usdt_dialog'
   | 'stripe_popup'
   | 'stripe_route'
   | 'airwallex_route'
@@ -144,6 +145,16 @@ export function buildCreateOrderPayload(input: BuildCreateOrderPayloadInput): Cr
   return payload
 }
 
+export function isUsdtCheckoutUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw)
+    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
+      && url.origin !== window.location.origin && /^\/pay\/checkout\/[a-zA-Z0-9_-]{1,100}$/.test(url.pathname)
+  } catch {
+    return false
+  }
+}
+
 export function decidePaymentLaunch(
   result: CreateOrderFlowResult,
   context: PaymentLaunchContext,
@@ -173,9 +184,9 @@ export function decidePaymentLaunch(
   }, context.now)
 
   if (visibleMethod === 'usdt') {
-    const kind = context.orderType === 'balance' && /^https:\/\//i.test(baseState.payUrl)
-      ? 'redirect_waiting' : 'unhandled'
-    return { kind, paymentState: baseState, recovery: baseState }
+    const kind = context.orderType === 'balance' && isUsdtCheckoutUrl(baseState.payUrl)
+      ? 'usdt_dialog' : 'unhandled'
+    return { kind, paymentState: baseState, recovery: { ...baseState, payUrl: '', qrCode: '' } }
   }
 
   if (visibleMethod === 'airwallex' && baseState.clientSecret && baseState.intentId) {
