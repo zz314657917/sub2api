@@ -321,12 +321,13 @@
                   <button
                     type="button"
                     class="btn btn-secondary mt-4 inline-flex w-full items-center justify-center gap-2 border-t border-gray-100 py-3 text-sm font-bold dark:border-dark-700"
-                    :disabled="invoiceSummaryLoading || invoiceSubmitting || invoiceSummary.available_amount <= 0"
+                    :disabled="invoiceSummaryLoading || invoiceSubmitting || invoiceSummary.available_amount < MIN_INVOICE_AMOUNT"
                     @click="openInvoiceDialog"
                   >
                     <Icon name="document" size="sm" />
                     {{ t('payment.invoices.apply') }}
                   </button>
+                  <p class="mt-2 text-center text-xs text-gray-500 dark:text-gray-400">{{ t('payment.invoices.minimum', { amount: MIN_INVOICE_AMOUNT }) }}</p>
                 </section>
 
                 <section class="pricing-card rounded-3xl p-5">
@@ -550,7 +551,8 @@
             <div class="mt-6 space-y-4">
               <div>
                 <label class="pricing-label text-sm font-bold">{{ t('payment.invoices.amount') }}</label>
-                <input v-model.number="invoiceForm.amount" type="number" min="0" step="0.01" class="pricing-input mt-2 w-full rounded-xl border px-3 py-3 text-sm" />
+                <input v-model.number="invoiceForm.amount" type="number" :min="MIN_INVOICE_AMOUNT" step="0.01" class="pricing-input mt-2 w-full rounded-xl border px-3 py-3 text-sm" />
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('payment.invoices.minimum', { amount: MIN_INVOICE_AMOUNT }) }}</p>
               </div>
               <div>
                 <label class="pricing-label text-sm font-bold">{{ t('payment.invoices.type') }}</label>
@@ -615,6 +617,7 @@ import { formatDateTimeToMinute } from '@/utils/format'
 import { extractApiErrorMessage, extractI18nErrorMessage } from '@/utils/apiError'
 import { isMobileDevice } from '@/utils/device'
 import { hasPeakRate, formatPeakRateWindow, serverTimezoneLabel, type PeakRateFields } from '@/utils/peak-rate'
+import { MIN_INVOICE_AMOUNT } from '@/types/payment'
 import type { SubscriptionPlan, CheckoutInfoResponse, CreateOrderResult, OrderType, RechargePackage, PaymentOrder, CreateInvoiceRequest, InvoiceSummary, InvoiceType } from '@/types/payment'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import usdtIcon from '@/assets/icons/usdt.svg'
@@ -1482,7 +1485,7 @@ const invoiceTypeOptions = computed<Array<{ value: InvoiceType; label: string }>
 ])
 
 const canSubmitInvoice = computed(() => {
-  return invoiceForm.value.amount > 0
+  return invoiceForm.value.amount >= MIN_INVOICE_AMOUNT
     && invoiceForm.value.amount <= invoiceSummary.value.available_amount
     && invoiceForm.value.title.trim() !== ''
     && invoiceForm.value.tax_number.trim() !== ''

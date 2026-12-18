@@ -163,6 +163,7 @@ export default {
     invoices: {
       applyTitle: '申请发票',
       apply: '申请发票',
+      minimum: '每次开票金额不得低于 {amount} 元',
       applyHint: '发票开好后会通过工单通知你，请到“我的工单”里下载。',
       myRequests: '我的开票申请',
       availableAmount: '可开票金额',
@@ -286,7 +287,7 @@ export default {
       BALANCE_NOT_ENOUGH: '退款金额超过账户积分',
       REFUND_AMOUNT_EXCEEDED: '退款金额超过购买金额',
       REFUND_FAILED: '退款失败',
-      INVALID_INVOICE_AMOUNT: '开票金额必须大于 0',
+      INVALID_INVOICE_AMOUNT: '每次开票金额不得低于 100 元',
       INVALID_INVOICE_TYPE: '开票类型无效',
       INVALID_INVOICE_TITLE: '请填写发票抬头',
       INVALID_TAX_NUMBER: '请填写纳税人识别号',

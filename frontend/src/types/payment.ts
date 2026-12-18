@@ -128,6 +128,8 @@ export interface PaymentOrder {
 
 // ==================== Invoices ====================
 
+export const MIN_INVOICE_AMOUNT = 100
+
 export interface InvoiceSummary {
   currency: string
   eligible_amount: number

@@ -13,8 +13,9 @@
                   requested: formatInvoiceAmount(invoiceSummary.requested_amount, invoiceSummary.currency),
                 }) }}
               </p>
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('payment.invoices.minimum', { amount: MIN_INVOICE_AMOUNT }) }}</p>
             </div>
-            <button class="btn btn-primary shrink-0" :disabled="invoiceSummaryLoading || invoiceSummary.available_amount <= 0" @click="openInvoiceDialog">
+            <button class="btn btn-primary shrink-0" :disabled="invoiceSummaryLoading || invoiceSummary.available_amount < MIN_INVOICE_AMOUNT" @click="openInvoiceDialog">
               {{ t('payment.invoices.apply') }}
             </button>
           </div>
@@ -118,7 +119,8 @@
         </div>
         <div>
           <label class="input-label">{{ t('payment.invoices.amount') }}</label>
-          <input v-model.number="invoiceForm.amount" type="number" min="0" step="0.01" class="input mt-1 w-full" />
+          <input v-model.number="invoiceForm.amount" type="number" :min="MIN_INVOICE_AMOUNT" step="0.01" class="input mt-1 w-full" />
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('payment.invoices.minimum', { amount: MIN_INVOICE_AMOUNT }) }}</p>
         </div>
         <div>
           <label class="input-label">{{ t('payment.invoices.type') }}</label>
@@ -204,6 +206,7 @@ import { paymentAPI } from '@/api/payment'
 import { extractApiErrorCode, extractI18nErrorMessage } from '@/utils/apiError'
 import { formatOrderDateTime } from '@/components/payment/orderUtils'
 import { formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
+import { MIN_INVOICE_AMOUNT } from '@/types/payment'
 import type { CreateInvoiceRequest, InvoiceRequest, InvoiceStatus, InvoiceSummary, InvoiceType, PaymentOrder } from '@/types/payment'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Pagination from '@/components/common/Pagination.vue'
@@ -254,7 +257,7 @@ const invoiceTypeOptions = computed<Array<{ value: InvoiceType; label: string }>
 ])
 
 const canSubmitInvoice = computed(() => {
-  return invoiceForm.amount > 0
+  return invoiceForm.amount >= MIN_INVOICE_AMOUNT
     && invoiceForm.amount <= invoiceSummary.available_amount
     && invoiceForm.title.trim() !== ''
     && invoiceForm.tax_number.trim() !== ''

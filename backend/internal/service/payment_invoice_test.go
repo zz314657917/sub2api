@@ -60,7 +60,9 @@ func TestPaymentInvoiceCreateRejectsInvalidAndExcessAmount(t *testing.T) {
 		reason      string
 	}{
 		{0, InvoiceTypeVATGeneral, "INVALID_INVOICE_AMOUNT"},
-		{10, "bad", "INVALID_INVOICE_TYPE"},
+		{99.99, InvoiceTypeVATGeneral, "INVALID_INVOICE_AMOUNT"},
+		{99.999, InvoiceTypeVATSpecial, "INVALID_INVOICE_AMOUNT"},
+		{100, "bad", "INVALID_INVOICE_TYPE"},
 		{101, InvoiceTypeVATGeneral, "INVOICE_AMOUNT_EXCEEDED"},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {

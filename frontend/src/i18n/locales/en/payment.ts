@@ -163,6 +163,7 @@ export default {
     invoices: {
       applyTitle: 'Request Invoice',
       apply: 'Request Invoice',
+      minimum: 'Minimum per invoice: CNY {amount}',
       applyHint: 'After the invoice is issued, you will be notified by ticket and can download it from My Tickets.',
       myRequests: 'My Invoice Requests',
       availableAmount: 'Invoiceable Amount',
@@ -286,7 +287,7 @@ export default {
       BALANCE_NOT_ENOUGH: 'Refund amount exceeds account credits.',
       REFUND_AMOUNT_EXCEEDED: 'Refund amount exceeds the purchase amount.',
       REFUND_FAILED: 'Refund failed.',
-      INVALID_INVOICE_AMOUNT: 'Invoice amount must be greater than zero.',
+      INVALID_INVOICE_AMOUNT: 'The invoice amount must be at least CNY 100.',
       INVALID_INVOICE_TYPE: 'Invalid invoice type.',
       INVALID_INVOICE_TITLE: 'Invoice title is required.',
       INVALID_TAX_NUMBER: 'Tax number is required.',

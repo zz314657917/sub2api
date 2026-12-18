@@ -181,12 +181,17 @@ describe('UserOrdersView invoices', () => {
 
     expect(wrapper.text()).toContain('payment.invoices.applyHint')
     const inputs = wrapper.findAll('input')
-    await inputs[0].setValue('100')
+    expect(inputs[0].attributes('min')).toBe('100')
+    await inputs[0].setValue('99.99')
     await inputs[1].setValue('杭州测试科技有限公司')
     await inputs[2].setValue('91330100TEST')
     await inputs[3].setValue('请开电子发票')
     await wrapper.findAll('button').find(button => button.text().includes('payment.invoices.types.vat_special'))?.trigger('click')
-    await wrapper.findAll('button').find(button => button.text().includes('common.submit'))?.trigger('click')
+    const submit = wrapper.findAll('button').find(button => button.text().includes('common.submit'))!
+    expect(submit.element.disabled).toBe(true)
+    await inputs[0].setValue('100')
+    expect(submit.element.disabled).toBe(false)
+    await submit.trigger('click')
     await flushPromises()
 
     expect(paymentAPI.createInvoice).toHaveBeenCalledWith({

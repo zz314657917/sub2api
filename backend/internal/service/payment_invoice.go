@@ -170,10 +170,10 @@ func (s *PaymentService) CreateInvoiceRequest(ctx context.Context, input Invoice
 	if input.UserID <= 0 {
 		return nil, infraerrors.Unauthorized("UNAUTHORIZED", "user not authenticated")
 	}
-	amount := invoiceRoundAmount(input.Amount)
-	if amount <= 0 {
-		return nil, infraerrors.BadRequest("INVALID_INVOICE_AMOUNT", "invoice amount must be greater than zero")
+	if input.Amount < 100 {
+		return nil, infraerrors.BadRequest("INVALID_INVOICE_AMOUNT", "invoice amount must be at least 100 CNY")
 	}
+	amount := invoiceRoundAmount(input.Amount)
 	invoiceType := strings.TrimSpace(input.InvoiceType)
 	if !isValidInvoiceType(invoiceType) {
 		return nil, infraerrors.BadRequest("INVALID_INVOICE_TYPE", "invalid invoice type")
