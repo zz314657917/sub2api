@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -55,6 +56,81 @@ func TestGPT63ActiveConfigurationUpdate(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, changed)
 		require.Equal(t, out, again)
+	}
+}
+
+func TestOpenAIReasoningEffortUpdateUsage(t *testing.T) {
+	for _, tc := range []struct{ model, update, want string }{
+		{"gpt-6.3-astra", "max", "max"},
+		{"gpt-6.3-astra", "disabled", ""},
+		{"gpt-5.6-sol", "disabled", "medium"},
+		{"gpt-5.6-sol", "none", ""},
+		{"gpt-5.6-sol", "minimal", ""},
+		{"gpt-6.1-terra", "none", "none"},
+		{"gpt-5.5", "max", "xhigh"},
+		{"gpt-5.5", "future", "medium"},
+	} {
+		t.Run(tc.model+"/"+tc.update, func(t *testing.T) {
+			body := []byte(fmt.Sprintf(`{"reasoning":{"effort":"low"},"input":[{"type":"configuration\u005fupdate","reasoning":{"effort":"medium"}},{"type":"configuration\u005fupdate","reasoning":{"effort":%q}},{"type":"configuration\u005fupdate","reasoning":{"effort":"future"}},{"type":"message","reasoning":{"effort":"high"}}]}`, tc.update))
+			parsed, err := getOpenAIRequestBodyMap(nil, body)
+			require.NoError(t, err)
+			got := extractOpenAIReasoningEffortFromBody(body, tc.model, "gpt-5-high")
+			require.Equal(t, got, extractOpenAIReasoningEffort(parsed, tc.model, "gpt-5-high"))
+			if tc.want == "" {
+				require.Nil(t, got)
+			} else {
+				require.NotNil(t, got)
+				require.Equal(t, tc.want, *got)
+			}
+		})
+	}
+	for _, raw := range []string{`{"reasoning":{"effort":null},"reasoning_effort":"low"}`, `{"reasoning_effort":""}`} {
+		parsed, err := getOpenAIRequestBodyMap(nil, []byte(raw))
+		require.NoError(t, err)
+		require.Nil(t, extractOpenAIReasoningEffort(parsed, "gpt-5-high"))
+		require.Nil(t, extractOpenAIReasoningEffortFromBody([]byte(raw), "gpt-5-high"))
+	}
+}
+
+func TestGPT63ConfigurationUpdateHTTPUsage(t *testing.T) {
+	for _, route := range []string{"native", "passthrough", "responses-shape"} {
+		for _, limit := range []string{"", "high"} {
+			t.Run(route+"/"+limit, func(t *testing.T) {
+				account := rawChatCompletionsTestAccount()
+				if route == "passthrough" {
+					account.Extra = map[string]any{"openai_passthrough": true}
+					account.Credentials["model_mapping"] = map[string]any{"gpt-6.3-astra": "gpt-5.5"}
+				}
+				body := []byte(`{"model":"gpt-6.3-astra","reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"max"}},{"type":"configuration_update","reasoning":{"effort":"max"}},{"type":"configuration_update","reasoning":{"effort":"future"}},{"role":"user","content":"hi"}]}`)
+				ctx := groupEffortContext(context.Background(), PlatformOpenAI, limit, "downgrade")
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", nil)
+				contentType, response := "application/json", `{"id":"resp_effort","output":[],"usage":{"input_tokens":1,"output_tokens":2}}`
+				if route == "responses-shape" {
+					contentType = "text/event-stream"
+					response = `data: {"type":"response.completed","response":` + response + "}\n\n"
+				}
+				upstream := &httpUpstreamRecorder{resp: &http.Response{
+					StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{contentType}},
+					Body: io.NopCloser(strings.NewReader(response)),
+				}}
+				svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+				var result *OpenAIForwardResult
+				var err error
+				if route == "responses-shape" {
+					result, err = svc.forwardAsChatCompletions(ctx, c, account, body, "", "", false)
+				} else {
+					result, err = svc.Forward(ctx, c, account, body)
+				}
+				require.NoError(t, err)
+				want := firstNonEmpty(limit, "max")
+				require.Equal(t, "low", gjson.GetBytes(upstream.lastBody, "reasoning.effort").String())
+				require.Equal(t, "max", gjson.GetBytes(upstream.lastBody, "input.0.reasoning.effort").String())
+				require.Equal(t, want, gjson.GetBytes(upstream.lastBody, "input.1.reasoning.effort").String())
+				require.NotNil(t, result.ReasoningEffort)
+				require.Equal(t, want, *result.ReasoningEffort)
+			})
+		}
 	}
 }
 

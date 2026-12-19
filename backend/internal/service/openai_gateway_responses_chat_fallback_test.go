@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -100,6 +101,33 @@ func TestForwardResponses_ForceChatCompletionsRoutesStreamingToChatCompletions(t
 	require.Equal(t, 3, result.Usage.OutputTokens)
 	require.True(t, result.Stream)
 	require.NotNil(t, result.FirstTokenMs)
+}
+
+func TestForwardResponses_ChatFallbackUsageUsesSerializedEffort(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		contentType := "application/json"
+		response := `{"id":"chatcmpl_effort","model":"gpt-5.6-sol","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`
+		if stream {
+			contentType = "text/event-stream"
+			response = `data: {"id":"chatcmpl_effort","model":"gpt-5.6-sol","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"
+		}
+		t.Run(contentType, func(t *testing.T) {
+			body := []byte(`{"model":"gpt-5.6-sol","stream":` + strconv.FormatBool(stream) + `,"reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"max"}},{"role":"user","content":"hi"}]}`)
+			upstream := &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{contentType}},
+				Body: io.NopCloser(strings.NewReader(response)),
+			}}
+			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+			result, err := svc.Forward(context.Background(), c, forceChatResponsesFallbackAccount(), body)
+			require.NoError(t, err)
+			require.False(t, gjson.GetBytes(upstream.lastBody, "input").Exists())
+			require.Equal(t, "low", gjson.GetBytes(upstream.lastBody, "reasoning_effort").String())
+			require.NotNil(t, result.ReasoningEffort)
+			require.Equal(t, "low", *result.ReasoningEffort)
+		})
+	}
 }
 
 func TestForwardResponses_NativeCompactionV2DoesNotFallBackToRawChat(t *testing.T) {

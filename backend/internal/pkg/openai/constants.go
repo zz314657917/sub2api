@@ -241,11 +241,16 @@ func ValidateGPT63ReasoningEffort(model, effort string) error {
 	if GPT63ModelID(model) == "" {
 		return nil
 	}
+	var label string
 	switch strings.ToLower(strings.TrimSpace(effort)) {
-	case "none", "minimal":
-		return fmt.Errorf("gpt-6.3-astra does not support reasoning effort %q; use low, medium, high, xhigh or max", effort)
+	case "none":
+		label = "无"
+	case "minimal":
+		label = "最低"
+	default:
+		return nil
 	}
-	return nil
+	return fmt.Errorf("GPT-6.3 Astra 不支持推理等级「%s」。请将推理等级改为「低」或更高，然后重新发送。", label)
 }
 
 // IsGPT61TerraModelSpelling recognizes Terra and its supported local suffixes.

@@ -46,7 +46,7 @@ const (
 	openaiPlatformAPIURL            = "https://api.openai.com/v1/responses"
 	openaiPlatformAPIInputTokensURL = "https://api.openai.com/v1/responses/input_tokens"
 	openaiStickySessionTTL          = time.Hour // 粘性会话TTL
-	codexCLIUserAgent               = openai.CodexDefaultOriginator + "/0.144.1"
+	codexCLIUserAgent               = openai.CodexDefaultOriginator + "/" + codexCLIVersion
 	// codex_cli_only 拒绝时单个请求头日志长度上限（字符）
 	codexCLIOnlyHeaderValueMaxBytes = 256
 
@@ -60,7 +60,7 @@ const (
 	openAIWSRetryBackoffMaxDefault     = 2 * time.Second
 	openAIWSRetryJitterRatioDefault    = 0.2
 	openAICompactSessionSeedKey        = "openai_compact_session_seed"
-	codexCLIVersion                    = "0.144.1"
+	codexCLIVersion                    = "0.177.3"
 	// Codex 限额快照仅用于后台展示/诊断，不需要每个成功请求都立即落库。
 	openAICodexSnapshotPersistMinInterval = 30 * time.Second
 	// 配额自动暂停时，超过该时长仍未刷新的 used% 快照视为陈旧，不再据此暂停账号。
@@ -3048,7 +3048,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 		// 透传分支只需要轻量提取字段，避免热路径全量 Unmarshal。
 		mappedModel := resolveOpenAITextForwardModel(account, reqModel, "")
-		reasoningEffort := extractOpenAIReasoningEffortFromBody(body, mappedModel, reqModel)
+		wireModel := resolveOpenAIResponsesWireModel(account, reqModel, isOpenAIResponsesCompactPath(c), false)
+		reasoningEffort := extractOpenAIReasoningEffortFromBody(body, wireModel, mappedModel, reqModel)
 		reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, body, mappedModel)
 		return s.forwardOpenAIPassthrough(ctx, c, account, originalBody, reqModel, reasoningEffort, reqStream, startTime)
 	}
@@ -9448,19 +9449,16 @@ func getOpenAIReasoningEffortFromReqBody(reqBody map[string]any, requestedModel 
 		return "", false
 	}
 
-	// Primary: reasoning.effort
-	if reasoning, ok := reqBody["reasoning"].(map[string]any); ok {
-		if effort, ok := reasoning["effort"].(string); ok {
-			return normalizeOpenAIReasoningEffortForModel(effort, requestedModel), true
-		}
-	}
-
-	// Fallback: some clients may use a flat field.
-	if effort, ok := reqBody["reasoning_effort"].(string); ok {
+	if _, effort := lastOpenAIReasoningUpdate(reqBody["input"], openai.GPT63ModelID(requestedModel) != ""); effort != "" {
 		return normalizeOpenAIReasoningEffortForModel(effort, requestedModel), true
 	}
-
-	return "", false
+	reasoning, _ := reqBody["reasoning"].(map[string]any)
+	raw, present := reasoning["effort"]
+	if !present {
+		raw, present = reqBody["reasoning_effort"]
+	}
+	effort, _ := raw.(string)
+	return normalizeOpenAIReasoningEffortForModel(effort, requestedModel), present
 }
 
 func deriveOpenAIReasoningEffortFromModel(model string) string {
@@ -9659,19 +9657,28 @@ func isOpenAICodexModel(model string) bool {
 }
 
 func extractOpenAIReasoningEffortFromBody(body []byte, modelCandidates ...string) *string {
-	reasoningEffort := strings.TrimSpace(gjson.GetBytes(body, "reasoning.effort").String())
-	if reasoningEffort == "" {
-		reasoningEffort = strings.TrimSpace(gjson.GetBytes(body, "reasoning_effort").String())
+	model := firstNonEmpty(modelCandidates...)
+	var effort string
+	// Avoid copying the entire input array on ordinary requests. JSON escapes
+	// can also spell the update type, so those still need a structural check.
+	if bytes.Contains(body, []byte("configuration_update")) || bytes.Contains(body, []byte(`\u`)) {
+		_, effort = lastOpenAIReasoningUpdate(gjson.GetBytes(body, "input"), openai.GPT63ModelID(model) != "")
 	}
-	if reasoningEffort != "" {
-		normalized := normalizeOpenAIReasoningEffortForModel(reasoningEffort, firstNonEmpty(modelCandidates...))
-		if normalized == "" {
-			return nil
+	present := effort != ""
+	if !present {
+		raw := gjson.GetBytes(body, "reasoning.effort")
+		if !raw.Exists() {
+			raw = gjson.GetBytes(body, "reasoning_effort")
 		}
-		return &normalized
+		effort, present = raw.Str, raw.Exists()
 	}
+	return openAIReasoningEffortForUsage(normalizeOpenAIReasoningEffortForModel(effort, model), present, modelCandidates)
+}
 
-	value := deriveOpenAIReasoningEffortFromModelCandidates(modelCandidates)
+func openAIReasoningEffortForUsage(value string, present bool, modelCandidates []string) *string {
+	if !present {
+		value = deriveOpenAIReasoningEffortFromModelCandidates(modelCandidates)
+	}
 	if value == "" {
 		return nil
 	}
@@ -10264,18 +10271,8 @@ func getOpenAIRequestBodyMap(_ *gin.Context, body []byte) (map[string]any, error
 }
 
 func extractOpenAIReasoningEffort(reqBody map[string]any, modelCandidates ...string) *string {
-	if value, present := getOpenAIReasoningEffortFromReqBody(reqBody, firstNonEmpty(modelCandidates...)); present {
-		if value == "" {
-			return nil
-		}
-		return &value
-	}
-
-	value := deriveOpenAIReasoningEffortFromModelCandidates(modelCandidates)
-	if value == "" {
-		return nil
-	}
-	return &value
+	value, present := getOpenAIReasoningEffortFromReqBody(reqBody, firstNonEmpty(modelCandidates...))
+	return openAIReasoningEffortForUsage(value, present, modelCandidates)
 }
 
 func normalizeOpenAIReasoningEffort(raw string) string {

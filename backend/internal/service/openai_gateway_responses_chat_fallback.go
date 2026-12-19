@@ -137,8 +137,6 @@ func (s *OpenAIGatewayService) forwardViaChatCompletions(ctx context.Context, c 
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
 		return nil, err
 	}
-	reasoningEffort := extractOpenAIReasoningEffortFromFallbackCandidates(body, upstreamModel, billingModel, originalModel)
-	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, body, billingModel)
 	chatReq.Model = upstreamModel
 	ensureDeepSeekChatReasoningPlaceholders(account, chatReq)
 	if clientStream {
@@ -157,6 +155,10 @@ func (s *OpenAIGatewayService) forwardViaChatCompletions(ctx context.Context, c 
 		}
 		return nil, err
 	}
+	// Chat drops Responses configuration updates. Only the serialized effort
+	// reached upstream; the thinking switch remains a client-side fallback.
+	reasoningEffort := extractOpenAIReasoningEffortFromFallbackCandidates(chatBody, upstreamModel, billingModel, originalModel)
+	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, body, billingModel)
 	serviceTier := extractOpenAIServiceTierFromBody(chatBody)
 
 	logger.L().Debug("openai responses: forwarding via raw chat completions",

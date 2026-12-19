@@ -86,7 +86,10 @@ func TestGPT63MappedHTTP(t *testing.T) {
 					_, err = svc.Forward(context.Background(), c, account, []byte(body))
 				}
 				if effort != "max" {
-					require.ErrorContains(t, err, "reasoning effort")
+					label := map[string]string{"none": "无", "minimal": "最低"}[effort]
+					want := "GPT-6.3 Astra 不支持推理等级「" + label + "」。请将推理等级改为「低」或更高，然后重新发送。"
+					require.ErrorContains(t, err, want)
+					require.Contains(t, recorder.Body.String(), want)
 					require.Equal(t, http.StatusBadRequest, recorder.Code)
 					require.Empty(t, capture.requests)
 					return

@@ -77,7 +77,7 @@ func (s *OpenAIOAuthServiceSuite) TestExchangeCode_DefaultRedirectURI() {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if got := r.Header.Get("User-Agent"); got != openai.CodexDefaultOriginator+"/0.144.1" {
+		if got := r.Header.Get("User-Agent"); got != openai.CodexDefaultOriginator+"/0.177.3" {
 			errCh <- "user-agent mismatch"
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -131,7 +131,7 @@ func (s *OpenAIOAuthServiceSuite) TestRefreshToken_FormFields() {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if got := r.Header.Get("User-Agent"); got != openai.CodexDefaultOriginator+"/0.144.1" {
+		if got := r.Header.Get("User-Agent"); got != openai.CodexDefaultOriginator+"/0.177.3" {
 			errCh <- "user-agent mismatch"
 			w.WriteHeader(http.StatusBadRequest)
 			return

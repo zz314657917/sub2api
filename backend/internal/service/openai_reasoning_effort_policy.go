@@ -156,27 +156,48 @@ func applyReasoningEffortPolicy(body []byte, model, maxEffort, overLimit string)
 		}
 		changed = true
 	}
-	// Codex appends updates across turns. Only the last recognized value is active;
-	// rewriting superseded entries would also invalidate the cached prompt prefix.
-	if input := gjson.GetBytes(result, "input"); input.IsArray() {
-		idx, last, active := 0, -1, ""
-		input.ForEach(func(_, item gjson.Result) bool {
-			if item.Get("type").Str == "configuration_update" {
-				value := strings.TrimSpace(item.Get("reasoning.effort").Str)
-				if NormalizeMaxReasoningEffort(value) != "" || strings.EqualFold(value, "none") || persistent(value) {
-					last, active = idx, value
-				}
-			}
-			idx++
-			return true
-		})
-		if last >= 0 {
-			if err := apply(fmt.Sprintf("input.%d.reasoning.effort", last), active); err != nil {
-				return body, false, err
-			}
+	// Rewriting superseded updates would invalidate the cached prompt prefix.
+	if last, active := lastOpenAIReasoningUpdate(gjson.GetBytes(result, "input"), astra); last >= 0 {
+		if err := apply(fmt.Sprintf("input.%d.reasoning.effort", last), active); err != nil {
+			return body, false, err
 		}
 	}
 	return result, changed, nil
+}
+
+// Codex appends updates across turns. Policy and usage must select the same
+// last recognized update, even when its normalized usage value is empty.
+func lastOpenAIReasoningUpdate(input any, astra bool) (last int, active string) {
+	last = -1
+	consider := func(idx int, raw string) {
+		value := strings.TrimSpace(raw)
+		if NormalizeMaxReasoningEffort(value) != "" || strings.EqualFold(value, "none") || (astra && strings.EqualFold(value, "disabled")) {
+			last, active = idx, value
+		}
+	}
+	switch items := input.(type) {
+	case gjson.Result:
+		if items.IsArray() {
+			idx := 0
+			items.ForEach(func(_, item gjson.Result) bool {
+				if item.Get("type").Str == "configuration_update" {
+					consider(idx, item.Get("reasoning.effort").Str)
+				}
+				idx++
+				return true
+			})
+		}
+	case []any:
+		for idx, raw := range items {
+			item, _ := raw.(map[string]any)
+			if item["type"] == "configuration_update" {
+				reasoning, _ := item["reasoning"].(map[string]any)
+				effort, _ := reasoning["effort"].(string)
+				consider(idx, effort)
+			}
+		}
+	}
+	return last, active
 }
 
 func writeOpenAIReasoningEffortPolicyDeniedResponse(c *gin.Context, err error) {

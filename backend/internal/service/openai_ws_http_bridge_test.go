@@ -141,11 +141,14 @@ func TestOpenAIWSHTTPBridgePassthroughWhitelistKeepsWireModelForBilling(t *testi
 		Credentials: map[string]any{"api_key": "test", "model_mapping": map[string]any{"gpt-5.5": "gpt-6.1-sol"}},
 		Extra:       map[string]any{"openai_passthrough": true, "openai_passthrough_model_filter": true},
 	}
-	payload := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority","stream":true,"input":"test"}`)
+	payload := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority","stream":true,"reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"max"}},{"role":"user","content":"test"}]}`)
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test", payload, len(payload), "gpt-5.5", "", "", "", "", 1, func([]byte) error { return nil })
 	require.NoError(t, err)
 	require.Equal(t, "gpt-5.5", gjson.GetBytes(upstream.lastBody, "model").String())
 	require.Equal(t, "gpt-5.5", result.UpstreamModel)
+	require.Equal(t, "max", gjson.GetBytes(upstream.lastBody, "input.0.reasoning.effort").String())
+	require.NotNil(t, result.ReasoningEffort)
+	require.Equal(t, "xhigh", *result.ReasoningEffort)
 	require.NotNil(t, result.ServiceTier)
 	require.Equal(t, "priority", *result.ServiceTier)
 }

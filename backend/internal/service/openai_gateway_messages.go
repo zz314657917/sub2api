@@ -147,11 +147,6 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		}
 		return s.forwardViaChatCompletions(ctx, c, account, converted, true, defaultMappedModel)
 	}
-	reasoningEffort := extractOpenAIReasoningEffortFromFallbackCandidates(body, upstreamModel, billingModel, originalModel)
-	if reasoningEffort == nil && responsesReq.Reasoning != nil && responsesReq.Reasoning.Effort != "" {
-		effort := responsesReq.Reasoning.Effort
-		reasoningEffort = &effort
-	}
 
 	// Upstream always uses streaming (upstream may not support sync mode).
 	// The client's original preference determines the response format.
@@ -303,7 +298,6 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		return nil, err
 	} else if changed {
 		responsesBody = adjusted
-		reasoningEffort = extractOpenAIReasoningEffortFromBody(responsesBody, upstreamModel)
 		if err := validateGPT63CompatRequest(responsesBody, upstreamModel); err != nil {
 			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 			return nil, err
@@ -503,9 +497,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			st := responsesReq.ServiceTier
 			result.ServiceTier = &st
 		}
-		if reasoningEffort != nil {
-			result.ReasoningEffort = reasoningEffort
-		}
+		result.ReasoningEffort = extractOpenAIReasoningEffortFromFallbackCandidates(responsesBody, upstreamModel, billingModel, originalModel)
 	}
 
 	// Extract and save Codex usage snapshot from response headers (for OAuth accounts)
@@ -522,18 +514,10 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 
 // extractOpenAIReasoningEffortFromFallbackCandidates preserves suffix-derived
 // effort when OAuth normalization strips the suffix from the upstream model.
-// The shared extractor becomes variadic in the paired GPT-5.6 patch; keeping the
-// candidate loop local lets this fallback patch remain independently testable.
+// Normalize explicit values only against the actual upstream model. A nil
+// result for that model must not be reinterpreted using an older alias.
 func extractOpenAIReasoningEffortFromFallbackCandidates(body []byte, models ...string) *string {
-	for _, model := range models {
-		if strings.TrimSpace(model) == "" {
-			continue
-		}
-		if effort := extractOpenAIReasoningEffortFromBody(body, model); effort != nil {
-			return effort
-		}
-	}
-	return nil
+	return extractOpenAIReasoningEffortFromBody(body, models...)
 }
 
 func ensureCodexOAuthInstructionsField(reqBody map[string]any) {

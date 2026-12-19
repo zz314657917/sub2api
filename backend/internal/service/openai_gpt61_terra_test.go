@@ -105,7 +105,11 @@ func testMappedWSFrames(t *testing.T, model, validEffort string, ceiling bool) {
 			require.NoError(t, client.Write(ctx, coderws.MessageText, invalid))
 			select {
 			case err = <-errs:
-				require.ErrorContains(t, err, "reasoning effort")
+				if isOpenAIGPT63AstraModel(model) && !ceiling {
+					require.ErrorContains(t, err, "请将推理等级改为「低」或更高")
+				} else {
+					require.ErrorContains(t, err, "reasoning effort")
+				}
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
