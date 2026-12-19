@@ -3967,7 +3967,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		clientDisconnect := false
 		if reqStream {
 			streamResult, err := func() (*openaiStreamingResult, error) {
-				defer resp.Body.Close()
+				// The stream reader replaces Body with an idempotent closer.
+				defer func() { _ = resp.Body.Close() }()
 				return s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, upstreamModel)
 			}()
 			var resetErr *UpstreamFailoverError
