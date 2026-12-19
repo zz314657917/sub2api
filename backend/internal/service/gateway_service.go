@@ -538,6 +538,7 @@ type UpstreamFailoverError struct {
 	SameAccountRetryBackoffBase time.Duration // 大于 0 时按重试次数线性计算等待时长
 	RequestScopedTransient      bool          // 当前请求的过载，不改变账号健康状态
 	SameAccountRetryDelay       time.Duration // 大于 0 时使用上游给定的固定等待时长
+	ConnectionResetBeforeOutput bool          // OpenAI 首次输出前连接重置，由 Forward 在原账号重放一次
 }
 
 func (e *UpstreamFailoverError) Error() string {

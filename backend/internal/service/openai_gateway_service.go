@@ -3830,6 +3830,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 
 	httpInvalidEncryptedContentRetryTried := false
 	agentTaskRecoveryTried := false
+	// #8933: transport and stream resets share one replay on this account.
+	connectionResetRetryUsed := false
 	rejectedFieldRetryState := openAIResponsesRejectedFieldRetryStateForRequest(c, body)
 	for {
 		// Build upstream request
@@ -3851,6 +3853,11 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		resp, err := s.httpUpstream.Do(upstreamReq, proxyURL, account.ID, account.Concurrency)
 		SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
 		if err != nil {
+			if !connectionResetRetryUsed && isOpenAIUpstreamConnectionResetError(err) && openAIUpstreamResetRetryAllowed(c, upstreamReq, ctx) {
+				connectionResetRetryUsed = true
+				logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying once after connection reset before response headers (account: %d)", account.ID)
+				continue
+			}
 			// Transport-level failure (proxy/DNS/TCP/TLS — no HTTP response). Convert to
 			// a failover so the handler switches to a healthy account, and temporarily
 			// unschedule the account on durable faults (e.g. rejected proxy credentials).
@@ -3948,7 +3955,6 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			}
 			return s.handleErrorResponse(ctx, resp, c, account, body, upstreamModel)
 		}
-		defer func() { _ = resp.Body.Close() }()
 
 		// Handle normal response
 		var usage *OpenAIUsage
@@ -3959,7 +3965,20 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		var streamErr error
 		clientDisconnect := false
 		if reqStream {
-			streamResult, err := s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, upstreamModel)
+			streamResult, err := func() (*openaiStreamingResult, error) {
+				defer resp.Body.Close()
+				return s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, upstreamModel)
+			}()
+			var resetErr *UpstreamFailoverError
+			if errors.As(err, &resetErr) && resetErr.ConnectionResetBeforeOutput {
+				if connectionResetRetryUsed || !openAIUpstreamResetRetryAllowed(c, upstreamReq, ctx) {
+					// Return the base failover so the handler won't stack generic stream retries.
+					return nil, resetErr
+				}
+				connectionResetRetryUsed = true
+				logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying once after stream reset before output (account: %d)", account.ID)
+				continue
+			}
 			if err != nil && (streamResult == nil || !openAIStreamHasObservedUsage(streamResult.usage, streamResult.imageCount) || openAIStreamErrorIsFailover(err)) {
 				return nil, err
 			}
@@ -3971,6 +3990,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			imageCount = streamResult.imageCount
 			imageOutputSizes = streamResult.imageOutputSizes
 		} else {
+			defer resp.Body.Close()
 			nonStreamResult, err := s.handleNonStreamingResponse(ctx, resp, c, account, originalModel, upstreamModel)
 			if err != nil {
 				return nil, err
@@ -6563,7 +6583,12 @@ func (s *OpenAIGatewayService) handleStreamingResponse(ctx context.Context, resp
 			if errText := strings.TrimSpace(scanErr.Error()); errText != "" {
 				msg += ": " + errText
 			}
-			return resultWithUsage(), s.newResponsesStreamFailoverError(c, account, false, upstreamRequestID, nil, msg), true
+			streamErr := s.newResponsesStreamFailoverError(c, account, false, upstreamRequestID, nil, msg)
+			var failoverErr *UpstreamFailoverError
+			if isOpenAIUpstreamConnectionResetError(scanErr) && errors.As(streamErr, &failoverErr) {
+				failoverErr.ConnectionResetBeforeOutput = true
+			}
+			return resultWithUsage(), streamErr, true
 		}
 		// 客户端已断开时，上游出错仅影响体验，不影响计费；返回已收集 usage
 		if clientDisconnected {
