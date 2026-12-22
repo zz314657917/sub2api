@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/tidwall/gjson"
 	"golang.org/x/net/http2"
 	"golang.org/x/sync/singleflight"
 )
@@ -595,25 +597,31 @@ func adjustAPIKeyCodexModelsManifestForMapping(body []byte, mapping map[string]s
 			continue
 		}
 		modelChanged := false
-		// Only Astra completion follows aliases; keep the public slug and the
-		// existing slug-based defaults for unrelated models.
+		// Reasoning and Astra completion follow the target, not the public slug.
 		target, _ := resolveRequestedModelInMapping(mapping, slug)
 		liteModel := slug
 		astra := openai.GPT63ModelID(target)
+		gpt62 := isCodexManifestGPT62(target)
+		if astra != "" || gpt62 {
+			modelChanged = completeCodexManifestReasoning(model, gpt62)
+		}
 		if astra != "" {
 			liteModel = astra
 			if astraDefaults == nil {
 				if err := json.Unmarshal(openai.CodexGPT63AstraMetadata, &astraDefaults); err != nil {
 					return nil, fmt.Errorf("decode Astra descriptor: %w", err)
 				}
+				// Do not inject low into a relay subset that may not offer it.
+				delete(astraDefaults, "default_reasoning_level")
+				delete(astraDefaults, "supported_reasoning_levels")
 				// A subscription descriptor cannot establish audio support for a relay.
 				astraDefaults["input_modalities"] = json.RawMessage(`["text","image"]`)
 			}
-			var err error
-			modelChanged, err = mergeGPT63ManifestDefaults(model, astraDefaults)
+			merged, err := mergeGPT63ManifestDefaults(model, astraDefaults)
 			if err != nil {
 				return nil, fmt.Errorf("complete Astra model %q: %w", slug, err)
 			}
+			modelChanged = modelChanged || merged
 		} else if openai.GPT63ModelID(slug) != "" {
 			liteModel = target
 		} else if openai.IsGPT61TerraModelSpelling(slug) {
@@ -622,6 +630,9 @@ func adjustAPIKeyCodexModelsManifestForMapping(body []byte, mapping map[string]s
 				return nil, fmt.Errorf("decode Terra descriptor: %w", err)
 			}
 			for key, value := range defaults {
+				if gpt62 && (key == "default_reasoning_level" || key == "supported_reasoning_levels") {
+					continue
+				}
 				if _, present := model[key]; !present {
 					model[key] = value
 					modelChanged = true
@@ -662,6 +673,54 @@ func adjustAPIKeyCodexModelsManifestForMapping(body []byte, mapping map[string]s
 		return nil, fmt.Errorf("encode JSON object: %w", err)
 	}
 	return adjusted, nil
+}
+
+// Match upstream GPT62ModelID without accepting arbitrary variants or snapshots.
+func isCodexManifestGPT62(model string) bool {
+	id := canonicalizeOpenAIModelAliasSpelling(model)
+	for _, base := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+		if id == base {
+			return true
+		}
+		if suffix, ok := strings.CutPrefix(id, base+"-"); ok {
+			switch suffix {
+			case "none", "minimal", "low", "medium", "high", "xhigh", "max", "openai-compact":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Both official GPT-6.2 descriptors share GPT-6.3's default and all levels
+// except persistent. Only project those two fields, not the Astra tool policy.
+var (
+	codexAstraDefaultEffort = gjson.GetBytes(openai.CodexGPT63AstraMetadata, "default_reasoning_level")
+	codexGPT63Levels        = gjson.GetBytes(openai.CodexGPT63AstraMetadata, "supported_reasoning_levels")
+	codexGPT62Levels        = codexGPT63Levels.Get(`#(effort!="persistent")#`)
+)
+
+func completeCodexManifestReasoning(model map[string]json.RawMessage, gpt62 bool) bool {
+	current := gjson.ParseBytes(model["supported_reasoning_levels"])
+	if current.Type != gjson.Null && !current.IsArray() {
+		return false
+	}
+	for _, level := range current.Array() {
+		if level.Get("effort").String() != "none" && level.String() != "none" {
+			return false // Preserve relay subsets and their optional default together.
+		}
+	}
+	levels := codexGPT63Levels
+	if gpt62 {
+		levels = codexGPT62Levels
+	}
+	model["supported_reasoning_levels"] = json.RawMessage(levels.Raw)
+	var effort string
+	_ = json.Unmarshal(model["default_reasoning_level"], &effort)
+	if !slices.ContainsFunc(levels.Array(), func(level gjson.Result) bool { return level.Get("effort").String() == effort }) {
+		model["default_reasoning_level"] = json.RawMessage(codexAstraDefaultEffort.Raw)
+	}
+	return true
 }
 
 // mergeGPT63ManifestDefaults fills partial descriptors without replacing relay

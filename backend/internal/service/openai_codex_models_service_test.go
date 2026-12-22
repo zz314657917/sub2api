@@ -16,6 +16,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 type codexManifestHTTPStub struct {
@@ -87,7 +88,7 @@ func (s *codexManifestHTTPStub) DoWithTLS(req *http.Request, proxyURL string, ac
 }
 
 func TestFetchCodexModelsManifestOAuthPassesThroughVerbatim(t *testing.T) {
-	manifestBody := `{"models":[{"slug":"gpt-5.6-sol","use_responses_lite":true,"service_tiers":[{"id":"priority","name":"Fast"},{"id":"ultrafast","name":"Ultrafast"}]}]}`
+	manifestBody := `{"models":[{"slug":"gpt-5.6-sol","use_responses_lite":true,"service_tiers":[{"id":"priority","name":"Fast"},{"id":"ultrafast","name":"Ultrafast"}]},{"slug":"gpt-6.2-sol"},{"slug":"gpt-6.2-astra","supported_reasoning_levels":null},{"slug":"gpt-6.3-astra","supported_reasoning_levels":[{"effort":"none"}]}]}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "Bearer oauth-token", r.Header.Get("Authorization"))
 		require.Equal(t, openai.CodexDefaultOriginator, r.Header.Get("Originator"))
@@ -160,6 +161,119 @@ func TestCodexModelsManifestETagMatchesWeakAndMultipleValues(t *testing.T) {
 	require.True(t, codexModelsManifestETagMatches(`"other", W/"abc"`, `"abc"`))
 	require.True(t, codexModelsManifestETagMatches("*", `"abc"`))
 	require.False(t, codexModelsManifestETagMatches(`"other"`, `"abc"`))
+}
+
+func TestCodexManifestGPT62AndGPT63ReasoningDefaults(t *testing.T) {
+	official := gjson.GetBytes(openai.CodexGPT63AstraMetadata, "supported_reasoning_levels").Array()
+	require.Len(t, official, 7)
+	for _, slug := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
+		for _, tc := range []struct{ name, fields, want string }{
+			{"missing", ``, "low"},
+			{"null", `,"supported_reasoning_levels":null,"default_reasoning_level":null`, "low"},
+			{"empty", `,"supported_reasoning_levels":[],"default_reasoning_level":"none"`, "low"},
+			{"none", `,"supported_reasoning_levels":[{"effort":"none","description":"Disabled"}],"default_reasoning_level":"none"`, "low"},
+			{"custom-default", `,"default_reasoning_level":"ultra"`, "ultra"},
+		} {
+			t.Run(slug+"/"+tc.name, func(t *testing.T) {
+				body := `{"models":[{"slug":"` + slug + `","tool_mode":null,"service_tiers":[{"id":"custom"}],"additional_speed_tiers":[]` + tc.fields + `}]}`
+				adjusted, err := adjustAPIKeyCodexModelsManifest([]byte(body))
+				require.NoError(t, err)
+				models := gjson.GetBytes(adjusted, "models").Array()
+				require.Len(t, models, 1)
+				model := models[0]
+				require.Equal(t, slug, model.Get("slug").String())
+				require.Equal(t, tc.want, model.Get("default_reasoning_level").String())
+				require.Equal(t, "null", model.Get("tool_mode").Raw)
+				require.JSONEq(t, `[{"id":"custom"}]`, model.Get("service_tiers").Raw)
+				require.JSONEq(t, `[]`, model.Get("additional_speed_tiers").Raw)
+				want := []string{"low", "medium", "high", "xhigh", "max", "ultra"}
+				if slug == "gpt-6.3-astra" {
+					want = append(want, "persistent")
+				} else {
+					require.Len(t, model.Map(), 6) // No other Astra fields on GPT-6.2.
+				}
+				levels := model.Get("supported_reasoning_levels").Array()
+				require.Len(t, levels, len(want))
+				for i, effort := range want {
+					require.Equal(t, effort, levels[i].Get("effort").String())
+					require.JSONEq(t, official[i].Raw, levels[i].Raw)
+				}
+			})
+		}
+	}
+}
+
+func TestCodexManifestReasoningPreservesRelaySubsets(t *testing.T) {
+	const subset = `[{"effort":"high","description":"Relay high"},{"effort":"max"}]`
+	for _, slug := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
+		for _, field := range []string{``, `,"default_reasoning_level":null`, `,"default_reasoning_level":"max"`} {
+			body := `{"models":[{"slug":"` + slug + `","supported_reasoning_levels":` + subset + field + `}]}`
+			adjusted, err := adjustAPIKeyCodexModelsManifest([]byte(body))
+			require.NoError(t, err)
+			require.JSONEq(t, subset, gjson.GetBytes(adjusted, "models.0.supported_reasoning_levels").Raw)
+			const path = "models.0.default_reasoning_level"
+			require.Equal(t, gjson.Get(body, path).Raw, gjson.GetBytes(adjusted, path).Raw, slug)
+		}
+	}
+}
+
+func TestCodexManifestReasoningMappedTargets(t *testing.T) {
+	for _, tc := range []struct {
+		slug, target string
+		count        int
+	}{
+		{"public-sol", "openai/GPT_6.2_SOL_HIGH", 6},
+		{"public-astra", "GPT 6.2 Astra-openai-compact", 6},
+		{"public-new", "gpt-6.3-astra-2026-12-11", 7},
+		{"gpt-6.3-astra", "gpt-6.2-astra-max", 6},
+		{"gpt-6.2-sol", "gpt-6.3-astra", 7},
+		{"gpt-6.2-sol", "gpt-5.5", 0},
+		{"gpt-6.2-astra", "gpt-5.5", 0},
+		{"gpt-6.3-astra", "gpt-5.5", 0},
+		{"gpt-6.2", "", 0},
+		{"gpt-6.2-sol-2026-12-11", "", 0},
+		{"gpt-6.2-astra-unknown", "", 0},
+		{"gpt-6.3-astra-unknown", "", 0},
+		{"gpt-6-astra", "", 0},
+	} {
+		t.Run(tc.slug+"-to-"+tc.target, func(t *testing.T) {
+			var mapping map[string]string
+			if tc.target != "" {
+				mapping = map[string]string{tc.slug: tc.target}
+			}
+			body := []byte(`{"models":[{"slug":"` + tc.slug + `","supported_reasoning_levels":[]}]}`)
+			adjusted, err := adjustAPIKeyCodexModelsManifestForMapping(body, mapping)
+			require.NoError(t, err)
+			if tc.count == 0 {
+				require.Equal(t, body, adjusted)
+				return
+			}
+			model := gjson.GetBytes(adjusted, "models.0")
+			require.Equal(t, tc.slug, model.Get("slug").String())
+			require.Len(t, model.Get("supported_reasoning_levels").Array(), tc.count)
+			require.Equal(t, "low", model.Get("default_reasoning_level").String())
+		})
+	}
+}
+
+func TestFetchCodexModelsManifestReasoningETag(t *testing.T) {
+	upstream := &codexManifestHTTPStub{body: `{"data":[{"id":"gpt-6.2-sol"}]}`, etag: `"relay"`}
+	svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+	account := &Account{ID: 6263, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+		Credentials: map[string]any{"api_key": "test-key", "base_url": "https://provider.example/v1"}}
+	// Before reasoning completion, the converted OpenAI list was the client representation.
+	old := codexModelsManifestBodyETag(convertOpenAIModelListToCodexManifest([]byte(upstream.body)))
+	fresh, err := svc.FetchCodexModelsManifest(context.Background(), account, "", old)
+	require.NoError(t, err)
+	require.False(t, fresh.NotModified)
+	require.Len(t, gjson.GetBytes(fresh.Body, "models.0.supported_reasoning_levels").Array(), 6)
+	require.NotEqual(t, old, fresh.ETag)
+	require.Equal(t, codexModelsManifestBodyETag(fresh.Body), fresh.ETag)
+	cached, err := svc.FetchCodexModelsManifest(context.Background(), account, "", fresh.ETag)
+	require.NoError(t, err)
+	require.True(t, cached.NotModified)
+	require.Equal(t, fresh.ETag, cached.ETag)
+	require.Empty(t, cached.Body)
 }
 
 func TestFetchCodexModelsManifestGPT61ContextDefault(t *testing.T) {
