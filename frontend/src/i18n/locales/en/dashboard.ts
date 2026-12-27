@@ -43,6 +43,8 @@ export default {
       noModels: 'No model usage in this range.',
       loadError: 'We couldn’t load this data.',
       accountLoadError: 'We couldn’t load shared account usage.',
+      refreshing: 'Updating…',
+      refreshFailed: 'Update failed. Showing the last successful data.',
       retry: 'Try again',
       firstUseTitle: 'Your first request starts here',
       firstUseDescription: 'Set up your API key to see usage and spend here.',

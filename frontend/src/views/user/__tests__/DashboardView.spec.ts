@@ -84,18 +84,22 @@ const dataStubs = {
   UserDashboardPerformanceStats: true,
   UserDashboardCharts: defineComponent({
     name: 'UserDashboardCharts',
-    props: ['trend', 'loading', 'error', 'startDate', 'endDate'],
-    emits: ['dateRangeChange', 'update:startDate', 'update:endDate'],
+    props: [
+      'trend', 'loading', 'error', 'startDate', 'endDate',
+      'displayStartDate', 'displayEndDate', 'snapshotLoaded'
+    ],
+    emits: ['dateRangeChange', 'update:startDate', 'update:endDate', 'retry'],
     template: '<div><slot name="model-details" /><slot /></div>'
   }),
   UserDashboardModels: defineComponent({
     name: 'UserDashboardModels',
-    props: ['models', 'loading', 'error'],
+    props: ['models', 'loading', 'error', 'startDate', 'endDate', 'snapshotLoaded'],
+    emits: ['retry'],
     template: '<div />'
   }),
   UserDashboardAccountUsage: defineComponent({
     name: 'UserDashboardAccountUsage',
-    props: ['summary', 'loading'],
+    props: ['summary', 'loading', 'startDate', 'endDate'],
     template: '<div />'
   }),
   UserDashboardPlatformBreakdown: true,
@@ -152,6 +156,72 @@ describe('User DashboardView data loading', () => {
     mocks.queryUsageLogs.mockResolvedValue({ items: [] })
     mocks.getAccountUsageSummary.mockResolvedValue(null)
     mocks.getWelfareOverview.mockResolvedValue({ enabled: false })
+  })
+
+  it.each(['pending', 'rejected'])('renders stats while refreshUser is %s', async (state) => {
+    const refresh = deferred<void>()
+    if (state === 'pending') mocks.refreshUser.mockReturnValueOnce(refresh.promise)
+    else mocks.refreshUser.mockRejectedValueOnce(new Error('profile unavailable'))
+    mocks.getDashboardStats.mockResolvedValueOnce(makeStats({ today_tokens: 873 }))
+    const wrapper = mount(DashboardView, { global: { stubs: dataStubs } })
+    await flushPromises()
+    expect(mocks.refreshUser).toHaveBeenCalledTimes(1)
+    expect(mocks.getDashboardStats).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.dashboard-stats-grid').text()).toContain('873')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    refresh.resolve()
+    await flushPromises()
+    expect(mocks.getDashboardStats).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('shows shared usage and trend when stats fail and retries stats alone', async () => {
+    const trend = [{ date: '2026-10-27', requests: 9 }]
+    mocks.getDashboardStats.mockRejectedValueOnce(new Error('stats unavailable'))
+    mocks.getDashboardTrend.mockResolvedValueOnce({ trend })
+    mocks.getAccountUsageSummary.mockResolvedValueOnce({ total_accounts: 12 })
+    const wrapper = mount(DashboardView, { global: { stubs: dataStubs } })
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('dashboard.console.loadError')
+    expect(wrapper.getComponent({ name: 'UserDashboardCharts' }).props()).toMatchObject({
+      trend, loading: false, error: false, snapshotLoaded: true
+    })
+    expect(wrapper.getComponent({ name: 'UserDashboardAccountUsage' }).props()).toMatchObject({
+      summary: { total_accounts: 12 }, loading: false
+    })
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('.dashboard-stats-grid').exists()).toBe(true)
+    expect(mocks.getDashboardStats).toHaveBeenCalledTimes(2)
+    expect(mocks.getDashboardTrend).toHaveBeenCalledTimes(1)
+    expect(mocks.getDashboardModels).toHaveBeenCalledTimes(1)
+    expect(mocks.getAccountUsageSummary).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('does not present a failed first shared summary as zero usage and retries only sharing', async () => {
+    mocks.getAccountUsageSummary
+      .mockRejectedValueOnce(new Error('sharing unavailable'))
+      .mockResolvedValueOnce({ total_accounts: 17, own_usage_requests: 2, shared_usage_requests: 0 })
+    const wrapper = mount(DashboardView, {
+      global: { stubs: { ...dataStubs, UserDashboardAccountUsage: false } }
+    })
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('dashboard.console.accountLoadError')
+    expect(wrapper.text()).not.toContain('dashboard.personalAccountUsage.myAccounts')
+    expect(wrapper.text()).not.toContain('dashboard.personalAccountUsage.noUsage')
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    const account = wrapper.getComponent({ name: 'UserDashboardAccountUsage' })
+    expect(account.text()).toContain('dashboard.personalAccountUsage.myAccounts')
+    expect(account.props('summary')).toMatchObject({ total_accounts: 17 })
+    expect(mocks.getAccountUsageSummary).toHaveBeenCalledTimes(2)
+    expect(mocks.getDashboardStats).toHaveBeenCalledTimes(1)
+    expect(mocks.getDashboardTrend).toHaveBeenCalledTimes(1)
+    expect(mocks.getDashboardModels).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
   })
 
   it('keeps channel status independent of failed usage stats and respects the monitor switch', async () => {
@@ -351,6 +421,109 @@ describe('User DashboardView data loading', () => {
     }
     expect(mocks.getDashboardModels).toHaveBeenCalledWith(expected)
     expect(mocks.getAccountUsageSummary).toHaveBeenCalledWith(expected)
+    wrapper.unmount()
+  })
+
+  it('shares pending requests for repeated selections and applies each result once settled', async () => {
+    const trend = deferred<unknown>()
+    const models = deferred<unknown>()
+    const account = deferred<unknown>()
+    mocks.getDashboardTrend.mockReturnValueOnce(trend.promise)
+    mocks.getDashboardModels.mockReturnValueOnce(models.promise)
+    mocks.getAccountUsageSummary.mockReturnValueOnce(account.promise)
+    const wrapper = mount(DashboardView, { global: { stubs: dataStubs } })
+    await flushPromises()
+    const chart = wrapper.getComponent({ name: 'UserDashboardCharts' })
+    chart.vm.$emit('dateRangeChange')
+    await flushPromises()
+    chart.vm.$emit('dateRangeChange')
+    await flushPromises()
+    for (const request of [mocks.getDashboardTrend, mocks.getDashboardModels, mocks.getAccountUsageSummary]) {
+      expect(request).toHaveBeenCalledTimes(1)
+    }
+    expect(chart.props('loading')).toBe(true)
+    trend.resolve({ trend: [{ requests: 8 }] })
+    models.resolve({ models: [{ model: 'shared-result' }] })
+    account.resolve({ total_accounts: 6 })
+    await flushPromises()
+    expect(chart.props()).toMatchObject({ trend: [{ requests: 8 }], loading: false, snapshotLoaded: true })
+    expect(wrapper.getComponent({ name: 'UserDashboardModels' }).props()).toMatchObject({
+      models: [{ model: 'shared-result' }], loading: false, snapshotLoaded: true
+    })
+    expect(wrapper.getComponent({ name: 'UserDashboardAccountUsage' }).props()).toMatchObject({
+      summary: { total_accounts: 6 }, loading: false
+    })
+    wrapper.unmount()
+  })
+
+  it('retains each last successful range on failure and advances only the retried panel', async () => {
+    const oldTrend = [{ requests: 4 }]
+    const oldModels = [{ model: 'previous' }]
+    const oldSummary = { total_accounts: 3 }
+    const nextTrend = [{ requests: 26 }]
+    const nextModels = [{ model: 'current' }]
+    const nextSummary = { total_accounts: 15 }
+    const failure = new Error('range unavailable')
+    mocks.getDashboardTrend.mockResolvedValueOnce({ trend: oldTrend })
+      .mockRejectedValueOnce(failure).mockResolvedValueOnce({ trend: nextTrend })
+    mocks.getDashboardModels.mockResolvedValueOnce({ models: oldModels })
+      .mockRejectedValueOnce(failure).mockResolvedValueOnce({ models: nextModels })
+    mocks.getAccountUsageSummary.mockResolvedValueOnce(oldSummary)
+      .mockRejectedValueOnce(failure).mockResolvedValueOnce(nextSummary)
+    const wrapper = mount(DashboardView, { global: { stubs: dataStubs } })
+    await flushPromises()
+    const chart = () => wrapper.getComponent({ name: 'UserDashboardCharts' })
+    const models = () => wrapper.getComponent({ name: 'UserDashboardModels' })
+    const account = () => wrapper.getComponent({ name: 'UserDashboardAccountUsage' })
+    const initial = mocks.getDashboardTrend.mock.calls[0][0]
+    const old = { startDate: initial.start_date, endDate: initial.end_date }
+    const next = { startDate: '2026-11-01', endDate: '2026-11-30' }
+    const query = { start_date: next.startDate, end_date: next.endDate }
+    const expectRequests = (trends: number, rankings: number, summaries: number) => {
+      expect(mocks.getDashboardTrend).toHaveBeenCalledTimes(trends)
+      expect(mocks.getDashboardModels).toHaveBeenCalledTimes(rankings)
+      expect(mocks.getAccountUsageSummary).toHaveBeenCalledTimes(summaries)
+      expect(mocks.getDashboardStats).toHaveBeenCalledTimes(1)
+    }
+    chart().vm.$emit('update:startDate', next.startDate)
+    chart().vm.$emit('update:endDate', next.endDate)
+    chart().vm.$emit('dateRangeChange')
+    await flushPromises()
+    expectRequests(2, 2, 2)
+    expect(chart().props()).toMatchObject({
+      ...next, displayStartDate: old.startDate, displayEndDate: old.endDate,
+      trend: oldTrend, snapshotLoaded: true, error: true, loading: false
+    })
+    const staleModels = { ...old, models: oldModels, snapshotLoaded: true, error: true, loading: false }
+    const staleAccount = { ...old, summary: oldSummary, loading: false }
+    expect(models().props()).toMatchObject(staleModels)
+    expect(account().props()).toMatchObject(staleAccount)
+    expect(wrapper.text()).toContain('dashboard.console.refreshFailed')
+
+    chart().vm.$emit('retry')
+    await flushPromises()
+    expectRequests(3, 2, 2)
+    expect(mocks.getDashboardTrend).toHaveBeenLastCalledWith(expect.objectContaining(query))
+    expect(chart().props()).toMatchObject({
+      displayStartDate: next.startDate, displayEndDate: next.endDate,
+      trend: nextTrend, error: false, loading: false
+    })
+    expect(models().props()).toMatchObject(staleModels)
+    expect(account().props()).toMatchObject(staleAccount)
+
+    models().vm.$emit('retry')
+    await flushPromises()
+    expectRequests(3, 3, 2)
+    expect(mocks.getDashboardModels).toHaveBeenLastCalledWith(expect.objectContaining(query))
+    expect(models().props()).toMatchObject({ ...next, models: nextModels, error: false, loading: false })
+    expect(account().props()).toMatchObject(staleAccount)
+
+    await wrapper.get('[role="status"] button').trigger('click')
+    await flushPromises()
+    expectRequests(3, 3, 3)
+    expect(mocks.getAccountUsageSummary).toHaveBeenLastCalledWith(expect.objectContaining(query))
+    expect(account().props()).toMatchObject({ ...next, summary: nextSummary, loading: false })
+    expect(wrapper.text()).not.toContain('dashboard.console.refreshFailed')
     wrapper.unmount()
   })
 

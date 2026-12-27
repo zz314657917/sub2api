@@ -4,9 +4,22 @@
       <h3 class="text-sm font-semibold">{{ t('dashboard.console.modelDetails') }}</h3>
       <small v-if="startDate && endDate">{{ startDate }} — {{ endDate }}</small>
     </header>
-    <div v-if="loading" role="status"><LoadingSpinner size="sm" /></div>
-    <div v-else-if="error" role="alert" class="text-xs">{{ t('dashboard.console.loadError') }} <button class="dashboard-inline-link" type="button" @click="$emit('retry')">{{ t('dashboard.console.retry') }}</button></div>
-    <div v-else class="model-table-scroll" tabindex="0" role="region" :aria-label="t('dashboard.console.modelDetails')">
+    <div v-if="!snapshotLoaded && loading" role="status">
+      <LoadingSpinner size="sm" />
+    </div>
+    <div v-else-if="!snapshotLoaded && error" role="alert" class="text-xs">
+      {{ t('dashboard.console.loadError') }}
+      <button class="dashboard-inline-link" type="button" @click="$emit('retry')">
+        {{ t('dashboard.console.retry') }}
+      </button>
+    </div>
+    <p v-else-if="snapshotLoaded && (loading || error)" class="dashboard-panel-subtitle" role="status">
+      {{ t(error ? 'dashboard.console.refreshFailed' : 'dashboard.console.refreshing') }}
+      <button v-if="error" class="dashboard-inline-link" type="button" @click="$emit('retry')">
+        {{ t('dashboard.console.retry') }}
+      </button>
+    </p>
+    <div v-if="models.length" class="model-table-scroll" tabindex="0" role="region" :aria-label="t('dashboard.console.modelDetails')">
       <table>
         <thead><tr><th>{{ t('dashboard.console.model') }}</th><th>{{ t('dashboard.console.share') }}</th><th>Token</th><th>{{ t('dashboard.console.actualSpend') }}</th></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.model">
@@ -26,7 +39,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { displayModelLabel } from '@/utils/modelDisplay'
 import { formatCreditAmount } from '@/utils/credits'
 import type { ModelStat } from '@/types'
-const props = defineProps<{ models: ModelStat[]; loading: boolean; error: boolean; startDate?: string; endDate?: string }>()
+const props = defineProps<{ models: ModelStat[]; loading: boolean; error: boolean; startDate?: string; endDate?: string; snapshotLoaded?: boolean }>()
 defineEmits<{ retry: [] }>()
 const { t, locale } = useI18n()
 const short = computed(() => new Intl.NumberFormat(locale.value, { notation: 'compact', maximumFractionDigits: 1 }))

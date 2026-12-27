@@ -28,6 +28,27 @@ describe('model spending ranking', () => {
     expect(wrapper.get('tbody td:last-child').text()).toBe('✪ 0.00')
     wrapper.unmount()
   })
+  it('keeps the snapshot rows and dates during refresh and failure, then hides an empty success', async () => {
+    const wrapper = render([model('previous', 4, 3)])
+    await wrapper.setProps({
+      snapshotLoaded: true, loading: true, startDate: '2026-10-24', endDate: '2026-10-30'
+    })
+    const expectSnapshot = () => {
+      expect(wrapper.get('header').text()).toContain('2026-10-24')
+      expect(wrapper.get('header').text()).toContain('2026-10-30')
+      expect(wrapper.get('tbody th').attributes('title')).toBe('previous')
+      expect(wrapper.get('tbody td:last-child').text()).toBe('✪ 3.00')
+    }
+    expectSnapshot()
+    await wrapper.setProps({ loading: false, error: true })
+    expectSnapshot()
+    expect(wrapper.get('[role="status"]').text()).toContain('dashboard.console.refreshFailed')
+    await wrapper.get('[role="status"] button').trigger('click')
+    expect(wrapper.emitted('retry')).toHaveLength(1)
+    await wrapper.setProps({ error: false, models: [], snapshotLoaded: true })
+    expect(wrapper.find('section').exists()).toBe(false)
+    wrapper.unmount()
+  })
   it('takes no space on empty success but retains independent loading and retry states', async () => {
     const wrapper = render([])
     expect(wrapper.find('section').exists()).toBe(false)

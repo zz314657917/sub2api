@@ -3,7 +3,7 @@
     <div class="dashboard-panel-header">
       <div>
         <h2 class="dashboard-panel-title">{{ chartTitle }}</h2>
-        <p v-if="!loading && !error" class="dashboard-panel-subtitle">
+        <p v-if="hasSnapshot || (!loading && !error)" class="dashboard-panel-subtitle">
           {{ t('dashboard.console.intervalActual') }} <strong>{{ formatCost(totals.actual) }}</strong>
           · {{ t('dashboard.standard') }} {{ formatCost(totals.standard) }}
         </p>
@@ -37,16 +37,21 @@
         </div>
       </div>
     </div>
-    <div v-if="loading" class="trend-state" role="status">
+    <div v-if="!hasSnapshot && loading" class="trend-state" role="status">
       <LoadingSpinner size="md" />
     </div>
-    <div v-else-if="error" class="trend-state" role="alert">
+    <div v-else-if="!hasSnapshot && error" class="trend-state" role="alert">
       <p>{{ t('dashboard.console.loadError') }}</p>
       <button type="button" class="btn btn-secondary" @click="emit('retry')">
         {{ t('dashboard.console.retry') }}
       </button>
     </div>
-    <template v-else>
+    <p v-if="hasSnapshot && (loading || error)" class="dashboard-panel-subtitle" role="status">
+      {{ t(error ? 'dashboard.console.refreshFailed' : 'dashboard.console.refreshing') }}
+      <span>{{ shownStart }} — {{ shownEnd }}</span>
+      <button v-if="error" type="button" class="dashboard-inline-link" @click="emit('retry')">{{ t('dashboard.console.retry') }}</button>
+    </p>
+    <template v-if="hasSnapshot || (!loading && !error)">
       <div class="dashboard-cost-layout">
         <div class="flex min-w-0 flex-col">
           <div v-if="!hasRequests" class="trend-state" role="status">
@@ -86,7 +91,7 @@
       </div>
     </template>
     <slot name="model-details" />
-    <div v-if="!loading && !error" class="dashboard-token-analysis">
+    <div v-if="hasSnapshot || (!loading && !error)" class="dashboard-token-analysis">
       <div class="dashboard-panel-header">
         <h3 class="dashboard-panel-title">{{ t('dashboard.console.tokenAnalysis') }}</h3>
         <span class="dashboard-panel-subtitle">{{ t('dashboard.console.tokenDescription') }}</span>
@@ -131,6 +136,9 @@ const props = defineProps<{
   endDate: string
   granularity: string
   trend: TrendDataPoint[]
+  displayStartDate?: string
+  displayEndDate?: string
+  snapshotLoaded?: boolean
 }>()
 const emit = defineEmits<{
   'update:startDate': [value: string]
@@ -145,8 +153,11 @@ const metric = ref<(typeof modes)[number]>('spend')
 const chartTitle = computed(() => t(metric.value === 'spend' ? 'dashboard.overview.dailyCostTrend' : 'dashboard.console.tokenTimeTrend'))
 const presets = [7, 30, 90] as const
 const activeDays = computed(() => calendarDayCount(props.startDate, props.endDate))
+const shownStart = computed(() => props.displayStartDate || props.startDate)
+const shownEnd = computed(() => props.displayEndDate || props.endDate)
+const hasSnapshot = computed(() => props.snapshotLoaded ?? (props.trend.length > 0))
 const detailsRoute = computed(() => ({
-  path: '/usage', query: { start_date: props.startDate, end_date: props.endDate }
+  path: '/usage', query: { start_date: shownStart.value, end_date: shownEnd.value }
 }))
 function applyRange(days: (typeof presets)[number]) {
   const range = calendarRange(days)

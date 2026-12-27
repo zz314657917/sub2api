@@ -43,6 +43,8 @@ export default {
       noModels: '此范围内暂无模型用量。',
       loadError: '暂时无法加载这些数据。',
       accountLoadError: '暂时无法加载共享账户用量。',
+      refreshing: '正在更新…',
+      refreshFailed: '更新失败，仍显示上次成功的数据。',
       retry: '重新加载',
       firstUseTitle: '从第一次请求开始',
       firstUseDescription: '配置 API 密钥后，即可在这里查看用量与消耗。',

@@ -85,6 +85,39 @@ describe('UserDashboardCharts', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'Bar' }).exists()).toBe(false)
   })
+  it('keeps the plotted snapshot, visible dates and usage link together until retry succeeds', async () => {
+    const wrapper = render([point({ date: '2026-10-27', actual_cost: 3 })])
+    const next = { startDate: '2026-11-01', endDate: '2026-11-30' }
+    await wrapper.setProps({
+      ...next, snapshotLoaded: true, loading: true,
+      displayStartDate: props.startDate, displayEndDate: props.endDate
+    })
+    const expectPreviousSnapshot = () => {
+      const status = wrapper.get('[role="status"]').text()
+      expect(status).toContain(props.startDate)
+      expect(status).toContain(props.endDate)
+      expect(wrapper.getComponent({ name: 'Bar' }).props('data').datasets[0].data).toEqual([3])
+      expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({
+        path: '/usage', query: { start_date: props.startDate, end_date: props.endDate }
+      })
+    }
+    expectPreviousSnapshot()
+    await wrapper.setProps({ loading: false, error: true })
+    expectPreviousSnapshot()
+    expect(wrapper.get('[role="status"]').text()).toContain('dashboard.console.refreshFailed')
+    await wrapper.get('[role="status"] button').trigger('click')
+    expect(wrapper.emitted('retry')).toHaveLength(1)
+    expect(wrapper.emitted('dateRangeChange')).toBeUndefined()
+    await wrapper.setProps({
+      error: false, displayStartDate: next.startDate, displayEndDate: next.endDate,
+      trend: [point({ date: '2026-11-12', actual_cost: 8 })]
+    })
+    expect(wrapper.getComponent({ name: 'Bar' }).props('data').datasets[0].data).toEqual([8])
+    expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({
+      path: '/usage', query: { start_date: next.startDate, end_date: next.endDate }
+    })
+    expect(wrapper.text()).not.toContain('dashboard.console.refreshFailed')
+  })
   it('emits the same inclusive 30-day range from the empty action and preset', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 9, 30, 23, 30))

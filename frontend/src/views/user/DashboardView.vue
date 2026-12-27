@@ -2,18 +2,22 @@
   <AppLayout>
     <div class="user-dashboard-page" :class="{ 'dashboard-monitor-entry': openChannelStatus }">
       <div class="dashboard-main-column">
-      <div v-if="loading" class="dashboard-loading-state">
+      <div v-if="!stats && loading" class="dashboard-loading-state" role="status">
         <LoadingSpinner />
       </div>
-      <div v-else-if="statsError" class="dashboard-panel dashboard-chart-state" role="alert">
+      <div v-else-if="!stats && statsError" class="dashboard-panel dashboard-chart-state" role="alert">
         <p>{{ t('dashboard.console.loadError') }}</p>
         <button type="button" class="btn btn-secondary" @click="loadStats">
           {{ t('dashboard.console.retry') }}
         </button>
       </div>
-      <UserDashboardStats v-else-if="stats" :stats="stats" :balance="user?.balance" />
+      <UserDashboardStats v-if="stats" :stats="stats" :balance="user?.balance" />
+      <p v-if="stats && (loading || statsError)" class="dashboard-panel-subtitle" role="status">
+        {{ t(statsError ? 'dashboard.console.refreshFailed' : 'dashboard.console.refreshing') }}
+        <button v-if="statsError" type="button" class="dashboard-inline-link" @click="loadStats">{{ t('dashboard.console.retry') }}</button>
+      </p>
       <UserDashboardVip v-if="!openChannelStatus" :key="user?.id" class="my-5" />
-      <div v-if="!loading && !statsError && stats" class="dashboard-report-body">
+      <div class="dashboard-report-body">
         <UserDashboardCharts
           v-model:startDate="startDate"
           v-model:endDate="endDate"
@@ -21,39 +25,47 @@
           :loading="loadingCharts"
           :trend="trendData"
           :error="chartsError"
-          :first-use="stats.total_requests === 0"
+          :display-start-date="trendRange.startDate"
+          :display-end-date="trendRange.endDate"
+          :snapshot-loaded="trendLoaded"
+          :first-use="stats?.total_requests === 0"
           @dateRangeChange="loadRangeData"
           @retry="loadCharts"
         >
           <template #model-details>
             <UserDashboardModels
               :models="modelData"
-              :start-date="startDate"
-              :end-date="endDate"
+              :start-date="modelsLoaded ? modelRange.startDate : startDate"
+              :end-date="modelsLoaded ? modelRange.endDate : endDate"
               :loading="loadingModels"
               :error="modelsError"
+              :snapshot-loaded="modelsLoaded"
               @retry="loadModels"
             />
           </template>
         </UserDashboardCharts>
-        <div v-if="stats.total_requests > 0" class="dashboard-panel min-w-0">
+        <div v-if="stats && stats.total_requests > 0" class="dashboard-panel min-w-0">
           <UserDashboardActivity />
         </div>
-        <section aria-labelledby="dashboard-detailed-stats">
+        <section v-if="stats || accountShareEnabled" aria-labelledby="dashboard-detailed-stats">
           <h2 id="dashboard-detailed-stats" class="dashboard-panel-title">{{ t('dashboard.console.detailedStats') }}</h2>
           <div class="dashboard-details-body">
-            <UserDashboardPerformanceStats :stats="stats" />
-            <UserDashboardPlatformBreakdown :stats="stats" />
-            <div v-if="accountShareEnabled && accountUsageError" class="dashboard-panel dashboard-chart-state" role="alert">
+            <UserDashboardPerformanceStats v-if="stats" :stats="stats" />
+            <UserDashboardPlatformBreakdown v-if="stats" :stats="stats" />
+            <div v-if="accountShareEnabled && accountUsageError && !accountLoaded" class="dashboard-panel dashboard-chart-state" role="alert">
               <p>{{ t('dashboard.console.accountLoadError') }}</p>
               <button type="button" class="btn btn-secondary" @click="loadAccountUsage">{{ t('dashboard.console.retry') }}</button>
             </div>
+            <p v-if="accountShareEnabled && accountLoaded && (loadingAccountUsage || accountUsageError)" class="dashboard-panel-subtitle" role="status">
+              {{ t(accountUsageError ? 'dashboard.console.refreshFailed' : 'dashboard.console.refreshing') }}
+              <button v-if="accountUsageError" type="button" class="dashboard-inline-link" @click="loadAccountUsage">{{ t('dashboard.console.retry') }}</button>
+            </p>
             <UserDashboardAccountUsage
-              v-else-if="accountShareEnabled"
+              v-if="accountShareEnabled && (accountLoaded || !accountUsageError)"
               :summary="accountUsageSummary"
-              :loading="loadingAccountUsage"
-              :start-date="startDate"
-              :end-date="endDate"
+              :loading="loadingAccountUsage && !accountLoaded"
+              :start-date="accountLoaded ? accountRange.startDate : startDate"
+              :end-date="accountLoaded ? accountRange.endDate : endDate"
             />
           </div>
         </section>
@@ -125,6 +137,11 @@ const user = computed(() => authStore.user)
 const accountShareEnabled = computed(
   () => appStore.cachedPublicSettings?.account_share_enabled === true
 )
+const initialRange = calendarRange(7)
+const startDate = ref(initialRange.startDate)
+const endDate = ref(initialRange.endDate)
+const granularity = ref('day')
+const userTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
 
 const stats = ref<UserStatsType | null>(null)
 const loading = ref(false)
@@ -137,40 +154,57 @@ const modelsError = ref(false)
 const accountUsageError = ref(false)
 const modelData = ref<ModelStat[]>([])
 const trendData = ref<TrendDataPoint[]>([])
+const trendRange = ref({ startDate: startDate.value, endDate: endDate.value })
+const trendLoaded = ref(false)
+const modelRange = ref({ startDate: startDate.value, endDate: endDate.value })
+const modelsLoaded = ref(false)
+const accountRange = ref({ startDate: startDate.value, endDate: endDate.value })
+const accountLoaded = ref(false)
 const accountUsageSummary = ref<UserAccountUsageSummary | null>(null)
+let statsGeneration = 0
+let mounted = true
+const inFlight = new Map<string, Promise<unknown>>()
+const snapshotKey = (kind: string, start: string, end: string, timezone: string | undefined) =>
+  `${kind}:${start}:${end}:${timezone ?? ''}`
+const dedupe = <T>(key: string, run: () => Promise<T>): Promise<T> => {
+  const existing = inFlight.get(key) as Promise<T> | undefined
+  if (existing) return existing
+  const request = run().finally(() => { if (inFlight.get(key) === request) inFlight.delete(key) })
+  inFlight.set(key, request)
+  return request
+}
 const apiKeyOnboardingDismissed = ref(false)
 const quickSetupOpen = ref(false)
 const welfareTrial = ref<WelfareNewUserTrial | null>(null)
 
-const initialRange = calendarRange(7)
-const startDate = ref(initialRange.startDate)
-const endDate = ref(initialRange.endDate)
-const granularity = ref('day')
-const userTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
 // Separate generations prevent old responses (including errors/finalizers) replacing a new range.
 let chartGeneration = 0
 let modelGeneration = 0
 let accountGeneration = 0
 onBeforeUnmount(() => {
+  mounted = false
+  statsGeneration++
   chartGeneration++
   modelGeneration++
   accountGeneration++
 })
 
 const loadStats = async () => {
+  if (loading.value) return
+  const generation = ++statsGeneration
   loading.value = true
   statsError.value = false
+  void authStore.refreshUser().catch(error => console.error('Failed to refresh dashboard user:', error))
   try {
-    await authStore.refreshUser()
-    if (!apiKeyOnboardingDismissed.value) {
-      apiKeyOnboardingDismissed.value = readApiKeyOnboardingSkip()
-    }
-    stats.value = await usageAPI.getDashboardStats()
+    const next = await dedupe('stats', () => usageAPI.getDashboardStats())
+    if (generation !== statsGeneration || !mounted) return
+    stats.value = next as UserStatsType
+    if (!apiKeyOnboardingDismissed.value) apiKeyOnboardingDismissed.value = readApiKeyOnboardingSkip()
   } catch (error) {
-    statsError.value = true
+    if (generation === statsGeneration && mounted) statsError.value = true
     console.error('Failed to load dashboard stats:', error)
   } finally {
-    loading.value = false
+    if (generation === statsGeneration && mounted) loading.value = false
   }
 }
 
@@ -178,21 +212,28 @@ const loadCharts = async () => {
   const generation = ++chartGeneration
   loadingCharts.value = true
   chartsError.value = false
-  trendData.value = []
+  const start = startDate.value
+  const end = endDate.value
+  const interval = granularity.value
   try {
-    const trend = await usageAPI.getDashboardTrend({
+    const timezone = userTimezone()
+    const trend = await dedupe(snapshotKey(`trend:${interval}`, start, end, timezone), () => usageAPI.getDashboardTrend({
       include_model_spend: 1,
-      start_date: startDate.value,
-      end_date: endDate.value,
-      granularity: granularity.value as 'day' | 'hour',
-      timezone: userTimezone()
-    })
-    if (generation === chartGeneration) trendData.value = trend.trend || []
+      start_date: start,
+      end_date: end,
+      granularity: interval as 'day' | 'hour',
+      timezone
+    })) as { trend?: TrendDataPoint[] }
+    if (generation === chartGeneration && mounted) {
+      trendData.value = trend.trend || []
+      trendRange.value = { startDate: start, endDate: end }
+      trendLoaded.value = true
+    }
   } catch (error) {
-    if (generation === chartGeneration) chartsError.value = true
+    if (generation === chartGeneration && mounted) chartsError.value = true
     console.error('Failed to load charts:', error)
   } finally {
-    if (generation === chartGeneration) loadingCharts.value = false
+    if (generation === chartGeneration && mounted) loadingCharts.value = false
   }
 }
 
@@ -200,45 +241,60 @@ const loadModels = async () => {
   const generation = ++modelGeneration
   loadingModels.value = true
   modelsError.value = false
-  modelData.value = []
+  const start = startDate.value
+  const end = endDate.value
   try {
-    const response = await usageAPI.getDashboardModels({
-      start_date: startDate.value,
-      end_date: endDate.value,
-      timezone: userTimezone()
-    })
-    if (generation === modelGeneration) modelData.value = response.models || []
+    const timezone = userTimezone()
+    const response = await dedupe(snapshotKey('models', start, end, timezone), () => usageAPI.getDashboardModels({
+      start_date: start,
+      end_date: end,
+      timezone
+    })) as { models?: ModelStat[] }
+    if (generation === modelGeneration && mounted) {
+      modelData.value = response.models || []
+      modelRange.value = { startDate: start, endDate: end }
+      modelsLoaded.value = true
+    }
   } catch (error) {
-    if (generation === modelGeneration) modelsError.value = true
+    if (generation === modelGeneration && mounted) modelsError.value = true
     console.error('Failed to load dashboard models:', error)
   } finally {
-    if (generation === modelGeneration) loadingModels.value = false
+    if (generation === modelGeneration && mounted) loadingModels.value = false
   }
 }
 
 const loadAccountUsage = async () => {
   const generation = ++accountGeneration
-  accountUsageSummary.value = null
   accountUsageError.value = false
   if (!accountShareEnabled.value) {
+    for (const key of inFlight.keys()) if (key.startsWith('account:')) inFlight.delete(key)
+    accountUsageSummary.value = null
+    accountLoaded.value = false
     loadingAccountUsage.value = false
     return
   }
   loadingAccountUsage.value = true
+  const start = startDate.value
+  const end = endDate.value
   try {
-    const summary = await userAPI.getAccountUsageSummary({
-      start_date: startDate.value,
-      end_date: endDate.value,
-      timezone: userTimezone()
-    })
-    if (generation === accountGeneration) accountUsageSummary.value = summary
+    const timezone = userTimezone()
+    const summary = await dedupe(snapshotKey('account', start, end, timezone), () => userAPI.getAccountUsageSummary({
+      start_date: start,
+      end_date: end,
+      timezone
+    })) as UserAccountUsageSummary | null
+    if (generation === accountGeneration && mounted && accountShareEnabled.value) {
+      accountUsageSummary.value = summary
+      accountRange.value = { startDate: start, endDate: end }
+      accountLoaded.value = true
+    }
   } catch (error) {
-    if (generation === accountGeneration) {
+    if (generation === accountGeneration && mounted && accountShareEnabled.value) {
       console.error('Failed to load account usage summary:', error)
       accountUsageError.value = true
     }
   } finally {
-    if (generation === accountGeneration) loadingAccountUsage.value = false
+    if (generation === accountGeneration && mounted) loadingAccountUsage.value = false
   }
 }
 
@@ -279,7 +335,7 @@ const showApiKeyOnboarding = computed(() => {
   return Boolean(
     user.value?.role !== 'admin' &&
       (quickSetupOpen.value ||
-        (!props.openChannelStatus && stats.value && stats.value.total_requests === 0 && !apiKeyOnboardingDismissed.value))
+        (user.value?.id && !props.openChannelStatus && stats.value?.total_requests === 0 && !apiKeyOnboardingDismissed.value))
   )
 })
 
@@ -377,8 +433,9 @@ const openApiKeyTutorial = async () => {
   await router.push('/tutorial/getting-started')
 }
 
-onMounted(() => {
+watch(apiKeyOnboardingStorageKey, () => {
   apiKeyOnboardingDismissed.value = readApiKeyOnboardingSkip()
-  refreshAll()
-})
+}, { immediate: true, flush: 'sync' })
+
+onMounted(refreshAll)
 </script>
