@@ -45,8 +45,9 @@ apiClient.interceptors.request.use(
       config.headers['Accept-Language'] = getLocale()
     }
 
-    // Attach timezone for all GET requests (backend may use it for default date ranges)
-    if (config.method === 'get') {
+    // Attach timezone for GET requests whose date ranges are browser-local by default.
+    // Annual reports use the server's fixed rollup timezone and must stay year-only.
+    if (config.method === 'get' && config.url !== '/usage/annual-report') {
       if (!config.params) {
         config.params = {}
       }

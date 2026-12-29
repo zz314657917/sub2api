@@ -11,6 +11,7 @@ export default {
     myAccounts: '我的共享账号',
     usage: '使用记录',
     usageAndSubscriptions: '使用与订阅',
+    annualReport: '年度报告',
     leaderboard: '排行榜',
     welfare: '福利中心',
     claimQuota: '领额度',

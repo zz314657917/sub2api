@@ -240,6 +240,62 @@ func appendUsageLogModelQueryFilter(query string, args []any, model, source stri
 	return query, args
 }
 
+func (r *usageLogRepository) GetUserAnnualUsageDailyStats(ctx context.Context, userID int64, startDate, endDate time.Time) ([]service.UserAnnualUsageDailyStat, time.Time, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT usage_date, requests, tokens, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, actual_cost::float8, night_requests
+		FROM user_usage_daily_stats
+		WHERE user_id = $1 AND usage_date >= $2::date AND usage_date < $3::date
+		ORDER BY usage_date`, userID, startDate.Format("2006-01-02"), endDate.Format("2006-01-02"))
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer rows.Close()
+	stats := make([]service.UserAnnualUsageDailyStat, 0)
+	var earliest time.Time
+	for rows.Next() {
+		var item service.UserAnnualUsageDailyStat
+		if err := rows.Scan(&item.Date, &item.Requests, &item.Tokens, &item.InputTokens, &item.OutputTokens, &item.CacheCreationTokens, &item.CacheReadTokens, &item.ActualCost, &item.NightRequests); err != nil {
+			return nil, time.Time{}, err
+		}
+		if earliest.IsZero() {
+			earliest = item.Date
+		}
+		stats = append(stats, item)
+	}
+	return stats, earliest, rows.Err()
+}
+
+func (r *usageLogRepository) GetUserAnnualUsageHighlights(ctx context.Context, userID int64, yearStart, yearEndExclusive, generatedAt time.Time) ([]service.UserAnnualReportModelStat, time.Time, error) {
+	// Do not fall back to model: historical rows can store an upstream/billing
+	// model there. The latest call still comes from the full set of groups.
+	// Trim the Unicode White_Space set (as in strings.TrimSpace) before grouping.
+	const query = `
+		WITH by_model AS (
+			SELECT NULLIF(BTRIM(requested_model, E' \t\n\r\f\013\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000'), '') COLLATE "C" AS requested_name,
+			       COUNT(*) AS requests, MAX(created_at) AS last_call_at
+			FROM usage_logs
+			WHERE user_id = $1 AND created_at >= $2 AND created_at < $3 AND created_at <= $4
+			GROUP BY 1
+		), top_models AS (
+			SELECT requested_name, requests FROM by_model WHERE requested_name IS NOT NULL
+			ORDER BY requests DESC, requested_name ASC LIMIT 5
+		)
+		SELECT (SELECT COALESCE(json_agg(json_build_object('model', requested_name, 'requests', requests)
+		                        ORDER BY requests DESC, requested_name ASC), '[]'::json) FROM top_models),
+		       MAX(last_call_at)
+		FROM by_model`
+	var encoded []byte
+	var lastCall sql.NullTime
+	if err := scanSingleRow(ctx, r.db, query, []any{userID, yearStart, yearEndExclusive, generatedAt.Truncate(time.Microsecond)}, &encoded, &lastCall); err != nil {
+		return nil, time.Time{}, err
+	}
+	var topModels []service.UserAnnualReportModelStat
+	if err := json.Unmarshal(encoded, &topModels); err != nil {
+		return nil, time.Time{}, fmt.Errorf("decode annual usage top models: %w", err)
+	}
+	return topModels, lastCall.Time, nil
+}
+
 type usageLogRepository struct {
 	client             *dbent.Client
 	sql                sqlExecutor

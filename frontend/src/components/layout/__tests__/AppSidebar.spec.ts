@@ -425,4 +425,9 @@ describe('AppSidebar self navigation groups', () => {
     expect(componentSource).toContain('appStore.cachedPublicSettings?.leaderboard_min_account_age_days')
     expect(componentSource).toContain("path: '/leaderboard', label: t('nav.leaderboard'), icon: TrophyIcon, hideInSimpleMode: true, featureFlag: flagLeaderboard")
   })
+
+  it('keeps the annual report visible in simple mode', () => {
+    const annualReportLine = componentSource.split('\n').find((line) => line.includes("path: '/annual-report'")) ?? ''
+    expect(annualReportLine).not.toContain('hideInSimpleMode')
+  })
 })

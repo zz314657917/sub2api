@@ -5,15 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	apptimezone "github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
+	"golang.org/x/text/unicode/norm"
 )
 
 var (
@@ -21,6 +24,7 @@ var (
 )
 
 const leaderboardStatsCacheTTL = time.Hour
+const annualReportHighlightsTimeout = 3 * time.Second
 
 // leaderboardFullRankingLimit asks the repository for every ranked user so a
 // single cached ranking can serve all callers.
@@ -97,6 +101,88 @@ type leaderboardRecentTrendRepository interface {
 
 type leaderboardDailyChampionsRepository interface {
 	GetLeaderboardDailyChampions(ctx context.Context, startTime, endTime time.Time) ([]usagestats.UserLeaderboardDailyChampion, error)
+}
+
+type userAnnualUsageRepository interface {
+	GetUserAnnualUsageDailyStats(ctx context.Context, userID int64, startDate, endDateExclusive time.Time) ([]UserAnnualUsageDailyStat, time.Time, error)
+}
+
+// Retained request details are optional and independent of the daily rollups.
+type userAnnualUsageHighlightsRepository interface {
+	GetUserAnnualUsageHighlights(ctx context.Context, userID int64, yearStart, yearEndExclusive, generatedAt time.Time) (topModels []UserAnnualReportModelStat, lastCall time.Time, err error)
+}
+
+type UserAnnualUsageDailyStat struct {
+	Date                time.Time
+	Requests            int64
+	Tokens              int64
+	InputTokens         int64
+	OutputTokens        int64
+	CacheCreationTokens int64
+	CacheReadTokens     int64
+	ActualCost          float64
+	NightRequests       int64
+}
+
+type UserAnnualReportModelStat struct {
+	Model    string `json:"model"`
+	Requests int64  `json:"requests"`
+}
+
+type UserAnnualReport struct {
+	Year                  int                          `json:"year"`
+	Timezone              string                       `json:"timezone"`
+	GeneratedAt           string                       `json:"generated_at"`
+	MaskedUsername        *string                      `json:"masked_username"`
+	DaysSinceRegistration *int                         `json:"days_since_registration"`
+	FavoriteModel         *string                      `json:"favorite_model"`
+	TopModels             []UserAnnualReportModelStat  `json:"top_models"`
+	LastCallAt            *string                      `json:"last_call_at"`
+	Coverage              UserAnnualReportCoverage     `json:"coverage"`
+	Summary               UserAnnualReportSummary      `json:"summary"`
+	Monthly               []UserAnnualReportMonth      `json:"monthly_trend"`
+	DailyUsage            []UserAnnualReportDailyUsage `json:"daily_usage"`
+	PeakDays              []UserAnnualReportPeakDay    `json:"peak_days"`
+}
+
+type UserAnnualReportDailyUsage struct {
+	Date     string `json:"date"`
+	Requests int64  `json:"requests"`
+	Tokens   int64  `json:"tokens"`
+}
+
+type UserAnnualReportCoverage struct {
+	StartDate        string `json:"start_date"`
+	EndDateExclusive string `json:"end_date_exclusive"`
+	Complete         bool   `json:"complete"`
+	Status           string `json:"status"`
+}
+
+type UserAnnualReportSummary struct {
+	Requests            int64   `json:"requests"`
+	Tokens              int64   `json:"tokens"`
+	InputTokens         int64   `json:"input_tokens"`
+	OutputTokens        int64   `json:"output_tokens"`
+	CacheCreationTokens int64   `json:"cache_creation_tokens"`
+	CacheReadTokens     int64   `json:"cache_read_tokens"`
+	ActualCost          float64 `json:"actual_cost"`
+	ActiveDays          int     `json:"active_days"`
+	NightRequests       int64   `json:"night_requests"`
+}
+
+type UserAnnualReportMonth struct {
+	Month      string  `json:"month"`
+	Available  bool    `json:"available"`
+	Requests   int64   `json:"requests"`
+	Tokens     int64   `json:"tokens"`
+	ActualCost float64 `json:"actual_cost"`
+}
+
+type UserAnnualReportPeakDay struct {
+	Date       string  `json:"date"`
+	Requests   int64   `json:"requests"`
+	Tokens     int64   `json:"tokens"`
+	ActualCost float64 `json:"actual_cost"`
 }
 
 type leaderboardBadgeCacheEntry struct {
@@ -1046,6 +1132,165 @@ func (s *UsageService) GetAPIKeyModelStats(ctx context.Context, apiKeyID int64, 
 		return nil, fmt.Errorf("get api key model stats: %w", err)
 	}
 	return stats, nil
+}
+
+// GetUserAnnualReport aggregates the current user's daily usage rollups for 2026.
+func (s *UsageService) GetUserAnnualReport(ctx context.Context, userID int64, year int, siteTZ string, generatedAt time.Time) (*UserAnnualReport, error) {
+	loc, err := time.LoadLocation(siteTZ)
+	if err != nil {
+		return nil, fmt.Errorf("load annual usage rollup timezone: %w", err)
+	}
+	now := generatedAt.In(loc)
+	yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, loc)
+	yearEnd := yearStart.AddDate(1, 0, 0)
+	monthly := make([]UserAnnualReportMonth, 12)
+	for i := range monthly {
+		monthly[i].Month = fmt.Sprintf("%04d-%02d", year, i+1)
+	}
+	report := &UserAnnualReport{
+		Year: year, Timezone: siteTZ, GeneratedAt: generatedAt.UTC().Format(time.RFC3339),
+		Monthly: monthly, PeakDays: []UserAnnualReportPeakDay{}, TopModels: []UserAnnualReportModelStat{},
+		DailyUsage: []UserAnnualReportDailyUsage{},
+		Coverage:   UserAnnualReportCoverage{Status: "partial"},
+	}
+	if s.userRepo != nil {
+		if user, err := s.userRepo.GetByID(ctx, userID); err == nil && user != nil {
+			report.MaskedUsername = annualReportMaskedUsername(user.Username)
+			cutoff := now
+			if !now.Before(yearEnd) {
+				cutoff = yearEnd.Add(-time.Nanosecond)
+			}
+			report.DaysSinceRegistration = annualReportRegistrationDays(user.CreatedAt, cutoff, loc)
+		}
+	}
+	if now.Before(yearStart) {
+		return report, nil
+	}
+	repo, ok := s.usageRepo.(userAnnualUsageRepository)
+	if !ok {
+		return nil, fmt.Errorf("annual usage rollup repository is not available")
+	}
+	// The current site's calendar day is available to the rollup query, but
+	// request details must also be no later than this exact generation time.
+	rollupEnd := yearEnd
+	if now.Before(yearEnd) {
+		rollupEnd = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1)
+	}
+	rows, earliest, err := repo.GetUserAnnualUsageDailyStats(ctx, userID, yearStart, rollupEnd)
+	if err != nil {
+		return nil, fmt.Errorf("get user annual usage: %w", err)
+	}
+	if details, ok := s.usageRepo.(userAnnualUsageHighlightsRepository); ok {
+		detailCtx, cancel := context.WithTimeout(ctx, annualReportHighlightsTimeout)
+		topModels, lastCall, err := details.GetUserAnnualUsageHighlights(detailCtx, userID, yearStart, yearEnd, now)
+		cancel()
+		if err == nil {
+			if len(topModels) > 0 {
+				report.TopModels = topModels
+				favorite := topModels[0].Model
+				report.FavoriteModel = &favorite
+			}
+			if !lastCall.Before(yearStart) && lastCall.Before(yearEnd) && !lastCall.After(now) {
+				formatted := lastCall.In(loc).Format(time.RFC3339)
+				report.LastCallAt = &formatted
+			}
+		}
+	}
+	byDate := make([]UserAnnualReportPeakDay, 0, len(rows))
+	for _, row := range rows {
+		// The rollup date is already a site-local civil date, not an instant to convert.
+		date := row.Date.Format(time.DateOnly)
+		report.DailyUsage = append(report.DailyUsage, UserAnnualReportDailyUsage{Date: date, Requests: row.Requests, Tokens: row.Tokens})
+		m := &report.Monthly[row.Date.Month()-1]
+		m.Available = true
+		m.Requests += row.Requests
+		m.Tokens += row.Tokens
+		m.ActualCost += row.ActualCost
+		report.Summary.Requests += row.Requests
+		report.Summary.Tokens += row.Tokens
+		report.Summary.InputTokens += row.InputTokens
+		report.Summary.OutputTokens += row.OutputTokens
+		report.Summary.CacheCreationTokens += row.CacheCreationTokens
+		report.Summary.CacheReadTokens += row.CacheReadTokens
+		report.Summary.ActualCost += row.ActualCost
+		report.Summary.NightRequests += row.NightRequests
+		if row.Requests > 0 || row.Tokens > 0 {
+			report.Summary.ActiveDays++
+		}
+		if row.Requests > 0 || row.Tokens > 0 {
+			byDate = append(byDate, UserAnnualReportPeakDay{Date: date, Requests: row.Requests, Tokens: row.Tokens, ActualCost: row.ActualCost})
+		}
+	}
+	sort.Slice(byDate, func(i, j int) bool {
+		if byDate[i].Tokens != byDate[j].Tokens {
+			return byDate[i].Tokens > byDate[j].Tokens
+		}
+		if byDate[i].Requests != byDate[j].Requests {
+			return byDate[i].Requests > byDate[j].Requests
+		}
+		return byDate[i].Date < byDate[j].Date
+	})
+	if len(byDate) > 3 {
+		byDate = byDate[:3]
+	}
+	report.PeakDays = byDate
+	coverageStart := ""
+	coverageEndExclusive := ""
+	if !earliest.IsZero() && len(rows) > 0 {
+		latest := rows[0].Date
+		for _, row := range rows[1:] {
+			if row.Date.Before(earliest) {
+				earliest = row.Date
+			}
+			if row.Date.After(latest) {
+				latest = row.Date
+			}
+		}
+		coverageStart = earliest.Format("2006-01-02")
+		coverageEndExclusive = latest.AddDate(0, 0, 1).Format("2006-01-02")
+	}
+	// Daily rows do not prove uninterrupted history; no coverage watermark exists yet.
+	report.Coverage.StartDate = coverageStart
+	report.Coverage.EndDateExclusive = coverageEndExclusive
+	return report, nil
+}
+
+func annualReportMaskedUsername(username string) *string {
+	name := strings.TrimSpace(norm.NFKC.String(username))
+	if strings.ContainsAny(name, "@:/\\*") {
+		return nil // Email, URL, or contact link rather than a public nickname.
+	}
+	chars := []rune(name)
+	if len(chars) < 2 {
+		return nil // A one-character mask must not reveal the whole nickname.
+	}
+	digits := 0
+	for _, char := range chars {
+		if unicode.IsControl(char) || unicode.Is(unicode.Cf, char) {
+			return nil
+		}
+		if unicode.IsDigit(char) {
+			digits++
+		}
+	}
+	if digits >= 5 {
+		return nil // Suspected phone/ID, including numbers with separators.
+	}
+	masked := string(chars[0]) + "***"
+	return &masked
+}
+
+func annualReportRegistrationDays(createdAt, cutoff time.Time, loc *time.Location) *int {
+	if createdAt.IsZero() || createdAt.After(cutoff) {
+		return nil
+	}
+	// Compare civil dates in UTC so 23/25-hour DST days still count once.
+	calendarDay := func(at time.Time) int64 {
+		year, month, day := at.In(loc).Date()
+		return time.Date(year, month, day, 0, 0, 0, 0, time.UTC).Unix() / 86400
+	}
+	days := int(calendarDay(cutoff)-calendarDay(createdAt)) + 1
+	return &days
 }
 
 // GetAPIKeyDailyUsage returns daily usage stats for a user's API key.

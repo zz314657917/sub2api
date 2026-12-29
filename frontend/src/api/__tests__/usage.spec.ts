@@ -12,7 +12,7 @@ vi.mock('@/api/client', () => ({
   },
 }))
 
-import { claimDashboardLeaderboardDailyReward, getDashboardLeaderboard } from '@/api/usage'
+import { claimDashboardLeaderboardDailyReward, getAnnualReport, getDashboardLeaderboard } from '@/api/usage'
 
 describe('usage api', () => {
   beforeEach(() => {
@@ -30,6 +30,14 @@ describe('usage api', () => {
         period: 'week',
         limit: 10,
       },
+    })
+  })
+
+  it('loads the 2026 annual report using the server rollup timezone', async () => {
+    await getAnnualReport()
+
+    expect(get).toHaveBeenCalledWith('/usage/annual-report', {
+      params: { year: 2026 },
     })
   })
 

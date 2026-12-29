@@ -571,6 +571,7 @@ function buildSelfNavItems(withDashboard: boolean): NavItem[] {
     { path: '/keys', label: t('nav.apiKeys'), icon: KeyIcon },
     ...publicResourceItems(),
     { path: '/usage', label: t('nav.usageAndSubscriptions'), icon: UsageIcon, hideInSimpleMode: true },
+    { path: '/annual-report', label: t('nav.annualReport'), icon: ChartIcon },
     { path: '/tickets', label: t('nav.tickets'), icon: TicketIcon, hideInSimpleMode: true },
     { path: '/purchase', label: t('nav.buySubscription'), icon: RechargeSubscriptionIcon, hideInSimpleMode: true, featureFlag: flagPayment },
     { path: '/group-buy', label: groupBuyNavigationLabel.value, icon: CafeIcon, hideInSimpleMode: true, featureFlag: flagGroupBuyOrPixelCafe },
@@ -606,7 +607,7 @@ const userNavItems = computed((): NavItem[] => finalizeNav(buildSelfNavItems(tru
 // Group the already filtered list; custom entries and every gated item retain their handlers.
 const userNavSections = computed(() => {
   const groups = [
-    { key: 'workspace', label: t('nav.consoleWorkspace'), paths: ['/dashboard', '/keys', '/models', '/tutorial/seedance-video/api', '/usage', '/chat-images', '/pelican-tests'] },
+    { key: 'workspace', label: t('nav.consoleWorkspace'), paths: ['/dashboard', '/keys', '/models', '/tutorial/seedance-video/api', '/usage', '/annual-report', '/chat-images', '/pelican-tests'] },
     { key: 'billing', label: t('nav.consoleBilling'), paths: ['/purchase', '/group-buy', '/welfare', '/affiliate'] },
     { key: 'account', label: t('nav.consoleAccount'), paths: ['/tickets', '/leaderboard', '/available-channels', '/my-accounts', '/profile'] },
     { key: 'custom', label: t('nav.consoleMore'), paths: [] as string[] },

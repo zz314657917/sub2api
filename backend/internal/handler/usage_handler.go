@@ -350,6 +350,34 @@ func (h *UsageHandler) GetErrorDetail(c *gin.Context) {
 	response.Success(c, detail)
 }
 
+// AnnualReport returns the authenticated user's aggregated 2026 usage report.
+func (h *UsageHandler) AnnualReport(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	year := strings.TrimSpace(c.Query("year"))
+	if year != "" && year != "2026" {
+		response.BadRequest(c, "Invalid year, only 2026 is available")
+		return
+	}
+	tzName := timezone.Name()
+	if tzName == "Local" || strings.TrimSpace(tzName) == "" {
+		tzName = "UTC"
+	}
+	if requestedTZ := strings.TrimSpace(c.Query("timezone")); requestedTZ != "" && requestedTZ != tzName {
+		response.BadRequest(c, "Annual report timezone is fixed to the usage rollup timezone: "+tzName)
+		return
+	}
+	report, err := h.usageService.GetUserAnnualReport(c.Request.Context(), subject.UserID, 2026, tzName, time.Now())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, report)
+}
+
 // GetByID handles getting a single usage record
 // GET /api/v1/usage/:id
 func (h *UsageHandler) GetByID(c *gin.Context) {

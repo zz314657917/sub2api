@@ -11,6 +11,7 @@ export default {
     myAccounts: 'My Accounts',
     usage: 'Usage',
     usageAndSubscriptions: 'Usage & Subscriptions',
+    annualReport: 'Annual Report',
     leaderboard: 'Leaderboard',
     welfare: 'Welfare',
     claimQuota: 'Claim',

@@ -149,6 +149,61 @@ export interface ServerGroupHealthResponse {
   end_date: string
 }
 
+export interface AnnualReportDailyUsage {
+  date: string
+  requests: number
+  tokens: number
+}
+
+export interface UserAnnualReport {
+  year: number
+  timezone: string
+  generated_at: string
+  masked_username: string | null
+  days_since_registration: number | null
+  favorite_model: string | null
+  top_models?: Array<{ model: string; requests: number }>
+  last_call_at: string | null
+  coverage: {
+    start_date: string
+    end_date_exclusive: string
+    complete: boolean
+    status: string
+  }
+  summary: {
+    requests: number
+    tokens: number
+    input_tokens: number
+    output_tokens: number
+    cache_creation_tokens: number
+    cache_read_tokens: number
+    actual_cost: number
+    active_days: number
+    night_requests: number
+  }
+  daily_usage?: AnnualReportDailyUsage[]
+  monthly_trend: Array<{
+    month: string
+    available: boolean
+    requests: number
+    tokens: number
+    actual_cost: number
+  }>
+  peak_days: Array<{
+    date: string
+    requests: number
+    tokens: number
+    actual_cost: number
+  }>
+}
+
+export async function getAnnualReport(): Promise<UserAnnualReport> {
+  const { data } = await apiClient.get<UserAnnualReport>('/usage/annual-report', {
+    params: { year: 2026 }
+  })
+  return data
+}
+
 /**
  * List usage logs with optional filters
  * @param page - Page number (default: 1)
@@ -461,6 +516,7 @@ export const usageAPI = {
   getById,
   // Dashboard
   getDashboardStats,
+  getAnnualReport,
   getDashboardTrend,
   getDashboardModels,
   getDashboardLeaderboard,
