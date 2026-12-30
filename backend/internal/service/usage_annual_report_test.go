@@ -59,7 +59,7 @@ func TestAnnualReportSummaryAndSiteDay(t *testing.T) {
 		annualReportRollupStub: annualReportRollupStub{rows: []UserAnnualUsageDailyStat{{
 			Date: dailyDate, Requests: 5, Tokens: 120, InputTokens: 70, OutputTokens: 50, ActualCost: 0.5, NightRequests: 3,
 		}}},
-		topModels: []UserAnnualReportModelStat{{Model: "model-alias", Requests: 3}, {Model: "another-alias", Requests: 2}},
+		topModels: []UserAnnualReportModelStat{{Model: "model-alias", Requests: 2, Tokens: 100}, {Model: "another-alias", Requests: 3, Tokens: 20}},
 		last:      now.UTC(),
 	}
 	users := &annualReportProfileStub{user: &User{ID: 42, Username: "星群玩家", Email: "private@example.test", CreatedAt: now.Add(-5 * time.Minute).UTC()}}

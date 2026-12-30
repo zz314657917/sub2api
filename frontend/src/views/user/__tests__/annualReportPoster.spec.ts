@@ -42,26 +42,68 @@ describe('annual report poster data', () => {
     expect(formatPosterCall(null, 'Asia/Shanghai', 'en-US')).toBeNull()
   })
 
-  it('encodes only the same-origin registration URL and drops invalid codes and QR failures', () => {
-    const code = 'TEST_CASE-01'
-    const origin = 'https://example.test'
-    expect(createPosterInvite(origin, code)).toEqual({
+  it('encodes only the fixed registration URL, preserving case and dropping invalid codes and QR failures', () => {
+    const code = 'Test_CASE-01'
+    expect(createPosterInvite(code)).toEqual({
       code,
-      modules: QRCode.create(`${origin}/register?aff=TEST_CASE-01`, { errorCorrectionLevel: 'M' }).modules
+      modules: QRCode.create('https://cn-api.3zapi.com/register?aff=Test_CASE-01', { errorCorrectionLevel: 'M' }).modules
     })
-    expect(createPosterInvite(origin, '')).toBeNull()
-    expect(createPosterInvite(origin, 'test&reveal=1')).toBeNull()
-    expect(createPosterInvite(origin, 'TEST\n')).toBeNull()
-    const create = vi.spyOn(QRCode, 'create').mockImplementationOnce(() => { throw new Error('QR unavailable') })
-    expect(createPosterInvite(origin, code)).toBeNull()
-    create.mockRestore()
+    expect(createPosterInvite('')).toBeNull()
+    expect(createPosterInvite('test&reveal=1')).toBeNull()
+    expect(createPosterInvite('TEST\n')).toBeNull()
+    expect(createPosterInvite('abc')).toBeNull()
+    expect(createPosterInvite('a'.repeat(33))).toBeNull()
+    const create = vi.spyOn(QRCode, 'create')
+    try {
+      create.mockImplementationOnce(() => { throw new Error('QR unavailable') })
+      expect(createPosterInvite(code)).toBeNull()
+    } finally {
+      create.mockRestore()
+    }
+  })
+})
+
+function groupQrImage() {
+  const image = document.createElement('img')
+  Object.defineProperties(image, {
+    naturalWidth: { value: 224 },
+    naturalHeight: { value: 232 }
+  })
+  return image
+}
+
+describe('annual report local QQ group image', () => {
+  it.each(['load', 'error', 'timeout'] as const)('settles once on %s and shares the load across redraws', async (event) => {
+    // Give each load outcome a fresh singleton, without requesting the local asset in jsdom.
+    vi.resetModules()
+    const { loadPosterGroupQr } = await import('../annualReportPoster')
+    const image = groupQrImage()
+    const ImageMock = vi.fn(function () { return image })
+    vi.stubGlobal('Image', ImageMock)
+    vi.useFakeTimers()
+    try {
+      const loading = loadPosterGroupQr()
+      expect(loadPosterGroupQr()).toBe(loading)
+      expect(ImageMock).toHaveBeenCalledTimes(1)
+      expect(image.getAttribute('src')).toMatch(/^\/(?!\/).*annual-report-qq-group\.png$/)
+      if (event === 'timeout') await vi.advanceTimersByTimeAsync(5_000)
+      else image.dispatchEvent(new Event(event))
+      await expect(loading).resolves.toBe(event === 'load' ? image : null)
+      expect(image.onload).toBeNull()
+      expect(image.onerror).toBeNull()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 })
 
 function posterCanvas() {
   const ctx = {
     fillStyle: '', textBaseline: '', imageSmoothingEnabled: true,
-    fillRect: vi.fn(), fillText: vi.fn(), measureText: (value: string) => ({ width: Array.from(value).length * 19 }),
+    fillRect: vi.fn(), fillText: vi.fn(), drawImage: vi.fn(),
+    measureText: (value: string) => ({ width: Array.from(value).length * 19 }),
     createLinearGradient: () => ({ addColorStop: vi.fn() })
   }
   const blob = new Blob(['synthetic PNG'], { type: 'image/png' })
@@ -74,8 +116,8 @@ const poster = {
   brand: 'Yearbook', edition: '2026', heading: ['2026', 'Your AI journey'], nickname: '@A***',
   titleLabel: 'Title', title: 'Pioneer', titleNote: 'The first step',
   metrics: [{ label: 'Calls', value: '1000' }], favoriteModel: { label: 'Top model', value: 'orchid-v1' },
-  lastCall: { label: 'Last call', value: 'Dec 29' }, logsBasis: 'Retained logs only', tags: ['Active'],
-  scope: 'December 2026', partialNote: null, footer: { title: 'Keep exploring', note: 'A postcard', invite: null }
+  tags: ['Active'], scope: 'December 2026',
+  footer: { title: 'Keep exploring', note: 'A postcard', invite: null, groupTitle: 'Join the QQ group' }
 } satisfies PosterContent
 
 describe('annual report pixel poster drawing', () => {
@@ -83,12 +125,13 @@ describe('annual report pixel poster drawing', () => {
     const { canvas, ctx, blob, toBlob } = posterCanvas()
     const shared = {
       ...poster, favoriteModel: { ...poster.favoriteModel, value: 'orchid-🌸'.repeat(30) },
-      actual_cost: 'PRIVATE_FEE', daily_usage: ['PRIVATE_DAY'], model_usage: ['PRIVATE_RUNNER_UP'], email: 'PRIVATE_EMAIL'
+      actual_cost: 'PRIVATE_FEE', daily_usage: ['PRIVATE_DAY'], model_usage: ['PRIVATE_RUNNER_UP'],
+      email: 'PRIVATE_EMAIL', last_call_at: 'PRIVATE_LAST_CALL'
     }
-    drawAnnualReportPoster(canvas, shared)
+    drawAnnualReportPoster(canvas, shared, null)
     const drawn = ctx.fillText.mock.calls.map(([value]) => value as string)
     expect(drawn).toContain('@A***')
-    expect(drawn).toContain('Retained logs only')
+    expect(drawn).toContain('December 2026')
     expect(drawn.join(' ')).not.toContain('PRIVATE_')
     const model = drawn.find((line) => line.startsWith('orchid-'))
     expect(model?.endsWith('…')).toBe(true)
@@ -100,23 +143,41 @@ describe('annual report pixel poster drawing', () => {
     expect(toBlob).toHaveBeenCalledWith(expect.any(Function), 'image/png')
   })
 
-  it('preserves a quiet zone and sharp integer cells around an optional invitation', () => {
+  it('draws the left registration matrix with a quiet zone and places the group raster unscaled on the right', () => {
     const { canvas, ctx } = posterCanvas()
-    const invite = createPosterInvite('https://example.test', 'TEST_CASE-01')!
-    drawAnnualReportPoster(canvas, { ...poster, footer: { ...poster.footer, invite } })
+    const groupQr = groupQrImage()
+    const invite = createPosterInvite('TEST_CASE-01')!
+    drawAnnualReportPoster(canvas, { ...poster, footer: { ...poster.footer, title: 'Scan to register', invite } }, groupQr)
     const size = invite.modules.size
-    const cell = Math.floor(174 / (size + 8))
-    const offset = Math.floor((174 - size * cell) / 2)
+    const cell = Math.floor(188 / (size + 8))
+    const offset = Math.floor((188 - size * cell) / 2)
     expect(offset).toBeGreaterThanOrEqual(4 * cell)
-    // The three finder patterns put dark cells at the matrix corners indicated below.
-    expect(ctx.fillRect).toHaveBeenCalledWith(87 + offset, 1660 + offset, cell, cell)
-    expect(ctx.fillRect).toHaveBeenCalledWith(87 + offset + (size - 1) * cell, 1660 + offset, cell, cell)
-    expect(ctx.fillRect).toHaveBeenCalledWith(87 + offset, 1660 + offset + (size - 1) * cell, cell, cell)
-    expect(ctx.fillText).toHaveBeenCalledWith('TEST_CASE-01', expect.any(Number), expect.any(Number))
-    ctx.fillText.mockClear()
-    ctx.fillRect.mockClear()
-    drawAnnualReportPoster(canvas, poster)
+    // The three finder patterns put dark cells at these left-card matrix corners.
+    expect(ctx.fillRect).toHaveBeenCalledWith(206 + offset, 1661 + offset, cell, cell)
+    expect(ctx.fillRect).toHaveBeenCalledWith(206 + offset + (size - 1) * cell, 1661 + offset, cell, cell)
+    expect(ctx.fillRect).toHaveBeenCalledWith(206 + offset, 1661 + offset + (size - 1) * cell, cell, cell)
+    expect(ctx.fillText).toHaveBeenCalledWith('Scan to register', 300, 1646)
+    expect(ctx.fillText).toHaveBeenCalledWith('TEST_CASE-01', 300, 1878)
+    expect(ctx.fillText).toHaveBeenCalledWith(poster.footer.groupTitle, 780, 1646)
+    expect(ctx.drawImage.mock.calls).toEqual([[groupQr, 668, 1661]])
+  })
+
+  it('keeps the right group code when personal invitations are absent', () => {
+    const { canvas, ctx } = posterCanvas()
+    const groupQr = groupQrImage()
+    drawAnnualReportPoster(canvas, poster, groupQr)
+    expect(ctx.fillText).toHaveBeenCalledWith('Keep exploring', 300, 1761)
     expect(ctx.fillText).not.toHaveBeenCalledWith('TEST_CASE-01', expect.any(Number), expect.any(Number))
-    expect(ctx.fillRect).not.toHaveBeenCalledWith(87 + offset, 1660 + offset, cell, cell)
+    expect(ctx.drawImage.mock.calls).toEqual([[groupQr, 668, 1661]])
+  })
+
+  it('still draws and encodes the poster if the group image is unavailable', async () => {
+    const { canvas, ctx, blob } = posterCanvas()
+    const invite = createPosterInvite('TEST_CASE-01')!
+    drawAnnualReportPoster(canvas, { ...poster, footer: { ...poster.footer, title: 'Scan to register', invite } }, null)
+    expect(ctx.drawImage).not.toHaveBeenCalled()
+    expect(ctx.fillText).not.toHaveBeenCalledWith(poster.footer.groupTitle, expect.any(Number), expect.any(Number))
+    expect(ctx.fillText).toHaveBeenCalledWith('TEST_CASE-01', 540, 1878)
+    await expect(encodeAnnualReportPoster(canvas)).resolves.toBe(blob)
   })
 })

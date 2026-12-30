@@ -127,6 +127,7 @@ type UserAnnualUsageDailyStat struct {
 type UserAnnualReportModelStat struct {
 	Model    string `json:"model"`
 	Requests int64  `json:"requests"`
+	Tokens   int64  `json:"tokens"`
 }
 
 type UserAnnualReport struct {

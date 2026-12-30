@@ -16,7 +16,11 @@
         </g>
       </template>
       <template v-else>
-        <path v-if="chapter === 'compute'" d="M1 0h18v39h13v9h12v10H23V48H10V17H1Zm298 0h-18v39h-14v9h-13v10h22V48h14V17h9Z" fill="#604069" opacity=".35" />
+        <g v-if="chapter === 'compute'" fill="#ffc69b">
+          <path :d="stardust" opacity=".23" />
+          <path v-for="(point, i) in factorySparks" :key="i" class="sky-star" :d="starPath"
+            :transform="`translate(${point[0]} ${point[1]}) scale(${point[2]})`" :style="{ '--delay': `${i * -.65}s` }" />
+        </g>
         <path v-else d="M0 0h49v7H35v17H21v19H11v29H0Zm300 0h-49v7h14v17h14v19h10v29h11Z" fill="#20162e" opacity=".62" />
       </template>
     </svg>
@@ -51,26 +55,24 @@
         </template>
 
         <template v-else-if="chapter === 'footprint'">
-          <path d="M0 89h16v-7h20v-6h13v-8h13v4h14v6h20v7h27v-6h18v-7h21v-6h16v7h19v7h26v-6h21v-7h21v-6h17v4h18v65H0Z" fill="#ae70ac" />
-          <path d="M0 94h27v-7h17v4h17v9h32v-5h19v4h49v-4h21v-4h26v4h33v-8h15v-5h19v5h25v43H0Z" fill="#765088" />
-          <g fill="#4f3566"><path v-for="(x, i) in [7, 23, 34, 56, 67, 92, 209, 230, 247, 259, 280, 296]" :key="x" :d="pinePath" :transform="`translate(${x} ${i % 2 ? 114 : 109}) scale(${[1.2, .7, 1.6][i % 3]})`" /></g>
-          <path d="M0 112h22v3h22v-4h23v3h28v-3h31v4h23v-4h30v2h31v-3h36v3h25v-4h29v21H0Z" fill="#2d2046" />
-          <path d="M0 112h22v3h22v-4h23v3h28v-3h31v4h23v-4h30v2h31v-3h36v3h25v-4h29v2h-29v4h-25v-3h-36v3h-31v-2h-30v4h-23v-4H95v3H67v-3H44v4H22v-3H0Z" fill="#f8af91" />
-          <path d="M0 123h300v3H0Z" fill="#9b5683" />
-          <path d="M0 127h300v3H0Z" fill="#ffb796" />
+          <path d="M0 66h14v-7h19v-6h13V42h16v-7h17v7h12v8h16v10h17v7h19v-8h16v-8h17v-9h12v-7h19v7h22v12h14v7h22v-5h20v-8h15v82H0Z" fill="#a365a4" />
+          <path d="M0 84h15V73h21v-8h27v8h20v7h25v8h27v-6h29v-4h24v8h31v-6h20V68h19v-6h22v6h20v62H0Z" fill="#754d88" />
+          <g fill="#553660"><path v-for="(x, i) in footprintTrees" :key="x" :d="pinePath" :transform="`translate(${x} ${i % 2 ? 112 : 106}) scale(${[1.28, .84, 1.55][i % 3]})`" /></g>
+          <path d="M0 111h29v-6h18v5h15v7h177v-6h17v-7h20v3h24v23H0Z" fill="#4f355f" />
+          <path d="M0 117h40v3h52v-3h42v-4h39v3h53v4h41v-4h33v5h-31v4h-44v-3h-52v-3h-39v4H92v3H39v-4H0Z" fill="#e6a28d" />
+          <path d="M2 127h30v1H2Zm67-13h13v1H69Zm47 13h28v1h-28Zm67-15h20v1h-20Zm29 15h28v1h-28Zm54-15h20v1h-20Z" fill="#d680a1" />
         </template>
 
         <template v-else-if="chapter === 'compute'">
-          <path d="M0 47h29v9h25v11h16v23h160V67h16V56h25v-9h29v83H0Z" fill="#49344f" />
-          <path d="M0 56h23v12h25v10h19v8h166v-8h19V68h25V56h23v8h-18v12h-24v9h-20v9H62v-9H42v-9H18V64H0Z" fill="#975461" />
-          <path d="M0 40h49v32h40v13H37V53H0Zm300 0h-45v28h-26v13h38V53h33Z" fill="#3b2944" />
-          <path d="M0 40h49v32h40v4H45V44H0Zm300 0h-45v28h-26v4h30V44h41Z" fill="#b66867" />
-          <path d="M22 70h31v21h13v11H22Zm256 0h-31v21h-13v11h44Z" fill="#30233f" />
-          <path d="M26 74h4v25h-4Zm8 0h4v25h-4Zm8 0h4v25h-4Zm212 0h4v25h-4Zm8 0h4v25h-4Zm8 0h4v25h-4Z" fill="#735061" />
-          <path d="M0 96h35v-4h40v10h150V92h40v4h35v34H0Z" fill="#392945" />
-          <path d="M0 108h300v22H0Z" fill="#231c35" />
-          <path d="M0 109h300v3H0Z" fill="#bc6f68" />
-          <path d="M0 120h300v2H0Z" fill="#5c4358" />
+          <!-- Stepped roofs and chimney stacks sit below the readings. -->
+          <path d="M0 65h13v-9h13V27h7v-5h11v5h5v38h11V50h13v-7h20v8h13v20h17v25h51V80h17V69h15V44h17v-7h18v7h11v21h11V30h6v-4h12v4h6v25h13v75H0Z" fill="#855073" />
+          <path d="M0 78h16v-8h17v-8h24v8h20v9h21v7h25v14h56V86h28v-8h16v-9h25v-8h22v7h18v8h12v54H0Z" fill="#603e67" />
+          <path d="M30 28h15v4H30Zm239 3h14v4h-14ZM42 67h15v4H42Zm176 13h22v3h-22ZM74 48h18v3H74Z" fill="#dd8f83" />
+          <path d="M0 92h22v-4h64v7h128v-6h53v5h33v5h-36v-5h-47v6H83v-7H25v4H0Z" fill="#c17b84" />
+          <path class="factory-window" d="M9 83h4v3H9Zm10-6h4v3h-4Zm18-1h4v3h-4Zm8 0h4v3h-4Zm9 0h4v3h-4Zm13 7h5v3h-5Zm12 0h5v3h-5Zm20-29h3v4h-3Zm85 40h8v2h-8Zm24-3h4v3h-4Zm18-6h4v3h-4Zm10 0h4v3h-4Zm11-3h4v3h-4Zm12-10h4v3h-4Zm9 0h4v3h-4Zm10 0h4v3h-4Zm13 10h4v3h-4Z" fill="#ffc284" />
+          <path class="factory-window" d="M36 18h3v2h-3Zm239 4h3v2h-3ZM61 64h2v2h-2Zm189-7h2v2h-2Z" fill="#ffe8af" style="--delay: -.9s" />
+          <path d="M0 103h43v-4h32v5h45v3h63v-3h37v-5h40v3h40v28H0Z" fill="#50324e" />
+          <path d="M0 110h300v2H0Zm0 12h300v2H0Z" fill="#b87781" />
           <path :d="hazardStripe" fill="#e89a5a" />
         </template>
 
@@ -142,11 +144,11 @@
         </template>
 
         <template v-else-if="chapter === 'footprint'">
-          <path :d="starPath" fill="#ffe9a9" transform="translate(106 83) scale(.65)" />
-          <path :d="starPath" fill="#fff0c6" transform="translate(192 89) scale(.8)" />
-          <path :d="starPath" fill="#83e1d9" transform="translate(170 77) scale(.45)" />
+          <path :d="starPath" fill="#ffe9a9" transform="translate(96 71) scale(.8)" />
+          <path :d="starPath" fill="#fff0c6" transform="translate(198 82) scale(.9)" />
+          <path :d="starPath" fill="#83e1d9" transform="translate(189 66) scale(.45)" />
           <g class="footprint-walk">
-            <g transform="translate(137 73) scale(1.9)">
+            <g transform="translate(131 52) scale(3)">
               <g class="footprint-stride">
                 <path v-for="part in strideBody" :key="part.color" :d="part.d" :fill="part.color" />
                 <g class="stride-left"><path v-for="part in strideLeft" :key="part.color" :d="part.d" :fill="part.color" /></g>
@@ -158,9 +160,9 @@
         </template>
 
         <template v-else-if="chapter === 'compute'">
-          <path d="M98 93h16v7h19v-7h34v7h24v-7h11v17H98Z" fill="#191a34" />
-          <path d="M109 56h10v-6h36v6h10v37h-10v9h-36v-9h-10Z" fill="#ba7569" />
-          <path d="M113 60h10v-4h28v4h10v29h-10v8h-28v-8h-10Z" fill="#241f39" />
+          <path d="M98 93h16v7h19v-7h34v7h24v-7h11v17H98Z" fill="#37233f" />
+          <path d="M109 56h10v-6h36v6h10v37h-10v9h-36v-9h-10Z" fill="#ca8278" />
+          <path d="M113 60h10v-4h28v4h10v29h-10v8h-28v-8h-10Z" fill="#422845" />
           <path d="M121 67h8v-5h17v5h8v16h-8v8h-17v-8h-8Z" fill="#654667" />
           <path class="core-energy" d="M124 70h6v-5h14v5h7v11h-7v6h-14v-6h-6Z" fill="#ffa567" />
           <path class="core-energy" d="M132 72h11v10h-11Z" fill="#fff2ad" />
@@ -249,6 +251,8 @@ const strideRight = pixelPaths(robotStanding.filter(({ x, y }) => y >= 18 && x >
 const pinePath = 'M-1-23h2v4h2v4h2v4h2v4h3v3h-8v4h-4v-4h-8v-3h3v-4h2v-4h2v-4h2Z'
 const clouds = [[13, 100, 1.15], [72, 113, .58], [-9, 133, 1.1], [245, 88, .65], [299, 110, 1.1], [273, 140, .85]]
 const stars = [[14, 21, .5], [277, 16, .57], [41, 44, .35], [253, 57, .48], [13, 92, .42], [280, 91, .61], [19, 129, .38], [258, 143, .45], [94, 151, .35], [217, 159, .34]]
+const factorySparks = [[20, 95, .45], [274, 87, .55], [33, 125, .35], [279, 129, .4], [48, 146, .5], [254, 148, .35]]
+const footprintTrees = [7, 23, 34, 56, 67, 92, 209, 230, 247, 259, 280, 296]
 const stardust = Array.from({ length: 54 }, (_, i) => `M${(i * 47 + 11) % 299} ${(i * i * 7 + i * 31 + 11) % 178}h.65v.65h-.65Z`).join('')
 const grassDetails = Array.from({ length: 42 }, (_, i) => `M${(i * 41 + 3) % 298} ${103 + i * 13 % 26}h2v1h-2Z`).join('')
 const hazardStripe = Array.from({ length: 30 }, (_, i) => `M${i * 10} 113h4v3h-4Z`).join('')
@@ -284,8 +288,11 @@ const cityWindows = Array.from({ length: 28 }, (_, i) => `M${(i * 17 + 8) % 293}
   --cloud: #f6f4d9;
   --cloud-shadow: #c5dfd8;
 }
-.scene-footprint { --sky: linear-gradient(#121332 0%, #26204e 25%, #39236b 65%, #774793 86%, #f69499 100%); }
-.scene-compute { --sky: linear-gradient(#22182e, #38263c 47%, #553750 78%, #8d5359); }
+.scene-footprint { --sky: linear-gradient(#171538 0%, #251e4b 25%, #372562 64%, #6e4381 85%, #dd8fa6 100%); }
+.scene-compute {
+  --sky: radial-gradient(ellipse at 50% 108%, #f5ab85 0%, #ce7f80 14%, #8c5477 37%, transparent 68%),
+    linear-gradient(#302038, #49304e 58%, #714969);
+}
 .scene-model { --sky: linear-gradient(#10192f, #1d2d4a 58%, #2e4968 85%, #26344e); }
 .scene-highlights { --sky: linear-gradient(#121632, #242450 56%, #604777 89%, #b07a91); }
 .scene-identity { --sky: linear-gradient(#201728, #37263d 59%, #604270 87%, #452f58); }
@@ -313,6 +320,7 @@ const cityWindows = Array.from({ length: 28 }, (_, i) => `M${(i * 17 + 8) % 293}
   .scene-active .observer { animation: idle 1.8s steps(2) infinite alternate; }
   .scene-active .engineer { animation: approach .65s steps(5) both; }
   .scene-active .core-energy { animation: charge 2.7s steps(5) infinite alternate; }
+  .scene-active .factory-window { animation: charge 2.3s steps(4) var(--delay, 0s) infinite alternate; }
   .scene-active .signal-bar { animation: signal .32s steps(5) var(--delay) both; }
   .scene-active .city-light { animation: lights-on .9s steps(4) both; }
   .scene-active .awarded { animation: reveal-pixels .6s steps(4) both; }
@@ -324,7 +332,7 @@ const cityWindows = Array.from({ length: 28 }, (_, i) => `M${(i * 17 + 8) % 293}
 @keyframes shimmer { from { opacity: .4; } }
 @keyframes sunrise { from { transform: translateY(40px); } }
 @keyframes set-out { 0% { transform: translateX(-18px); } 40% { transform: translate(-10px, -2px); } 70% { transform: translate(-5px, -1px); } }
-@keyframes cross-footpath { from { transform: translateX(-108px); } }
+@keyframes cross-footpath { from { transform: translateX(-64px); } }
 @keyframes step-body { 25%, 75% { transform: translateY(-1px); } 0%, 50%, 100% { transform: none; } }
 @keyframes step-left { 0% { transform: translate(1px, -1px); } 50%, 100% { transform: none; } }
 @keyframes step-right { 0%, 100% { transform: none; } 50% { transform: translate(1px, -1px); } }

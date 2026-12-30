@@ -5,7 +5,7 @@ import en from '@/i18n/locales/en/usage'
 import zh from '@/i18n/locales/zh/usage'
 import type { UserAnnualReport } from '@/api/usage'
 import AnnualReportView from '../AnnualReportView.vue'
-import { drawAnnualReportPoster, type PosterContent } from '../annualReportPoster'
+import { drawAnnualReportPoster, loadPosterGroupQr, type PosterContent } from '../annualReportPoster'
 
 const stubs = vi.hoisted(() => ({ getAnnualReport: vi.fn(), getAffiliateDetail: vi.fn() }))
 vi.mock('@/api/usage', () => ({ getAnnualReport: stubs.getAnnualReport }))
@@ -16,7 +16,7 @@ vi.mock('vue-i18n', async (load) => ({
   ...(await load<typeof import('vue-i18n')>()), useI18n: () => ({ t, locale })
 }))
 vi.mock('../annualReportPoster', async (load) => ({
-  ...(await load<typeof import('../annualReportPoster')>()), drawAnnualReportPoster: vi.fn()
+  ...(await load<typeof import('../annualReportPoster')>()), drawAnnualReportPoster: vi.fn(), loadPosterGroupQr: vi.fn()
 }))
 
 const store = reactive({ siteName: '本站 QA', cachedPublicSettings: { affiliate_enabled: false } })
@@ -35,6 +35,7 @@ const available: UserAnnualReport = {
   masked_username: '星***',
   days_since_registration: 56,
   favorite_model: 'test-model',
+  top_models: [{ model: 'test-model', requests: 10, tokens: 3_010_000 }],
   last_call_at: '2026-12-22T16:43:00Z',
   coverage: { start_date: '2026-12-01', end_date_exclusive: '2026-12-24', complete: false, status: 'partial' },
   summary: { requests: 1234, tokens: 3_010_000, input_tokens: 3_000_000, output_tokens: 10_000, cache_creation_tokens: 0, cache_read_tokens: 0, actual_cost: 137.58, active_days: 21, night_requests: 11 },
@@ -45,13 +46,14 @@ const available: UserAnnualReport = {
   peak_days: [{ date: '2026-12-21', requests: 309, tokens: 200000, actual_cost: 89 }]
 }
 const empty: UserAnnualReport = {
-  ...available, masked_username: null, days_since_registration: null, favorite_model: null, last_call_at: null,
+  ...available, masked_username: null, days_since_registration: null, favorite_model: null, top_models: [], last_call_at: null,
   coverage: { start_date: '', end_date_exclusive: '', complete: false, status: 'partial' },
   summary: { requests: 0, tokens: 0, input_tokens: 0, output_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, actual_cost: 0, active_days: 0, night_requests: 0 },
   monthly_trend: [], peak_days: []
 }
 const wrappers: ReturnType<typeof mount>[] = []
 const canvasMock = vi.mocked(drawAnnualReportPoster)
+const groupQrMock = vi.mocked(loadPosterGroupQr)
 
 async function view(data = available) {
   stubs.getAnnualReport.mockResolvedValue(data)
@@ -69,6 +71,7 @@ function rendered(): PosterContent {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  groupQrMock.mockResolvedValue(null)
   locale.value = 'zh'
   store.cachedPublicSettings.affiliate_enabled = false
   stubs.getAffiliateDetail.mockResolvedValue({ aff_code: 'QA_CODE-2026' })
@@ -106,7 +109,7 @@ describe('AnnualReportView', () => {
     vi.stubGlobal('IntersectionObserver', Observer)
     vi.stubGlobal('ResizeObserver', vi.fn(() => ({ observe: vi.fn(), disconnect: resizeDisconnect })))
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
-    const wrapper = await view({ ...available, top_models: [{ model: 'test-model', requests: 1 }] })
+    const wrapper = await view()
     const { reader, pages, scrollTo } = readerLayout(wrapper)
     expect(pages.map(page => page.attributes('aria-labelledby'))).toEqual([
       'annual-cover', 'annual-meeting', 'annual-footprint', 'annual-compute',
@@ -192,37 +195,39 @@ describe('AnnualReportView', () => {
 
   it('ranks the three available peaks by tokens and separates retained model and time', async () => {
     const wrapper = await view({
-      ...available, favorite_model: null,
+      ...available, favorite_model: null, top_models: [],
       peak_days: [40, 80, 20, 90].map((tokens, i) => ({ ...available.peak_days[0], date: `2026-11-0${i + 1}`, tokens }))
     })
     expect(wrapper.findAll('.annual-report-peaks strong').map(el => el.text().trim())).toEqual(['90 Tokens', '80 Tokens', '40 Tokens'])
-    expect(wrapper.get('.highlights').text()).toContain('00:00–05:59 · Asia/Shanghai')
-    expect(wrapper.get('.model-name').text()).toBe('无数据')
+    expect(wrapper.get('.highlights').text()).toContain('夜间请求')
+    expect(wrapper.get('.highlights').text()).not.toMatch(/00:00–05:59|Asia\/Shanghai/)
+    expect(wrapper.get('.model').text()).toContain('暂无可用的模型 Token 数据。')
     expect(wrapper.get('.last-call').text()).toContain('00:43')
     expect(wrapper.get('.meeting').text()).toContain('56 天')
     expect(wrapper.get('.annual-tags').text()).toContain('夜猫子')
   })
 
-  it('uses the server order, shows at most five exact counts, and shares only the first model', async () => {
+  it('uses descending exact Token counts rather than calls and shares only the Token leader', async () => {
     const leader = 'synthetic-provider/' + 'longmodelname'.repeat(10)
     const top_models = [
-      { model: leader, requests: 12_345_678 },
-      { model: 'zulu', requests: 12_345 },
-      { model: 'alpha', requests: 12_345 },
-      { model: 'fourth', requests: 1_234 },
-      { model: 'fifth', requests: 100 },
-      { model: 'not-ranked', requests: 99_999_999 }
+      { model: 'zero-excluded', requests: 99_999_999, tokens: 0 },
+      { model: 'zulu', requests: 12_345, tokens: 200_000 },
+      { model: 'alpha', requests: 54_321, tokens: 200_000 },
+      { model: 'fourth', requests: 1_234, tokens: 120_001 },
+      { model: 'fifth', requests: 100, tokens: 120_000 },
+      { model: leader, requests: 12, tokens: 12_345_678 }
     ]
-    const wrapper = await view({ ...available, top_models })
+    const wrapper = await view({ ...available, favorite_model: 'zero-excluded', top_models })
     const chapter = wrapper.get('.model')
     const rows = chapter.findAll('ol li')
     expect(rows.map(row => row.get('.rank').text())).toEqual(['01', '02', '03', '04', '05'])
-    expect(rows.map(row => row.get('.ranked-model-name').text())).toEqual(top_models.slice(0, 5).map(({ model }) => model))
-    expect(rows.map(row => row.get('.model-requests').text())).toEqual([
-      '12,345,678 次调用', '12,345 次调用', '12,345 次调用', '1,234 次调用', '100 次调用'
+    expect(rows.map(row => row.get('.ranked-model-name').text())).toEqual([leader, 'zulu', 'alpha', 'fourth', 'fifth'])
+    expect(rows.map(row => row.get('.model-tokens').text())).toEqual([
+      '12,345,678 Token', '200,000 Token', '200,000 Token', '120,001 Token', '120,000 Token'
     ])
+    expect(chapter.get('#annual-model-ranking').text()).toBe('模型 Token 用量排行')
     expect(chapter.text().split(leader)).toHaveLength(2)
-    expect(chapter.text()).not.toContain('not-ranked')
+    expect(chapter.text()).not.toContain('zero-excluded')
     expect(chapter.text()).toContain('按 2026 年留存的调用明细统计，可能不覆盖全年。')
     expect(chapter.get('.last-call').text()).toContain('00:43')
     expect(rows[0].get('.sr-only').text()).toBe('第 1 名')
@@ -230,37 +235,46 @@ describe('AnnualReportView', () => {
     const payload = JSON.stringify(rendered())
     const caption = wrapper.get('.save figcaption').text()
     expect(caption).toContain(leader)
-    for (const { model } of top_models.slice(1)) {
+    for (const { model } of top_models.filter((entry) => entry.model !== leader)) {
       expect(payload).not.toContain(model)
       expect(caption).not.toContain(model)
     }
     expect(payload).not.toContain('12,345,678')
     locale.value = 'en'
     await flushPromises()
-    expect(rows[0].get('.model-requests').text()).toBe('Calls: 12,345,678')
+    expect(chapter.get('#annual-model-ranking').text()).toBe('Models ranked by Token usage')
+    expect(rows[0].get('.model-tokens').text()).toBe('12,345,678 Token')
     expect(rows[0].get('.sr-only').text()).toBe('Rank 1')
   })
 
-  it('shows only the entries supplied when the ranking has fewer than five models', async () => {
-    const wrapper = await view({ ...available, top_models: [{ model: 'only-model', requests: 1 }] })
+  it('distinguishes genuine zero Tokens from omitted or invalid counts', async () => {
+    const wrapper = await view({ ...available, top_models: [
+      { model: 'request-only', requests: 9001 },
+      { model: 'broken-count', requests: 12, tokens: -1 },
+      { model: 'zero-model', requests: 1, tokens: 0 }
+    ] })
     const rows = wrapper.findAll('.annual-report-models li')
     expect(rows).toHaveLength(1)
-    expect(rows[0].get('.ranked-model-name').text()).toBe('only-model')
-    expect(rows[0].get('.model-requests').text()).toBe('1 次调用')
+    expect(rows[0].get('.ranked-model-name').text()).toBe('zero-model')
+    expect(rows[0].get('.model-tokens').text()).toBe('0 Token')
+    expect(rendered().favoriteModel.value).toBe('zero-model')
   })
 
-  it('preserves the legacy single model without inventing a count when the ranking is absent', async () => {
-    const chapter = (await view()).get('.model')
-    expect(chapter.get('.model-name').text()).toBe('test-model')
+  it.each([
+    { case: 'absent', top_models: undefined },
+    { case: 'request-only', top_models: [{ model: 'legacy-leader', requests: 500 }] }
+  ])('does not use a request-based favorite when the ranking is $case', async ({ top_models }) => {
+    const chapter = (await view({ ...available, top_models })).get('.model')
+    expect(chapter.text()).toContain('暂无可用的模型 Token 数据。')
+    expect(chapter.text()).not.toMatch(/test-model|legacy-leader|500 Token/)
     expect(chapter.find('ol').exists()).toBe(false)
-    expect(chapter.find('.model-requests').exists()).toBe(false)
-    expect(rendered().favoriteModel.value).toBe('test-model')
+    expect(rendered().favoriteModel.value).toBe('无数据')
   })
 
   it('shows no ranking for a known empty list without hiding the latest request or using a stale favorite', async () => {
     const chapter = (await view({ ...available, top_models: [] })).get('.model')
     expect(chapter.find('ol').exists()).toBe(false)
-    expect(chapter.text()).toContain('无数据')
+    expect(chapter.text()).toContain('暂无可用的模型 Token 数据。')
     expect(chapter.text()).not.toContain('test-model')
     expect(chapter.text()).not.toContain('0 次调用')
     expect(chapter.get('.last-call').text()).toContain('00:43')
@@ -271,7 +285,7 @@ describe('AnnualReportView', () => {
     const response = { ...available }
     Reflect.set(response, 'top_models', null)
     const chapter = (await view(response)).get('.model')
-    expect(chapter.text()).toContain('无数据')
+    expect(chapter.text()).toContain('暂无可用的模型 Token 数据。')
     expect(chapter.text()).not.toContain('test-model')
     expect(rendered().favoriteModel.value).toBe('无数据')
   })
@@ -372,7 +386,8 @@ describe('AnnualReportView', () => {
     const canvas = wrapper.get('canvas').element as HTMLCanvasElement
     expect([canvas.width, canvas.height]).toEqual([1080, 1920])
     expect(canvasMock.mock.lastCall?.[0]).toBe(canvas)
-    expect(wrapper.text()).toContain('✪ 137.58')
+    expect(wrapper.findAll('.annual-report-metrics dt').map(label => label.text())).toEqual(['Token 总量', '请求次数'])
+    expect(wrapper.get('.compute').text()).not.toMatch(/消费|137\.58/)
     expect(wrapper.text()).toContain('年度高峰日')
     expect(wrapper.findAll('.annual-report-chart-bar')).toHaveLength(1)
     expect(wrapper.findAll('.annual-report-chart-unavailable')).toHaveLength(1)
@@ -380,9 +395,11 @@ describe('AnnualReportView', () => {
     expect(rendered()).toMatchObject({
       brand: '本站 QA', nickname: '@星***', title: '高频调用者', tags: ['千次调用', '夜猫子'],
       scope: '统计期：2026-12-01 — 2026-12-23',
-      lastCall: { label: '最近调用', value: expect.stringContaining('00:43') },
       favoriteModel: { value: 'test-model' }
     })
+    expect(wrapper.get('.last-call').text()).toContain('00:43')
+    expect(wrapper.get('.save figcaption').text()).not.toMatch(/最近调用|00:43|仅统计留存|数据不全/)
+    for (const key of ['lastCall', 'logsBasis', 'partialNote']) expect(rendered()).not.toHaveProperty(key)
     expect(JSON.stringify(rendered())).not.toContain('137.58')
     expect(stubs.getAffiliateDetail).not.toHaveBeenCalled()
   })
@@ -405,16 +422,41 @@ describe('AnnualReportView', () => {
     expect(stubs.getAffiliateDetail).not.toHaveBeenCalled()
   })
 
-  it('shows the code reminder only for a successfully prepared invite on the same poster', async () => {
+  it('keeps the QQ image and caption when invites are removed, while hiding the private code', async () => {
+    const image = document.createElement('img')
+    groupQrMock.mockResolvedValue(image)
     store.cachedPublicSettings.affiliate_enabled = true
     const wrapper = await view()
     expect(stubs.getAffiliateDetail).toHaveBeenCalledTimes(1)
     expect(rendered().footer.invite?.code).toBe('QA_CODE-2026')
+    expect(canvasMock.mock.lastCall?.[2]).toBe(image)
+    expect(wrapper.get('.save figcaption').text()).toContain('扫码加入 QQ 群')
+    expect(wrapper.get('.save figcaption').text()).toContain('扫码注册')
     expect(wrapper.text()).toContain('保存的图片含你的邀请码')
     store.cachedPublicSettings.affiliate_enabled = false
+    locale.value = 'en'
     await flushPromises()
     expect(rendered().footer.invite).toBeNull()
     expect(wrapper.text()).not.toContain('QA_CODE-2026')
+    expect(canvasMock.mock.lastCall?.[2]).toBe(image)
+    expect(wrapper.get('.save figcaption').text()).toContain('Scan to join the QQ group')
+  })
+
+  it('waits for the QQ image before allowing PNG download and falls back if the image fails', async () => {
+    let failImage!: (reason: Error) => void
+    groupQrMock.mockReturnValue(new Promise((_, reject) => { failImage = reject }))
+    store.cachedPublicSettings.affiliate_enabled = true
+    const wrapper = await view()
+    const action = wrapper.get('.save .annual-action')
+    expect(action.attributes('disabled')).toBeDefined()
+    expect(canvasMock).not.toHaveBeenCalled()
+    expect(wrapper.get('.save figcaption').text()).not.toContain('扫码加入 QQ 群')
+    failImage(new Error('Image unavailable'))
+    await flushPromises()
+    expect(canvasMock.mock.lastCall?.[2]).toBeNull()
+    expect(rendered().footer.invite?.code).toBe('QA_CODE-2026')
+    expect(wrapper.get('.save figcaption').text()).not.toContain('扫码加入 QQ 群')
+    expect(action.attributes('disabled')).toBeUndefined()
   })
 
   it.each(['rejected', 'invalid'])('allows PNG download without an invite when the invite data is %s', async (failure) => {

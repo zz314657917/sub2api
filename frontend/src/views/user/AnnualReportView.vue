@@ -81,43 +81,29 @@
                   <dt>{{ t('usage.annualReport.requests') }}</dt>
                   <dd class="inline-number">{{ usageNumber(report.summary.requests) }}</dd>
                 </div>
-                <div class="reveal" style="--i: 2">
-                  <dt>{{ t('usage.annualReport.actualCost') }}</dt>
-                  <dd class="credit-number">{{ hasUsageData ? formatCreditAmount(report.summary.actual_cost) : t('usage.annualReport.unavailable') }}</dd>
-                </div>
               </dl>
-              <p class="note">{{ t('usage.annualReport.costNote') }}</p>
             </template>
             <template v-else-if="chapter === 'model'">
               <h2 id="annual-model">{{ chapterTitle(chapter) }}</h2>
-              <template v-if="topModels === undefined">
-                <p>{{ t('usage.annualReport.mostUsed') }}</p>
-                <strong class="model-name reveal">{{ posterContent.favoriteModel.value }}</strong>
-              </template>
-              <template v-else>
-                <h3 id="annual-model-ranking">{{ t('usage.annualReport.modelRanking') }}</h3>
-                <ol v-if="topModels.length" class="annual-report-models" role="list" aria-labelledby="annual-model-ranking">
-                  <li v-for="(model, i) in topModels" :key="model.model" class="reveal" :style="{ '--i': i }">
-                    <span class="sr-only">{{ t('usage.annualReport.modelRank', { rank: i + 1 }) }}</span>
-                    <span class="rank" aria-hidden="true">0{{ i + 1 }}</span>
-                    <strong class="ranked-model-name">{{ model.model }}</strong>
-                    <span class="model-requests">{{ model.requestsLabel }}</span>
-                  </li>
-                </ol>
-                <p v-else class="note">{{ t('usage.annualReport.unavailable') }}</p>
-              </template>
+              <h3 id="annual-model-ranking">{{ t('usage.annualReport.modelRanking') }}</h3>
+              <ol v-if="topModels.length" class="annual-report-models" role="list" aria-labelledby="annual-model-ranking">
+                <li v-for="(model, i) in topModels" :key="model.model" class="reveal" :style="{ '--i': i }">
+                  <span class="sr-only">{{ t('usage.annualReport.modelRank', { rank: i + 1 }) }}</span>
+                  <span class="rank" aria-hidden="true">0{{ i + 1 }}</span>
+                  <strong class="ranked-model-name">{{ model.model }}</strong>
+                  <span class="model-tokens">{{ t('usage.annualReport.modelTokens', { count: model.tokens.toLocaleString(locale) }) }}</span>
+                </li>
+              </ol>
+              <p v-else class="note">{{ t('usage.annualReport.modelRankingUnavailable') }}</p>
               <dl class="last-call">
-                <dt>{{ posterContent.lastCall.label }}</dt>
-                <dd>{{ posterContent.lastCall.value }}</dd>
+                <dt>{{ t('usage.annualReport.poster.lastCall') }}</dt>
+                <dd>{{ formatPosterCall(report.last_call_at, report.timezone, locale) ?? t('usage.annualReport.unavailable') }}</dd>
               </dl>
               <p class="note">{{ t('usage.annualReport.modelLogsBasis', { year: report.year }) }}</p>
             </template>
             <template v-else-if="chapter === 'highlights'">
               <h2 id="annual-highlights">{{ chapterTitle(chapter) }}</h2>
-              <div class="city-reading">
-                <p><Icon name="moon" class="moon-icon" aria-hidden="true" /> {{ t('usage.annualReport.nightRequests') }} <strong class="inline-number reveal">{{ usageNumber(report.summary.night_requests) }}</strong></p>
-                <p class="note">{{ t('usage.annualReport.nightHours', { timezone: report.timezone }) }}</p>
-              </div>
+              <p><Icon name="moon" class="moon-icon" aria-hidden="true" /> {{ t('usage.annualReport.nightRequests') }} <strong class="inline-number reveal">{{ usageNumber(report.summary.night_requests) }}</strong></p>
               <h3>{{ t('usage.annualReport.peakDays') }} · {{ t('usage.annualReport.peakOrder') }}</h3>
               <ol v-if="peakDays.length" class="annual-report-peaks">
                 <li v-for="(day, i) in peakDays" :key="day.date" class="reveal" :style="{ '--i': i }">
@@ -161,14 +147,13 @@
                       <dt>{{ metric.label }}</dt><dd>{{ displayMetric(metric.value) }}</dd>
                     </template>
                     <dt>{{ posterContent.favoriteModel.label }}</dt><dd>{{ posterContent.favoriteModel.value }}</dd>
-                    <dt>{{ posterContent.lastCall.label }}</dt><dd>{{ posterContent.lastCall.value }}</dd>
                   </dl>
-                  <p>{{ posterContent.logsBasis }}</p>
                   <ul v-if="posterContent.tags.length">
                     <li v-for="tag in posterContent.tags" :key="tag">{{ tag }}</li>
                   </ul>
-                  <p>{{ posterContent.scope }}. {{ posterContent.partialNote }}</p>
+                  <p>{{ posterContent.scope }}</p>
                   <p>{{ posterContent.footer.title }}. {{ posterContent.footer.note }} {{ posterContent.footer.invite?.code }}</p>
+                  <p v-if="groupQrVisible">{{ posterContent.footer.groupTitle }}</p>
                 </figcaption>
               </figure>
               <div class="annual-report-actions">
@@ -215,14 +200,13 @@ import Icon from '@/components/icons/Icon.vue'
 import { getAnnualReport, type UserAnnualReport } from '@/api/usage'
 import userAPI from '@/api/user'
 import { useAppStore } from '@/stores/app'
-import { formatCreditAmount } from '@/utils/credits'
 import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
 import { formatNumber } from '@/utils/format'
 import AnnualPixelCalendar from './AnnualPixelCalendar.vue'
 import AnnualPixelScene from './AnnualPixelScene.vue'
 import {
   POSTER_HEIGHT, POSTER_WIDTH, annualReportBadges, availableDateRange, createPosterInvite,
-  drawAnnualReportPoster, encodeAnnualReportPoster, formatPosterCall, formatPosterNumber,
+  drawAnnualReportPoster, encodeAnnualReportPoster, formatPosterCall, formatPosterNumber, loadPosterGroupQr,
   type PosterContent, type PosterInvite
 } from './annualReportPoster'
 
@@ -233,6 +217,7 @@ const loading = ref(true)
 const error = ref(false)
 const posterCanvas = ref<HTMLCanvasElement | null>(null)
 const posterReady = ref(false)
+const groupQrVisible = ref(false)
 const renderError = ref(false)
 const downloading = ref(false)
 const downloadError = ref(false)
@@ -253,10 +238,12 @@ const showPoster = computed(() => {
 
 const topModels = computed(() => {
   const models = report.value?.top_models
-  return models === undefined ? undefined : (models ?? []).slice(0, 5).map(({ model, requests }) => ({
-    model,
-    requestsLabel: t('usage.annualReport.modelRequests', { count: requests.toLocaleString(locale.value) })
-  }))
+  if (!Array.isArray(models)) return []
+  return models.flatMap((entry) => {
+    const model = typeof entry?.model === 'string' ? entry.model.trim() : ''
+    const tokens = entry?.tokens
+    return model && typeof tokens === 'number' && Number.isInteger(tokens) && tokens >= 0 ? [{ model, tokens }] : []
+  }).sort((a, b) => b.tokens - a.tokens).slice(0, 5)
 })
 const peakDays = computed(() => [...(report.value?.peak_days ?? [])].sort((a, b) => b.tokens - a.tokens).slice(0, 3))
 const badges = computed(() => report.value ? annualReportBadges(report.value.summary) : null)
@@ -344,13 +331,12 @@ const posterContent = computed<PosterContent | null>(() => {
   const data = report.value
   const awards = badges.value
   if (!data || !showPoster.value || !awards) return null
-  const { year, timezone, summary } = data
+  const { year, summary } = data
   const { title, tags } = awards
   const number = (value: number) => formatPosterNumber(value, locale.value)
   const days = data.days_since_registration
   const nickname = data.masked_username?.trim()
-  const model = (data.top_models === undefined ? data.favorite_model : data.top_models?.[0]?.model)?.trim()
-  const lastCall = formatPosterCall(data.last_call_at, timezone, locale.value)
+  const model = topModels.value[0]?.model
   const posterInvite = inviteEnabled.value ? invite.value : null
 
   return {
@@ -368,15 +354,13 @@ const posterContent = computed<PosterContent | null>(() => {
       { label: t('usage.annualReport.tokens'), value: hasUsageData.value ? number(summary.tokens) : '—' }
     ],
     favoriteModel: { label: t('usage.annualReport.poster.favoriteModel'), value: model || t('usage.annualReport.unavailable') },
-    lastCall: { label: t('usage.annualReport.poster.lastCall'), value: lastCall ?? t('usage.annualReport.unavailable') },
-    logsBasis: t('usage.annualReport.poster.logsBasis'),
     tags: tags.map((tag) => t(`usage.annualReport.poster.tags.${tag}`)),
     scope: t('usage.annualReport.poster.scope', { range: coverageRange.value ?? t('usage.annualReport.poster.unknownScope') }),
-    partialNote: data.coverage.complete ? null : t('usage.annualReport.poster.partialScope'),
     footer: {
       title: t(posterInvite ? 'usage.annualReport.poster.inviteTitle' : 'usage.annualReport.poster.noInviteTitle'),
       note: t(posterInvite ? 'usage.annualReport.poster.inviteCodeLabel' : 'usage.annualReport.poster.noInviteNote'),
-      invite: posterInvite
+      invite: posterInvite,
+      groupTitle: t('usage.annualReport.poster.groupTitle')
     }
   }
 })
@@ -389,7 +373,7 @@ watch([showPoster, inviteEnabled], async ([available, enabled], _, onCleanup) =>
   onCleanup(() => { cancelled = true })
   try {
     const detail = await userAPI.getAffiliateDetail()
-    if (!cancelled) invite.value = createPosterInvite(window.location.origin, detail.aff_code)
+    if (!cancelled) invite.value = createPosterInvite(detail.aff_code)
   } catch {
     // Invitations are optional. A request or QR failure must not hide the report.
   } finally {
@@ -399,14 +383,16 @@ watch([showPoster, inviteEnabled], async ([available, enabled], _, onCleanup) =>
 
 watch([posterCanvas, posterContent], async ([canvas, content], _, onCleanup) => {
   posterReady.value = false
+  groupQrVisible.value = false
   renderError.value = false
   if (!canvas || !content) return
   let cancelled = false
   onCleanup(() => { cancelled = true })
   try {
-    await document.fonts?.ready
+    const [, groupQr] = await Promise.all([document.fonts?.ready, loadPosterGroupQr().catch(() => null)])
     if (cancelled) return
-    drawAnnualReportPoster(canvas, content)
+    drawAnnualReportPoster(canvas, content, groupQr)
+    groupQrVisible.value = groupQr !== null
     posterReady.value = true
   } catch {
     if (!cancelled) renderError.value = true
@@ -500,11 +486,21 @@ onMounted(loadReport)
   scroll-snap-align: start;
   background: #1a1333;
 }
-.cover, .meeting { --annual-ground-height: clamp(10rem, 36cqh, 22rem); }
+.cover, .meeting {
+  --annual-ground-height: clamp(6rem, 36cqh, 22rem);
+  /* Equal insets keep the whole group centered, with room for the lower scenery. */
+  padding-block: clamp(1rem, 20cqh, 12rem);
+}
 .cover { --gold: #633352; --muted: #3e3853; background: #f8c9ad; color: #231d37; }
 .meeting { --gold: #235342; --muted: #254e56; background: #c9e8d7; color: #172f3d; }
-.footprint { --annual-ground-height: clamp(5.25rem, 19cqh, 12rem); background: #1e153f; }
-.compute { --gold: #adfade; background: #122b39; }
+.footprint { --annual-ground-height: clamp(7rem, 28cqh, 19rem); background: #1e153f; }
+.compute {
+  --annual-ground-height: clamp(8.75rem, 32cqh, 22rem);
+  --gold: #ffd891;
+  --muted: #ffe1cd;
+  background: #392542;
+  padding-block-end: calc(var(--annual-ground-height) * .8);
+}
 .model { --gold: #b5eaff; background: #17253f; }
 .highlights { background: #211739; }
 .identity { background: #32203d; }
@@ -524,13 +520,12 @@ onMounted(loadReport)
   font-variant-numeric: tabular-nums;
 }
 .chapter-stop { color: var(--gold); font: 700 .77rem/1.27 ui-monospace, monospace; letter-spacing: .09em; }
-.cover .chapter-body, .meeting .chapter-body, .footprint .chapter-body { margin-block: 0 auto; }
-.footprint .chapter-body { width: min(100%, 49rem); justify-items: start; text-align: start; }
-.cover h1 { font-size: clamp(2rem, 8cqw, 5rem); }
+.footprint { padding-block-end: calc(var(--annual-ground-height) * .82); }
+.footprint .chapter-body { width: min(100%, 65rem); }
+.cover .chapter-body h1 { font-size: clamp(2rem, 8cqw, 4.5rem); }
 .cover-brand { color: var(--muted); font-weight: 650; }
-.traveler-card, .city-reading, .title-card { padding: clamp(.65rem, 2cqh, 1.05rem) clamp(.85rem, 4cqw, 2rem); }
+.traveler-card, .title-card { padding: clamp(.65rem, 2cqh, 1.05rem) clamp(.85rem, 4cqw, 2rem); }
 .traveler-card { min-width: min(100%, 17rem); background: #f9ffe4e8; border: 2px solid #537965; box-shadow: 4px 4px #466e64; }
-.city-reading { background: #201637de; }
 .title-card { background: #31203df0; border: 2px solid #f0bd82; box-shadow: 4px 4px #190e34; }
 .title-card p { margin-block: .3rem .65rem; }
 .footprint-switch { display: flex; flex-wrap: wrap; gap: .3rem; }
@@ -555,11 +550,17 @@ onMounted(loadReport)
 .chart-track { display: flex; height: clamp(5rem, 24cqh, 12rem); justify-content: center; align-items: end; border-bottom: 1px solid #d6cce95c; }
 .annual-report-chart-unavailable { align-self: center; color: var(--muted); }
 .annual-report-chart-bar { width: min(60%, 2rem); background: linear-gradient(#ffe1a0, #cc8cdd 48%, #7b5cca); border-radius: .35rem .35rem 0 0; transform-origin: bottom; }
-.annual-report-metrics { display: grid; width: min(100%, 33rem); grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
-.annual-report-metrics > div { padding: .55rem .4rem; border: 1px solid #70b7be; background: #102739eb; }
-.annual-report-metrics .core-reading { grid-column: 1 / -1; }
-.annual-report-metrics dt { margin-bottom: .2rem; color: var(--muted); }
-.credit-number { font-size: clamp(1.2rem, 4cqw, 1.65rem); color: #ffe09a; font-weight: 750; }
+.annual-report-metrics {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: clamp(.85rem, 4cqh, 2.1rem);
+  margin-block: clamp(.25rem, 1.6cqh, 1rem) .3rem;
+}
+.annual-report-metrics dt { margin-bottom: .25rem; color: var(--muted); }
+.core-reading dt { font-size: clamp(1.125rem, 2.5cqw, 1.5rem); }
+.annual-report-metrics .hero-number { color: #ffe5b4; font-size: clamp(3rem, 16cqw, 8.5rem); }
+.annual-report-metrics .inline-number { margin-inline: 0; font-size: clamp(1.5rem, 4cqw, 2.1rem); }
 .model .chapter-body { gap: clamp(.4rem, 1.3cqh, .9rem); }
 .model-name { font-size: clamp(1.8rem, 6.5cqw, 4rem); max-width: 100%; }
 .annual-report-models { --rank-column: minmax(1.65rem, max-content); width: min(100%, 36rem); }
@@ -578,9 +579,9 @@ onMounted(loadReport)
   color: #ffe09a;
 }
 .annual-report-models .rank { color: var(--muted); font-size: 1.05rem; white-space: nowrap; }
-.annual-report-models li:first-child :is(.rank, .model-requests) { color: inherit; }
+.annual-report-models li:first-child :is(.rank, .model-tokens) { color: inherit; }
 .ranked-model-name { font-size: clamp(.95rem, 3cqw, 1.25rem); font-weight: 680; }
-.model-requests { color: var(--muted); font-size: .85rem; text-align: end; }
+.model-tokens { color: var(--muted); font-size: clamp(.83rem, 2.3cqw, 1rem); text-align: end; }
 .last-call { margin-top: .7rem; }
 .last-call dt { color: var(--muted); font-size: .9rem; }
 .last-call dd { font-size: 1.2rem; }
@@ -619,16 +620,17 @@ onMounted(loadReport)
   .chart-track { height: clamp(3rem, 12cqh, 6rem); }
 }
 @container (max-width: 37rem) {
-  .footprint { --annual-ground-height: 5.25rem; padding-block-start: .9rem; }
+  .footprint { --annual-ground-height: 5.25rem; padding-block: .75rem 4.35rem; }
   .footprint .chapter-body { gap: .4rem; }
   .footprint h2 { font-size: 1.5rem; }
   .footprint-switch button { min-height: 1.75rem; padding-inline: .5rem; }
+  .compute { --annual-ground-height: clamp(8rem, 28cqh, 13rem); }
 }
 @container (max-width: 23rem) {
   .page-counter { display: none; }
   .annual-report-chart { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .annual-report-models li { grid-template-columns: var(--rank-column) minmax(0, 1fr); row-gap: .15rem; }
-  .model-requests { grid-column: 2; text-align: start; }
+  .model-tokens { grid-column: 2; text-align: start; }
 }
 @container (max-height: 28rem) {
   .annual-reader { scroll-snap-type: none; }

@@ -45,7 +45,10 @@ type annualReportHandlerHighlightsRepo struct {
 
 func (r *annualReportHandlerHighlightsRepo) GetUserAnnualUsageHighlights(_ context.Context, id int64, _, _, _ time.Time) ([]service.UserAnnualReportModelStat, time.Time, error) {
 	r.requestedIDs = append(r.requestedIDs, id)
-	return []service.UserAnnualReportModelStat{{Model: "client-alias", Requests: 1234}, {Model: "other-alias", Requests: 25}}, time.Time{}, nil
+	return []service.UserAnnualReportModelStat{
+		{Model: "client-alias", Requests: 25, Tokens: 8_000_000_000},
+		{Model: "other-alias", Requests: 1234, Tokens: 4567},
+	}, time.Time{}, nil
 }
 
 func TestAnnualReportHTTPTopModelsForAuthenticatedUser(t *testing.T) {
@@ -75,7 +78,7 @@ func TestAnnualReportHTTPTopModelsForAuthenticatedUser(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &envelope))
 	require.JSONEq(t, `[{"date":"2026-01-01","requests":1234,"tokens":4567},{"date":"2026-01-03","requests":0,"tokens":0}]`, string(envelope.Data.DailyUsage))
-	require.JSONEq(t, `[{"model":"client-alias","requests":1234},{"model":"other-alias","requests":25}]`, string(envelope.Data.TopModels))
+	require.JSONEq(t, `[{"model":"client-alias","requests":25,"tokens":8000000000},{"model":"other-alias","requests":1234,"tokens":4567}]`, string(envelope.Data.TopModels))
 	require.Equal(t, "client-alias", envelope.Data.FavoriteModel)
 	require.Nil(t, envelope.Data.LastCallAt)
 }

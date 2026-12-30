@@ -162,7 +162,7 @@ export interface UserAnnualReport {
   masked_username: string | null
   days_since_registration: number | null
   favorite_model: string | null
-  top_models?: Array<{ model: string; requests: number }>
+  top_models?: Array<{ model: string; requests: number; tokens?: number }>
   last_call_at: string | null
   coverage: {
     start_date: string

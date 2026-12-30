@@ -150,18 +150,18 @@ async function onDayKey(event: KeyboardEvent, day: AnnualCalendarDay) {
 </script>
 
 <style scoped>
-.pixel-calendar { --legend: #e4d5f0; width: min(100%, 49rem); color: #fff4dd; }
-.calendar-intro { margin-bottom: .5rem; color: var(--legend); font-size: .88rem; text-align: start; }
-.year-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .5rem clamp(.15rem, 1cqw, .85rem); }
-.month-button { display: grid; justify-items: start; gap: .3rem; padding: .2rem .23rem .25rem; min-width: 0; text-align: start; border: 1px solid transparent; }
+.pixel-calendar { --legend: #e4d5f0; width: 100%; color: #fff4dd; }
+.calendar-intro { margin-bottom: clamp(.4rem, 1.4cqh, .9rem); color: var(--legend); font-size: clamp(.88rem, 1.7cqw, 1rem); }
+.year-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: clamp(.45rem, 1.8cqh, 1.3rem) clamp(.25rem, 1.15cqw, 1.1rem); }
+.month-button { display: grid; justify-items: center; gap: .46rem; padding: .38rem .23rem; min-width: 0; border: 1px solid transparent; }
 .month-button:hover { border-color: #bcb1e7; background: #15112e99; }
-.month-name { color: #fff4dd; font: 750 clamp(.75rem, 3cqw, 1.15rem)/1 ui-monospace, monospace; }
+.month-name { color: #fff4dd; font: 750 clamp(.82rem, 2cqw, 1.25rem)/1 ui-monospace, monospace; }
 .month-overview {
   display: grid;
   grid-template: repeat(6, 1fr) / repeat(7, 1fr);
   grid-auto-flow: row;
-  gap: clamp(1px, .58cqw, 3px);
-  width: min(100%, 4.65rem);
+  gap: clamp(1px, .38cqw, 4px);
+  width: min(100%, clamp(4.65rem, 13cqh, 7.8rem));
 }
 .day-pixel { display: block; aspect-ratio: 1; min-width: 0; }
 [data-state="zero"] { background: #554575; }
@@ -171,10 +171,10 @@ async function onDayKey(event: KeyboardEvent, day: AnnualCalendarDay) {
 [data-level="2"] { background: #83eee0; }
 [data-level="3"] { background: #ffda8e; }
 [data-level="4"] { background: #fff7d8; box-shadow: 0 0 6px #fff1b99c; }
-.calendar-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: start; gap: .35rem .85rem; margin-block: .6rem; color: var(--legend); font-size: .76rem; }
+.calendar-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .35rem 1rem; margin-block: clamp(.6rem, 1.65cqh, 1.1rem); color: var(--legend); font-size: .8rem; }
 .calendar-legend li, .legend-swatches { display: flex; align-items: center; gap: .27rem; }
 .calendar-legend .day-pixel { width: .65rem; }
-.calendar-summary { border-top: 2px solid #fff3cf; padding: .55rem .4rem; background: #2b1d46e8; color: #fff1d8; text-align: center; }
+.calendar-summary { border-top: 1px solid #f2d2f0a8; padding: clamp(.55rem, 1.8cqh, 1rem) .4rem 0; color: #fff1d8; text-align: center; }
 .calendar-summary dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .calendar-summary dl > div { min-width: 0; padding: .1rem .2rem; }
 .calendar-summary dl > div + div { border-inline-start: 1px solid #ab90bb; }
@@ -217,6 +217,7 @@ async function onDayKey(event: KeyboardEvent, day: AnnualCalendarDay) {
   .calendar-intro { margin-bottom: .25rem; font-size: .8rem; }
   .year-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: .2rem; }
   .month-button { gap: .2rem; padding-block: .1rem; }
+  .month-name { font-size: clamp(.75rem, 3cqw, 1rem); }
   .month-overview { width: min(100%, 3.5rem); }
   .calendar-legend { gap: .15rem .42rem; margin-block: .25rem; font-size: .68rem; }
   .calendar-legend li, .legend-swatches { gap: .19rem; white-space: nowrap; }

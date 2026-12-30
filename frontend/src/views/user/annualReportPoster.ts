@@ -1,4 +1,5 @@
 import QRCode from 'qrcode'
+import groupQrUrl from '@/assets/annual-report-qq-group.png'
 import type { UserAnnualReport } from '@/api/usage'
 import { robotWaving, sunset } from './annualPixelArt'
 
@@ -9,6 +10,9 @@ const DAY_MS = 86_400_000
 const EDGE = 68
 const INNER_WIDTH = POSTER_WIDTH - EDGE * 2
 const FONT = 'system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'
+const REGISTRATION_URL = 'https://cn-api.3zapi.com/register'
+const GROUP_QR_LOAD_TIMEOUT = 5_000
+let groupQrPromise: Promise<HTMLImageElement | null> | undefined
 
 export type PosterTitle = 'token' | 'requests' | 'active' | 'first' | 'none'
 export type PosterTag = 'requests' | 'active' | 'night'
@@ -74,16 +78,32 @@ export interface PosterInvite {
   modules: { size: number; data: Uint8Array }
 }
 
-export function createPosterInvite(origin: string, code: string): PosterInvite | null {
+export function createPosterInvite(code: string): PosterInvite | null {
   // Match the affiliate API's original-code format; do not guess a replacement code.
   if (typeof code !== 'string' || code.trim() !== code || !/^[a-z0-9_-]{4,32}$/i.test(code)) return null
   try {
-    const link = `${origin}/register?aff=${encodeURIComponent(code)}`
+    const link = `${REGISTRATION_URL}?aff=${encodeURIComponent(code)}`
     const { modules } = QRCode.create(link, { errorCorrectionLevel: 'M' })
     return { code, modules }
   } catch {
     return null
   }
+}
+
+export function loadPosterGroupQr(): Promise<HTMLImageElement | null> {
+  groupQrPromise ??= new Promise((resolve) => {
+    const image = new Image()
+    const settle = (result: HTMLImageElement | null) => {
+      clearTimeout(timeout)
+      image.onload = image.onerror = null
+      resolve(result)
+    }
+    const timeout = setTimeout(() => settle(null), GROUP_QR_LOAD_TIMEOUT)
+    image.onload = () => settle(image.naturalWidth && image.naturalHeight ? image : null)
+    image.onerror = () => settle(null)
+    image.src = groupQrUrl
+  })
+  return groupQrPromise
 }
 
 export interface PosterContent {
@@ -96,15 +116,12 @@ export interface PosterContent {
   titleNote: string
   metrics: { label: string; value: string }[]
   favoriteModel: { label: string; value: string }
-  lastCall: { label: string; value: string }
-  logsBasis: string
   tags: string[]
   scope: string
-  partialNote: string | null
-  footer: { title: string; note: string; invite: PosterInvite | null }
+  footer: { title: string; note: string; invite: PosterInvite | null; groupTitle: string }
 }
 
-export function drawAnnualReportPoster(canvas: HTMLCanvasElement, content: PosterContent): void {
+export function drawAnnualReportPoster(canvas: HTMLCanvasElement, content: PosterContent, groupQr: HTMLImageElement | null): void {
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('The browser does not provide a 2D canvas context')
   ctx.textBaseline = 'middle'
@@ -131,10 +148,10 @@ export function drawAnnualReportPoster(canvas: HTMLCanvasElement, content: Poste
   const cardWidth = (INNER_WIDTH - gap) / 2
   content.metrics.forEach(({ label, value }, index) => {
     const x = EDGE + (index % 2) * (cardWidth + gap)
-    const y = 1004 + Math.floor(index / 2) * 114
-    panel(ctx, x, y, cardWidth, 102, '#30264d', '#503964')
-    text(ctx, label, x + 24, y + 30, cardWidth - 48, 28, 20, 620, '#e5d5ed')
-    text(ctx, value, x + 24, y + 70, cardWidth - 48, 49, 29, 820, '#fff1d6')
+    const y = 1004 + Math.floor(index / 2) * 168
+    panel(ctx, x, y, cardWidth, 152, '#30264d', '#503964')
+    text(ctx, label, x + 24, y + 37, cardWidth - 48, 34, 22, 620, '#e5d5ed')
+    text(ctx, value, x + 24, y + 99, cardWidth - 48, 66, 29, 820, '#fff1d6')
   })
 
   const tagMax = (INNER_WIDTH - 32) / 3
@@ -142,36 +159,50 @@ export function drawAnnualReportPoster(canvas: HTMLCanvasElement, content: Poste
   for (const label of content.tags) {
     setFont(ctx, 27, 650)
     const width = Math.min(tagMax, Math.ceil(ctx.measureText(label).width) + 40)
-    panel(ctx, tagX, 1238, width, 46, '#523562')
-    text(ctx, label, tagX + width / 2, 1261, width - 24, 27, 20, 650, '#fff1d4', 'center')
+    panel(ctx, tagX, 1344, width, 46, '#523562')
+    text(ctx, label, tagX + width / 2, 1367, width - 24, 27, 20, 650, '#fff1d4', 'center')
     tagX += width + 16
   }
 
-  const detailY = content.tags.length ? 1321 : 1271
+  const detailY = content.tags.length ? 1436 : 1403
   sparkle(ctx, EDGE + 14, detailY, 3, sunset.mint)
   text(ctx, content.favoriteModel.label, EDGE + 36, detailY, INNER_WIDTH - 36, 29, 22, 680, sunset.mint)
-  text(ctx, content.favoriteModel.value, EDGE, detailY + 49, INNER_WIDTH, 49, 26, 820, sunset.cream)
-  text(ctx, `${content.lastCall.label} · ${content.lastCall.value}`, EDGE, detailY + 103, INNER_WIDTH, 34, 23, 610, '#fff1f7')
-  text(ctx, content.logsBasis, EDGE, detailY + 146, INNER_WIDTH, 28, 21, 500, '#e6d1e8')
+  text(ctx, content.favoriteModel.value, EDGE, detailY + 53, INNER_WIDTH, 49, 26, 820, sunset.cream)
 
-  rect(ctx, EDGE, 1508, INNER_WIDTH, 3, '#674873')
-  text(ctx, content.scope, EDGE, 1551, INNER_WIDTH, 31, 22, 650, '#f2dff5')
-  if (content.partialNote) text(ctx, content.partialNote, EDGE, 1597, INNER_WIDTH, 29, 22, 550, '#e1bfdc')
+  rect(ctx, EDGE, 1544, INNER_WIDTH, 3, '#674873')
+  text(ctx, content.scope, EDGE, 1588, INNER_WIDTH, 31, 22, 650, '#f2dff5')
+  drawFooter(ctx, content.footer, groupQr)
+}
 
-  if (content.footer.invite) {
-    const { code, modules } = content.footer.invite
-    panel(ctx, EDGE, 1651, INNER_WIDTH, 193, '#fff', '#dfbaaa')
-    drawInviteMatrix(ctx, modules, EDGE + 19, 1660, 174)
-    const x = EDGE + 211
-    const available = INNER_WIDTH - 244
-    text(ctx, content.footer.title, x, 1708, available, 41, 26, 800, sunset.ink)
-    text(ctx, content.footer.note, x, 1752, available, 28, 22, 650, '#653b58')
-    text(ctx, code, x, 1794, available, 33, 20, 750, '#843c48')
+function drawFooter(ctx: CanvasRenderingContext2D, footer: PosterContent['footer'], groupQr: HTMLImageElement | null): void {
+  const y = 1618
+  const height = 282
+  const gap = 16
+  const width = groupQr ? (INNER_WIDTH - gap) / 2 : INNER_WIDTH
+  const center = EDGE + width / 2
+  const labelWidth = width - 40
+
+  if (footer.invite) {
+    panel(ctx, EDGE, y, width, height, '#fff', '#dfbaaa')
+    text(ctx, footer.title, center, 1646, labelWidth, 33, 22, 800, sunset.ink, 'center')
+    const qrWidth = 188
+    drawInviteMatrix(ctx, footer.invite.modules, center - qrWidth / 2, 1661, qrWidth)
+    text(ctx, footer.note, center, 1855, labelWidth, 19, 16, 650, '#653b58', 'center')
+    text(ctx, footer.invite.code, center, 1878, labelWidth, 27, 13, 750, '#843c48', 'center')
   } else {
-    panel(ctx, EDGE, 1651, INNER_WIDTH, 193, '#432a53', '#795474')
-    sparkle(ctx, EDGE + 54, 1748, 7, sunset.gold)
-    text(ctx, content.footer.title, EDGE + 109, 1720, INNER_WIDTH - 141, 39, 27, 750, sunset.cream)
-    text(ctx, content.footer.note, EDGE + 109, 1776, INNER_WIDTH - 141, 30, 22, 520, '#ecd3e8')
+    panel(ctx, EDGE, y, width, height, '#432a53', '#795474')
+    sparkle(ctx, center, 1701, 6, sunset.gold)
+    text(ctx, footer.title, center, 1761, labelWidth, 37, 22, 750, sunset.cream, 'center')
+    text(ctx, footer.note, center, 1812, labelWidth, 29, 20, 520, '#ecd3e8', 'center')
+  }
+
+  if (groupQr) {
+    const x = EDGE + width + gap
+    const groupCenter = x + width / 2
+    panel(ctx, x, y, width, height, '#fff', '#bba0cc')
+    text(ctx, footer.groupTitle, groupCenter, 1646, labelWidth, 33, 22, 800, sunset.ink, 'center')
+    // Use the supplied raster at native size and leave the panel white around it.
+    ctx.drawImage(groupQr, groupCenter - Math.floor(groupQr.naturalWidth / 2), 1661)
   }
 }
 

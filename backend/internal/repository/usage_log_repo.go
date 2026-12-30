@@ -272,16 +272,18 @@ func (r *usageLogRepository) GetUserAnnualUsageHighlights(ctx context.Context, u
 	const query = `
 		WITH by_model AS (
 			SELECT NULLIF(BTRIM(requested_model, E' \t\n\r\f\013\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000'), '') COLLATE "C" AS requested_name,
-			       COUNT(*) AS requests, MAX(created_at) AS last_call_at
+			       COUNT(*) AS requests,
+			       SUM(input_tokens::bigint + output_tokens + cache_creation_tokens + cache_read_tokens) AS tokens,
+			       MAX(created_at) AS last_call_at
 			FROM usage_logs
 			WHERE user_id = $1 AND created_at >= $2 AND created_at < $3 AND created_at <= $4
 			GROUP BY 1
 		), top_models AS (
-			SELECT requested_name, requests FROM by_model WHERE requested_name IS NOT NULL
-			ORDER BY requests DESC, requested_name ASC LIMIT 5
+			SELECT requested_name, requests, tokens FROM by_model WHERE requested_name IS NOT NULL
+			ORDER BY tokens DESC, requested_name ASC LIMIT 5
 		)
-		SELECT (SELECT COALESCE(json_agg(json_build_object('model', requested_name, 'requests', requests)
-		                        ORDER BY requests DESC, requested_name ASC), '[]'::json) FROM top_models),
+		SELECT (SELECT COALESCE(json_agg(json_build_object('model', requested_name, 'requests', requests, 'tokens', tokens)
+		                        ORDER BY tokens DESC, requested_name ASC), '[]'::json) FROM top_models),
 		       MAX(last_call_at)
 		FROM by_model`
 	var encoded []byte
