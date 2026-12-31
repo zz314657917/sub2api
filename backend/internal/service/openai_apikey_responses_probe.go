@@ -24,10 +24,6 @@ const responsesProbeMaxBodyBytes = 256 * 1024
 
 // openaiResponsesProbePayload 构造探测使用的 Responses 请求体。
 // 携带一个必选工具，只有响应 output 中出现 function_call 才视为工具路径可用。
-//
-// 注意：探测的目标是区分"端点存在"与"端点不存在"——只要上游返回非 404 的
-// 4xx/5xx（如 400 invalid_request_error / 401 unauthorized / 422 等），
-// 都视为"端点存在 → 支持 Responses"。仅 404 / 405 视为"端点不存在"。
 func openaiResponsesProbePayload(modelID string) []byte {
 	if strings.TrimSpace(modelID) == "" {
 		modelID = openai.DefaultTestModel
@@ -80,6 +76,12 @@ func selectResponsesProbeModel(account *Account) string {
 		return openai.DefaultTestModel
 	}
 	sort.Strings(candidates)
+	// 优先用通用文本模型，避免用审核、图像等专用模型判断工具能力。
+	for _, candidate := range candidates {
+		if strings.HasPrefix(candidate, "gpt-") && !isOpenAIImageGenerationModel(candidate) {
+			return candidate
+		}
+	}
 	return candidates[0]
 }
 
@@ -89,7 +91,8 @@ func selectResponsesProbeModel(account *Account) string {
 // 调用时机：账号创建/更新后，且仅当 platform=openai && type=apikey 时。
 //
 // 探测策略（参见包文档 internal/pkg/openai_compat）：
-//   - 上游 404 / 405 → 不支持，写 false
+//   - 400 / 404 明确提示探测模型不可用 → 不覆盖端点能力标记
+//   - 其他 404 / 405 → 不支持，写 false
 //   - 上游 2xx → 已完成响应的 output 含 function_call 才写 true，否则写 false
 //   - 上游 2xx 但响应因 failed 或 max_output_tokens 不完整 → 不写标记，保持 unknown
 //   - 其他 4xx（401/422/400 等）/ 5xx → 端点存在但无法判定工具能力，保守写 true
@@ -219,7 +222,51 @@ func isResponsesEndpointSupportedByStatus(status int) bool {
 	return true
 }
 
+func isResponsesProbeModelUnavailable(status int, body []byte) bool {
+	if status != http.StatusBadRequest && status != http.StatusNotFound {
+		return false
+	}
+	for _, path := range []string{"error.code", "error.type", "response.error.code", "response.error.type"} {
+		switch strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, path).String())) {
+		case "model_not_found", "model_not_available", "unsupported_model", "invalid_model":
+			return true
+		}
+	}
+	return isExplicitOpenAIModelAvailabilityMessage(extractUpstreamErrorMessage(body))
+}
+
+func isExplicitOpenAIModelAvailabilityMessage(value string) bool {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return false
+	}
+	for _, phrase := range []string{
+		"model not found",
+		"model does not exist",
+		"model is unavailable",
+		"model is not available",
+		"model is unsupported",
+		"model is not supported",
+		"unsupported model",
+	} {
+		if strings.Contains(value, phrase) {
+			return true
+		}
+	}
+	// 模型名可能夹在主语与错误短语之间，不能把不支持某项功能误判为模型缺失。
+	if strings.HasPrefix(value, "the model ") || strings.HasPrefix(value, "model ") {
+		return strings.Contains(value, " does not exist") ||
+			strings.Contains(value, " was not found") ||
+			strings.Contains(value, " is unavailable") ||
+			strings.Contains(value, " is not available")
+	}
+	return false
+}
+
 func decideResponsesProbeSupport(status int, body []byte) bool {
+	if isResponsesProbeModelUnavailable(status, body) {
+		return true // 模型错误不代表端点不支持，调用方不会持久化该结果。
+	}
 	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
 		return false
 	}
@@ -233,6 +280,9 @@ func decideResponsesProbeSupport(status int, body []byte) bool {
 // replace the unknown capability state. Failed and output-token-truncated 2xx
 // Responses payloads do not establish whether the required function call works.
 func responsesProbeVerdictIsConclusive(status int, body []byte) bool {
+	if isResponsesProbeModelUnavailable(status, body) {
+		return false
+	}
 	if status < http.StatusOK || status >= http.StatusMultipleChoices {
 		return true
 	}

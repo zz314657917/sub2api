@@ -61,6 +61,38 @@ func TestProbeOpenAIAPIKeyResponsesSupport_InconclusiveResponseKeepsUnknown(t *t
 	}
 }
 
+func TestResponsesProbeModelUnavailableIsInconclusive(t *testing.T) {
+	for _, tt := range []struct {
+		status int
+		body   string
+	}{
+		{404, `{"error":{"type":"model_not_found","message":"Model codex-auto-review is not supported by any configured account in this group"}}`},
+		{404, `{"error":{"code":"model_not_available"}}`},
+		{404, `{"error":{"message":"The model missing does not exist"}}`},
+		{400, `{"response":{"error":{"code":"unsupported_model"}}}`},
+		{400, `{"response":{"error":{"type":"invalid_model"}}}`},
+	} {
+		require.False(t, responsesProbeVerdictIsConclusive(tt.status, []byte(tt.body)), tt.body)
+		require.True(t, decideResponsesProbeSupport(tt.status, []byte(tt.body)), tt.body)
+		account := Account{ID: 96, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk-test"}}
+		repo := &responsesProbeVerdictAccountRepo{stubOpenAIAccountRepo: stubOpenAIAccountRepo{accounts: []Account{account}}}
+		upstream := &httpUpstreamRecorder{resp: &http.Response{
+			StatusCode: tt.status, Body: io.NopCloser(strings.NewReader(tt.body)),
+		}}
+		svc := &AccountTestService{accountRepo: repo, cfg: &config.Config{}, httpUpstream: upstream}
+		svc.ProbeOpenAIAPIKeyResponsesSupport(context.Background(), account.ID)
+		require.Len(t, upstream.requests, 1)
+		require.Empty(t, repo.updateExtraCalls, tt.body)
+	}
+}
+
+func TestSelectResponsesProbeModelPrefersGeneralTextModel(t *testing.T) {
+	account := &Account{Credentials: map[string]any{"model_mapping": map[string]any{
+		"codex-auto-review": "codex-auto-review", "gpt-image-2": "gpt-image-2", "gpt-5.5": "gpt-5.5",
+	}}}
+	require.Equal(t, "gpt-5.5", selectResponsesProbeModel(account))
+}
+
 func TestProbeOpenAIAPIKeyResponsesSupport_ConclusiveResponsesStillPersist(t *testing.T) {
 	t.Parallel()
 
