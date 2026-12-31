@@ -5,13 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"hash/fnv"
 	"log/slog"
+	"maps"
 	"net/url"
 	"reflect"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -68,14 +69,6 @@ type Account struct {
 	AccountGroups []AccountGroup
 	GroupIDs      []int64
 	Groups        []*Group
-
-	// model_mapping 热路径缓存（非持久化字段）
-	modelMappingCache               map[string]string
-	modelMappingCacheReady          bool
-	modelMappingCacheCredentialsPtr uintptr
-	modelMappingCacheRawPtr         uintptr
-	modelMappingCacheRawLen         int
-	modelMappingCacheRawSig         uint64
 }
 
 func (a *Account) IsShadow() bool { return a != nil && a.ParentAccountID != nil }
@@ -731,83 +724,67 @@ func stringMappingFromRaw(raw any) map[string]string {
 	}
 }
 
-func (a *Account) GetModelMapping() map[string]string {
-	credentialsPtr := mapPtr(a.Credentials)
-	rawMapping, _ := a.Credentials["model_mapping"].(map[string]any)
-	rawPtr := mapPtr(rawMapping)
-	rawLen := len(rawMapping)
-	rawSig := uint64(0)
-	rawSigReady := false
+// Store cache entries outside Account so even a concurrent plain value copy of
+// an Account doesn't race with a reader publishing a mapping. Cache slots hold
+// only bounded, immutable snapshots, never a pointer to Account or Credentials.
+var accountModelMappingCache [1024]atomic.Pointer[accountModelMappingSnapshot]
 
-	if a.modelMappingCacheReady &&
-		a.modelMappingCacheCredentialsPtr == credentialsPtr &&
-		a.modelMappingCacheRawPtr == rawPtr &&
-		a.modelMappingCacheRawLen == rawLen {
-		rawSig = modelMappingSignature(rawMapping)
-		rawSigReady = true
-		if a.modelMappingCacheRawSig == rawSig {
-			return a.modelMappingCache
-		}
-	}
-
-	mapping := a.resolveModelMapping(rawMapping)
-	if !rawSigReady {
-		rawSig = modelMappingSignature(rawMapping)
-	}
-
-	a.modelMappingCache = mapping
-	a.modelMappingCacheReady = true
-	a.modelMappingCacheCredentialsPtr = credentialsPtr
-	a.modelMappingCacheRawPtr = rawPtr
-	a.modelMappingCacheRawLen = rawLen
-	a.modelMappingCacheRawSig = rawSig
-	return mapping
+type accountModelMappingSnapshot struct {
+	explicit    map[string]string
+	resolved    map[string]string
+	antigravity bool
 }
 
-func (a *Account) resolveModelMapping(rawMapping map[string]any) map[string]string {
-	if a.Credentials == nil {
-		// Antigravity 平台使用默认映射
-		if a.Platform == domain.PlatformAntigravity {
-			return domain.DefaultAntigravityModelMapping
-		}
-		if a.Platform == domain.PlatformGrok {
-			return xai.DefaultModelMapping()
-		}
-		// Bedrock 默认映射由 forwardBedrock 统一处理（需配合 region prefix 调整）
-		return nil
+func (m *accountModelMappingSnapshot) matches(raw map[string]any, antigravity bool) bool {
+	if m.antigravity != antigravity {
+		return false
 	}
-	if len(rawMapping) == 0 {
-		if a.IsGeminiGoogleOne() {
-			return geminicli.GoogleOneModelMapping()
+	count := 0
+	for key, value := range raw {
+		if value, ok := value.(string); ok {
+			if cached, ok := m.explicit[key]; !ok || cached != value {
+				return false
+			}
+			count++
 		}
-		// Antigravity 平台使用默认映射
-		if a.Platform == domain.PlatformAntigravity {
-			return domain.DefaultAntigravityModelMapping
+	}
+	return count == len(m.explicit)
+}
+
+func (a *Account) GetModelMapping() map[string]string {
+	// Callers may retain or modify the result, but must not modify a cache entry.
+	return maps.Clone(a.modelMapping())
+}
+
+// modelMapping returns a read-only map for the internal routing hot path.
+// As elsewhere on Account, credentials must not be mutated concurrently.
+func (a *Account) modelMapping() map[string]string {
+	raw, _ := a.Credentials["model_mapping"].(map[string]any)
+	if len(raw) != 0 {
+		antigravity := a.Platform == domain.PlatformAntigravity
+		// The map address selects a slot only. Exact content comparison protects
+		// against collisions, address reuse, and edits that keep the same size.
+		slot := &accountModelMappingCache[(reflect.ValueOf(raw).Pointer()>>4)%uintptr(len(accountModelMappingCache))]
+		if cached := slot.Load(); cached != nil && cached.matches(raw, antigravity) {
+			return cached.resolved
 		}
-		if a.Platform == domain.PlatformGrok {
-			return xai.DefaultModelMapping()
+		if explicit := stringMappingFromRaw(raw); len(explicit) > 0 {
+			resolved := explicit
+			if antigravity {
+				resolved = maps.Clone(explicit)
+				ensureAntigravityDefaultPassthroughs(resolved, []string{
+					"gemini-3-flash",
+					"gemini-3.1-pro-high",
+					"gemini-3.1-pro-low",
+				})
+			}
+			slot.Store(&accountModelMappingSnapshot{explicit: explicit, resolved: resolved, antigravity: antigravity})
+			return resolved
 		}
-		return nil
 	}
 
-	result := make(map[string]string)
-	for k, v := range rawMapping {
-		if s, ok := v.(string); ok {
-			result[k] = s
-		}
-	}
-	if len(result) > 0 {
-		if a.Platform == domain.PlatformAntigravity {
-			ensureAntigravityDefaultPassthroughs(result, []string{
-				"gemini-3-flash",
-				"gemini-3.1-pro-high",
-				"gemini-3.1-pro-low",
-			})
-		}
-		return result
-	}
-
-	if a.IsGeminiGoogleOne() {
+	// Defaults depend on the account's platform and credentials, not just raw.
+	if a.Credentials != nil && a.IsGeminiGoogleOne() {
 		return geminicli.GoogleOneModelMapping()
 	}
 	// Antigravity 平台使用默认映射
@@ -818,37 +795,6 @@ func (a *Account) resolveModelMapping(rawMapping map[string]any) map[string]stri
 		return xai.DefaultModelMapping()
 	}
 	return nil
-}
-
-func mapPtr(m map[string]any) uintptr {
-	if m == nil {
-		return 0
-	}
-	return reflect.ValueOf(m).Pointer()
-}
-
-func modelMappingSignature(rawMapping map[string]any) uint64 {
-	if len(rawMapping) == 0 {
-		return 0
-	}
-	keys := make([]string, 0, len(rawMapping))
-	for k := range rawMapping {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	h := fnv.New64a()
-	for _, k := range keys {
-		_, _ = h.Write([]byte(k))
-		_, _ = h.Write([]byte{0})
-		if v, ok := rawMapping[k].(string); ok {
-			_, _ = h.Write([]byte(v))
-		} else {
-			_, _ = h.Write([]byte{1})
-		}
-		_, _ = h.Write([]byte{0xff})
-	}
-	return h.Sum64()
 }
 
 func ensureAntigravityDefaultPassthrough(mapping map[string]string, model string) {
@@ -956,10 +902,10 @@ func (a *Account) IsModelSupported(requestedModel string) bool {
 		if !a.IsOpenAIPassthroughModelFilterEnabled() {
 			return true
 		}
-		mapping := a.GetModelMapping()
+		mapping := a.modelMapping()
 		return len(mapping) == 0 || mappingSupportsRequestedModel(mapping, strings.TrimSpace(requestedModel))
 	}
-	mapping := a.GetModelMapping()
+	mapping := a.modelMapping()
 	if len(mapping) == 0 {
 		// The Codex OAuth upstream cannot serve Kimi Code's exact bare model
 		// identifiers. Skip only these known IDs so compatible custom aliases
@@ -998,7 +944,7 @@ func (a *Account) GetMappedModel(requestedModel string) string {
 // ResolveMappedModel 获取映射后的模型名，并返回是否命中了账号级映射。
 // matched=true 表示命中了精确映射或通配符映射，即使映射结果与原模型名相同。
 func (a *Account) ResolveMappedModel(requestedModel string) (mappedModel string, matched bool) {
-	mapping := a.GetModelMapping()
+	mapping := a.modelMapping()
 	if len(mapping) == 0 {
 		return requestedModel, false
 	}

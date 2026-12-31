@@ -101,14 +101,21 @@ func OpenAIStreamCommentsCommitted(c *gin.Context) bool {
 	return count > 0
 }
 
-func writeOpenAIStreamComment(c *gin.Context, comment string) error {
-	replaySafe := OpenAIStreamWrittenSize(c) < 0
-	n, err := c.Writer.WriteString(comment)
-	// Never hide a write which followed unknown/semantic bytes.
-	if err == nil && n == len(comment) && replaySafe {
+// RecordOpenAIStreamKeepaliveBytes excludes only a known, fully written heartbeat
+// from an otherwise untouched stream; it cannot make semantic output replayable.
+func RecordOpenAIStreamKeepaliveBytes(c *gin.Context, before, n int) {
+	if c != nil && before < 0 && n > 0 {
 		value, _ := c.Get(openAIStreamCommentBytesKey)
 		count, _ := value.(int)
 		c.Set(openAIStreamCommentBytesKey, count+n)
+	}
+}
+
+func writeOpenAIStreamComment(c *gin.Context, comment string) error {
+	before := OpenAIStreamWrittenSize(c)
+	n, err := c.Writer.WriteString(comment)
+	if err == nil && n == len(comment) {
+		RecordOpenAIStreamKeepaliveBytes(c, before, n)
 	}
 	if err == nil {
 		c.Writer.Flush()

@@ -96,7 +96,10 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 
 	// 解析渠道级模型映射
 	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, reqModel)
-	if geminiImageGenerationRejected(c,apiKey,body,reqModel,channelMapping.MappedModel) { h.responsesErrorResponse(c,http.StatusBadRequest,"invalid_request_error",service.ImageGenerationPermissionMessage()); return }
+	if geminiImageGenerationRejected(c, apiKey, body, reqModel, channelMapping.MappedModel) {
+		h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", service.ImageGenerationPermissionMessage())
+		return
+	}
 
 	// Claude Code only restriction:
 	// /v1/responses is never a Claude Code endpoint.
@@ -245,7 +248,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		accountReleaseFunc = wrapReleaseOnDone(c.Request.Context(), accountReleaseFunc)
 
 		// 5. Forward request
-		writerSizeBeforeForward := c.Writer.Size()
+		writerSizeBeforeForward := service.OpenAIStreamWrittenSize(c)
 		forwardBody := body
 		if channelMapping.Mapped {
 			forwardBody = h.gatewayService.ReplaceModelInBody(body, channelMapping.MappedModel)
@@ -305,10 +308,13 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 
 		if err != nil {
 			h.gatewayService.ReleaseStickySessionAfterCommittedNoContent(context.WithoutCancel(c.Request.Context()), apiKey.GroupID, sessionHash, account.ID, err)
+			if h.handleGatewayBetaBlocked(c, err, streamStarted) {
+				return
+			}
 			var failoverErr *service.UpstreamFailoverError
 			if errors.As(err, &failoverErr) {
 				// Can't failover if streaming content already sent
-				if c.Writer.Size() != writerSizeBeforeForward {
+				if !gatewayCanReplay(c, writerSizeBeforeForward) {
 					h.handleResponsesFailoverExhausted(c, failoverErr, true)
 					return
 				}
@@ -345,6 +351,10 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 
 // responsesErrorResponse writes an error in OpenAI Responses API format.
 func (h *GatewayHandler) responsesErrorResponse(c *gin.Context, status int, code, message string) {
+	if gatewayStreamCommitted(c) {
+		h.handleStreamingAwareError(c, status, code, message, true)
+		return
+	}
 	c.JSON(status, gin.H{
 		"error": gin.H{
 			"code":    code,
@@ -355,8 +365,16 @@ func (h *GatewayHandler) responsesErrorResponse(c *gin.Context, status int, code
 
 // handleResponsesFailoverExhausted writes a failover-exhausted error in Responses format.
 func (h *GatewayHandler) handleResponsesFailoverExhausted(c *gin.Context, lastErr *service.UpstreamFailoverError, streamStarted bool) {
-	if streamStarted {
-		return // Can't write error after stream started
+	if writeGatewayReadFailover(c, lastErr, streamStarted, false, false) {
+		return
+	}
+	if streamStarted || gatewayStreamCommitted(c) {
+		status := http.StatusBadGateway
+		if lastErr != nil && lastErr.StatusCode > 0 {
+			status = lastErr.StatusCode
+		}
+		h.handleStreamingAwareError(c, status, "server_error", accountsExhaustedMessage, true)
+		return
 	}
 	statusCode := http.StatusBadGateway
 	if lastErr != nil && lastErr.StatusCode > 0 {

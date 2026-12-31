@@ -26,6 +26,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 const (
@@ -3130,6 +3131,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamingResponse(c *gin.Context
 	}
 	scanBuf := getSSEScannerBuf64K()
 	scanner.Buffer(scanBuf[:0], maxLineSize)
+	var counters geminiUsageCounters
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
 
@@ -3261,7 +3263,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamingResponse(c *gin.Context
 				}
 
 				// 解析 usage
-				if u := extractGeminiUsage(inner); u != nil {
+				if u := counters.observe(inner); u != nil {
 					usage = u
 				}
 				var parsed map[string]any
@@ -3345,6 +3347,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamToNonStreaming(c *gin.Cont
 	scanBuf := getSSEScannerBuf64K()
 	scanner.Buffer(scanBuf[:0], maxLineSize)
 
+	var counters geminiUsageCounters
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
 	var last map[string]any
@@ -3448,7 +3451,7 @@ func (s *AntigravityGatewayService) handleGeminiStreamToNonStreaming(c *gin.Cont
 			last = parsed
 
 			// 提取 usage
-			if u := extractGeminiUsage(inner); u != nil {
+			if u := counters.observe(inner); u != nil {
 				usage = u
 			}
 
@@ -3819,7 +3822,9 @@ func (s *AntigravityGatewayService) handleClaudeStreamToNonStreaming(c *gin.Cont
 	var last map[string]any
 	var lastWithParts map[string]any
 	var terminalReason string
-	var terminalResponse, blockedResponse, latestUsage map[string]any
+	var counters geminiUsageCounters
+	var cumulativeUsage *ClaudeUsage
+	var terminalResponse, blockedResponse map[string]any
 	var collectedParts []map[string]any // 收集所有 parts（包括 text、thinking、functionCall、inlineData 等）
 
 	type scanEvent struct {
@@ -3918,8 +3923,8 @@ func (s *AntigravityGatewayService) handleClaudeStreamToNonStreaming(c *gin.Cont
 				terminalReason = reason
 				terminalResponse = parsed
 			}
-			if u, ok := parsed["usageMetadata"].(map[string]any); ok {
-				latestUsage = u
+			if observed := counters.observe(inner); observed != nil {
+				cumulativeUsage = observed
 			}
 			feedback, _ := parsed["promptFeedback"].(map[string]any)
 			candidates, _ := parsed["candidates"].([]any)
@@ -3981,8 +3986,8 @@ returnResponse:
 			}
 		}
 	}
-	if latestUsage != nil {
-		finalResponse["usageMetadata"] = latestUsage
+	if cumulativeUsage != nil {
+		finalResponse["usageMetadata"] = counters.transformerMetadata()
 	}
 
 	// 序列化为 JSON（Gemini 格式）
@@ -4009,6 +4014,10 @@ returnResponse:
 		OutputTokens:             agUsage.OutputTokens,
 		CacheCreationInputTokens: agUsage.CacheCreationInputTokens,
 		CacheReadInputTokens:     agUsage.CacheReadInputTokens,
+		ImageOutputTokens:        agUsage.ImageOutputTokens,
+	}
+	if cumulativeUsage != nil {
+		usage = cumulativeUsage
 	}
 
 	return &antigravityStreamResult{usage: usage, firstTokenMs: firstTokenMs}, nil
@@ -4029,6 +4038,8 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 
 	processor := antigravity.NewStreamingProcessor(originalModel)
 	var firstTokenMs *int
+	var counters geminiUsageCounters
+	var cumulativeUsage *ClaudeUsage
 	// 使用 Scanner 并限制单行大小，避免 ReadString 无上限导致 OOM
 	scanner := bufio.NewScanner(resp.Body)
 	maxLineSize := defaultMaxLineSize
@@ -4040,6 +4051,9 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 
 	// 辅助函数：转换 antigravity.ClaudeUsage 到 service.ClaudeUsage
 	convertUsage := func(agUsage *antigravity.ClaudeUsage) *ClaudeUsage {
+		if cumulativeUsage != nil && agUsage != nil {
+			return cumulativeUsage
+		}
 		if agUsage == nil {
 			return &ClaudeUsage{}
 		}
@@ -4177,8 +4191,19 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 				payload := strings.TrimSpace(strings.TrimPrefix(rawLine, "data:"))
 				if payload != "" && payload != "[DONE]" {
 					inner, unwrapErr := s.unwrapV1InternalResponse([]byte(payload))
-					if unwrapErr == nil {
+					if unwrapErr == nil && gjson.Valid(payload) {
 						observeAntigravityGeminiResponseModel(c, inner)
+						if observed := counters.observe(inner); observed != nil {
+							cumulativeUsage = observed
+							// Only the internal Claude converter sees the merged metadata.
+							path := "usageMetadata"
+							if gjson.Get(payload, "response").IsObject() {
+								path = "response.usageMetadata"
+							}
+							if merged, err := sjson.Set(payload, path, counters.transformerMetadata()); err == nil {
+								rawLine = "data: " + merged
+							}
+						}
 					}
 				}
 			}

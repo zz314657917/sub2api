@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -182,15 +184,26 @@ func TestGatewayHandleStreamingAwareError_429MarksRouteCooldown(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-// Gateway handler: /v1/messages preserves the legacy data:{type:error,...} format
-// (Anthropic spec accepts a type:"error" stream event).
-func TestGatewayHandleStreamingAwareError_MessagesStreamingKeepsLegacy(t *testing.T) {
+// Anthropic SDKs recognize the named SSE error event after the response commits.
+func TestGatewayHandleStreamingAwareError_MessagesStreamingEmitsNamedError(t *testing.T) {
 	c, w := newGinContextForEndpoint(t, EndpointMessages)
 	h := &GatewayHandler{}
 	h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", "boom", true)
 
 	body := w.Body.String()
-	assert.True(t, strings.HasPrefix(body, `data: {"type":"error"`), "got: %q", body)
+	require.True(t, strings.HasPrefix(body, "event: error\ndata: "), "got: %q", body)
+	require.True(t, strings.HasSuffix(body, "\n\n"))
+	var parsed struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimPrefix(body, "event: error\ndata: ")), &parsed))
+	assert.Equal(t, "error", parsed.Type)
+	assert.Equal(t, "upstream_error", parsed.Error.Type)
+	assert.Equal(t, "boom", parsed.Error.Message)
 }
 
 // 项目里 /responses 注册在多组路由：/v1/responses（gateway）、裸 /responses（top-level）、
@@ -251,6 +264,102 @@ func TestSynthesizeResponseID_FallbackUUID(t *testing.T) {
 	assert.True(t, strings.HasPrefix(id, "resp_"))
 	// uuid 去掉短横线后 32 hex 字符；前缀 "resp_" 共 37。
 	assert.Len(t, id, 37)
+}
+
+func TestPort17GatewayBetaBlockedAfterPing(t *testing.T) {
+	for _, endpoint := range []string{EndpointMessages, EndpointResponses} {
+		t.Run(endpoint, func(t *testing.T) {
+			c, w := newGinContextForEndpoint(t, endpoint)
+			capture := acquireOpsCaptureWriter(c.Writer)
+			defer releaseOpsCaptureWriter(capture)
+			c.Writer = capture
+			c.Header("Content-Type", "text/event-stream")
+			ping := ": ping\n\n"
+			n, err := c.Writer.WriteString(ping)
+			require.NoError(t, err)
+			service.RecordOpenAIStreamKeepaliveBytes(c, -1, n)
+			c.Writer.Flush()
+			require.True(t, gatewayCanReplay(c, -1))
+			h := &GatewayHandler{}
+			message := "不允许 \"beta\" 参数\n请移除"
+			require.True(t, h.handleGatewayBetaBlocked(c, &service.BetaBlockedError{Message: message}, false))
+			require.False(t, h.ensureForwardErrorResponse(c, true))
+			require.False(t, gatewayCanReplay(c, -1))
+			require.Equal(t, http.StatusOK, w.Code)
+			require.True(t, service.HasOpsClientBusinessLimited(c))
+			mark, ok := service.GetOpsStreamError(c)
+			require.True(t, ok)
+			require.Equal(t, http.StatusBadRequest, mark.IntendedStatus)
+			parsed := parseOpsErrorResponse(capture.buf.Bytes())
+			require.True(t, parsed.StreamFailure)
+			require.Equal(t, message, parsed.Message)
+			if endpoint == EndpointResponses {
+				_, data := parseResponsesFailedSSE(t, strings.TrimPrefix(w.Body.String(), ping))
+				require.Equal(t, message, data["message"])
+				require.Equal(t, 1, strings.Count(w.Body.String(), "event: response.failed"))
+			} else {
+				require.Equal(t, 1, strings.Count(w.Body.String(), "event: error"))
+			}
+		})
+	}
+}
+
+func TestPort17GatewayTerminalTracksOnlyWrittenFrames(t *testing.T) {
+	for _, endpoint := range []string{EndpointResponses, EndpointMessages, EndpointChatCompletions} {
+		t.Run(endpoint, func(t *testing.T) {
+			c, w := newGinContextForEndpoint(t, endpoint)
+			capture := acquireOpsCaptureWriter(c.Writer)
+			defer releaseOpsCaptureWriter(capture)
+			c.Writer = capture
+			c.Header("Content-Type", "text/event-stream")
+			prefix := `data: {"type":"error","error":{"message":"`
+			event := "event: error"
+			if endpoint == EndpointResponses {
+				event = "event: response.failed"
+				prefix = `data: {"type":"response.failed","response":{"error":{"message":"`
+			} else if endpoint == EndpointChatCompletions {
+				event = ""
+			}
+			_, _ = c.Writer.WriteString(": ping\r\n\r\n")
+			if event != "" {
+				_, _ = c.Writer.WriteString(event[:8])
+				_, _ = c.Writer.WriteString(event[8:] + "\r")
+				_, _ = c.Writer.WriteString("\n")
+			}
+			_, _ = c.Writer.WriteString(prefix[:8])
+			suffix := `"}}`
+			if endpoint == EndpointResponses {
+				suffix += `}`
+			}
+			_, _ = c.Writer.Write([]byte(prefix[8:] + strings.Repeat("x", opsCaptureWriterLimit+1) + suffix + "\r\n\r"))
+			require.False(t, gatewayTerminalWritten(c), "an unterminated frame must not suppress fallback")
+			_, _ = c.Writer.WriteString("\n")
+			require.True(t, gatewayTerminalWritten(c))
+			require.Equal(t, opsCaptureWriterLimit, capture.buf.Len())
+			before := w.Body.String()
+			writeGatewayStreamFailure(c, http.StatusBadGateway, "upstream_error", "", "must not double-write", endpoint == EndpointMessages, false)
+			require.Equal(t, before, w.Body.String())
+		})
+	}
+
+	c, _ := newGinContextForEndpoint(t, EndpointMessages)
+	capture := acquireOpsCaptureWriter(port17ShortResponseWriter{c.Writer})
+	defer releaseOpsCaptureWriter(capture)
+	c.Writer = capture
+	c.Header("Content-Type", "text/event-stream")
+	frame := "event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"broken\"}}\n\n"
+	_, err := capture.WriteString(frame)
+	require.ErrorIs(t, err, io.ErrShortWrite)
+	require.False(t, gatewayTerminalWritten(c))
+	writeGatewayStreamFailure(c, http.StatusBadGateway, "upstream_error", "", "broken again", true, false)
+	require.False(t, gatewayTerminalWritten(c), "a short fallback write must not set the committed marker")
+}
+
+type port17ShortResponseWriter struct{ gin.ResponseWriter }
+
+func (w port17ShortResponseWriter) WriteString(s string) (int, error) {
+	n, _ := w.ResponseWriter.WriteString(s[:len(s)-1])
+	return n, io.ErrShortWrite
 }
 
 func TestMapResponsesErrorCode(t *testing.T) {

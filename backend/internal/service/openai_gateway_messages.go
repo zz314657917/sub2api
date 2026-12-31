@@ -563,7 +563,7 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 
 	finalResponse, usage, acc, err := s.readOpenAICompatBufferedTerminal(resp, c, "openai messages buffered", requestID)
 	if err != nil {
-		return nil, err
+		return nil, s.handleOpenAICompatBufferedFailure(c, account, resp, requestID, upstreamModel, true, err)
 	}
 
 	if finalResponse == nil {
@@ -583,7 +583,7 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 		}
 		message := openAICompatFailedResponseMessage(finalResponse)
 		if openAIStreamFailedEventShouldFailover(payload, message) {
-			return nil, s.newOpenAIStreamFailoverError(c, account, false, requestID, payload, message, resp.Header)
+			return nil, s.newOpenAICompatTerminalFailover(c, account, requestID, upstreamModel, payload, message, resp.Header)
 		}
 	}
 
@@ -745,6 +745,9 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 					payload := openAICompatPayloadWithEventType(frame.Data, frame.EventType)
 					observer.ObserveOpenAI([]byte(payload), frame.EventType)
 					payload = string(restoreCodexToolNamesFromContext(c, []byte(payload)))
+					if err := openAICompatBufferedTerminalError(payload); err != nil {
+						return nil, usage, acc, err
+					}
 					var event apicompat.ResponsesStreamEvent
 					if err := json.Unmarshal([]byte(payload), &event); err == nil {
 						acc.ProcessEvent(&event)
@@ -772,7 +775,7 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 						zap.String("request_id", requestID),
 					)
 				}
-				return nil, usage, acc, ev.err
+				return nil, usage, acc, &openAICompatStreamReadError{cause: ev.err}
 			}
 
 			if isOpenAICompatDoneSentinelLine(ev.line) {
@@ -785,6 +788,9 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 			payload := openAICompatPayloadWithEventType(frame.Data, frame.EventType)
 			observer.ObserveOpenAI([]byte(payload), frame.EventType)
 			payload = string(restoreCodexToolNamesFromContext(c, []byte(payload)))
+			if err := openAICompatBufferedTerminalError(payload); err != nil {
+				return nil, usage, acc, err
+			}
 
 			var event apicompat.ResponsesStreamEvent
 			if err := json.Unmarshal([]byte(payload), &event); err != nil {
@@ -942,9 +948,19 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			if event.Usage != nil {
 				usage = copyOpenAIUsageFromResponsesUsage(event.Usage)
 			}
-			if eventType == "response.failed" {
+		}
+		if eventType == "response.failed" || eventType == "error" {
+			{
 				payloadBytes := []byte(payload)
 				message := extractOpenAISSEErrorMessage(payloadBytes)
+				if openAIStreamClientError(payloadBytes, message) {
+					if !clientDisconnected && c.Request.Context().Err() == nil {
+						streamFailoverErr = writeOpenAIStreamClientError(c, payloadBytes, message, true)
+					} else {
+						streamFailoverErr = fmt.Errorf("upstream rejected request: %s", message)
+					}
+					return true
+				}
 				if hit, code, msg := detectOpenAICyberPolicy(payloadBytes); hit {
 					MarkOpsCyberPolicy(c, CyberPolicyMark{Code: code, Message: msg, Body: truncateString(payload, 4096), UpstreamStatus: http.StatusOK, UpstreamInTok: usage.InputTokens, UpstreamOutTok: usage.OutputTokens})
 					if !clientDisconnected {
@@ -961,8 +977,8 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 					streamFailoverErr = errOpenAICyberPolicyForwarded
 					return true
 				}
-				if !clientOutputStarted && openAIStreamFailedEventShouldFailover(payloadBytes, message) {
-					streamFailoverErr = s.newOpenAIStreamFailoverError(c, account, false, requestID, payloadBytes, message, resp.Header)
+				if !clientDisconnected && c.Request.Context().Err() == nil && !openAIStreamClientOutputStarted(c, clientOutputStarted) && openAICompatTerminalShouldFailover(eventType, payloadBytes, message) {
+					streamFailoverErr = s.newOpenAICompatTerminalFailover(c, account, requestID, upstreamModel, payloadBytes, message, resp.Header)
 					return true
 				}
 			}
@@ -1048,6 +1064,16 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			)
 		}
 	}
+	finishReadErr := func(err error) (*OpenAIForwardResult, error) {
+		handleScanErr(err)
+		if !clientDisconnected && openAIStreamReadFailure(c, err) {
+			if !openAIStreamClientOutputStarted(c, clientOutputStarted) {
+				return nil, s.newOpenAICompatStreamReadFailover(c, account, resp.Header, requestID, upstreamModel, err)
+			}
+			s.recordOpenAIStreamReadAfterOutput(c, account, false, requestID, err)
+		}
+		return resultWithUsage(), fmt.Errorf("stream usage incomplete: %w", err)
+	}
 	missingTerminalErr := func() (*OpenAIForwardResult, error) {
 		// A deferred response.created still needs one downstream write at EOF. It
 		// distinguishes a disconnected client from an upstream stream that ended
@@ -1112,8 +1138,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			}
 		}
 		if err := scanner.Err(); err != nil {
-			handleScanErr(err)
-			return resultWithUsage(), fmt.Errorf("stream usage incomplete: %w", err)
+			return finishReadErr(err)
 		}
 		if frame, ok := parser.Finish(); ok {
 			if strings.TrimSpace(frame.Data) == "[DONE]" {
@@ -1185,8 +1210,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 				return missingTerminalErr()
 			}
 			if ev.err != nil {
-				handleScanErr(ev.err)
-				return resultWithUsage(), fmt.Errorf("stream usage incomplete: %w", ev.err)
+				return finishReadErr(ev.err)
 			}
 			lastDataAt = time.Now()
 			line := ev.line
@@ -1225,7 +1249,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			}
 			// Send Anthropic-format ping event
 			writeStreamHeaders()
-			if _, err := fmt.Fprint(c.Writer, "event: ping\ndata: {\"type\":\"ping\"}\n\n"); err != nil {
+			if err := writeOpenAIStreamComment(c, "event: ping\ndata: {\"type\":\"ping\"}\n\n"); err != nil {
 				// Client disconnected
 				logger.L().Info("openai messages stream: client disconnected during keepalive",
 					zap.String("request_id", requestID),
@@ -1233,8 +1257,6 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 				clientDisconnected = true
 				continue
 			}
-			clientOutputStarted = true
-			c.Writer.Flush()
 		}
 	}
 }

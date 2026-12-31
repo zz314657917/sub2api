@@ -986,7 +986,7 @@ func (s *RateLimitService) handle429(ctx context.Context, account *Account, head
 	// The gateway owns a bounded retry window for ordinary OpenAI OAuth 429s.
 	// Do not persist a cooldown before that window is exhausted; otherwise the
 	// next same-account attempt would be filtered out by the scheduler.
-	if account != nil && isOpenAIOAuthAccount(account) && s != nil && s.runtimeBlocker != nil {
+	if account != nil && isOpenAIOAuthAccount(account) && s != nil && s.runtimeBlocker != nil && !openAIStreamUsageLimitReached(responseBody) {
 		if checker, ok := s.runtimeBlocker.(interface {
 			ShouldRetryOpenAIOAuth429(*Account, http.Header, []byte) bool
 		}); ok && checker.ShouldRetryOpenAIOAuth429(account, headers, responseBody) {
@@ -1136,7 +1136,13 @@ func (s *RateLimitService) apply429FallbackRateLimit(ctx context.Context, accoun
 	resetAt := time.Now().Add(cooldown)
 	slog.Warn("rate_limit_429_fallback_used", "account_id", account.ID, "platform", account.Platform, "reason", reason, "using_default", cooldown.String())
 	s.notifyAccountSchedulingBlocked(account, resetAt, "429_fallback")
-	if err := s.accountRepo.SetRateLimited(ctx, account.ID, resetAt); err != nil {
+	set := s.accountRepo.SetRateLimited
+	if extender, ok := s.accountRepo.(interface {
+		SetRateLimitedIfLater(context.Context, int64, time.Time) error
+	}); ok {
+		set = extender.SetRateLimitedIfLater
+	}
+	if err := set(ctx, account.ID, resetAt); err != nil {
 		slog.Warn("rate_limit_set_failed", "account_id", account.ID, "error", err)
 	}
 }
@@ -2067,6 +2073,7 @@ func (s *RateLimitService) HandleOpenAICodexSparkRateLimit(ctx context.Context, 
 
 	now := time.Now()
 	_, resetAt := classifyOpenAIOAuth429(headers, responseBody)
+	var err error
 	if resetAt == nil || !resetAt.After(now) {
 		cooldown, ok := s.get429FallbackCooldown(ctx, account)
 		if !ok || cooldown <= 0 {
@@ -2074,12 +2081,34 @@ func (s *RateLimitService) HandleOpenAICodexSparkRateLimit(ctx context.Context, 
 		}
 		reset := now.Add(cooldown)
 		resetAt = &reset
+		err = s.setModelRateLimitIfLater(ctx, account, modelKey, reset)
+	} else {
+		err = s.accountRepo.SetModelRateLimit(ctx, account.ID, modelKey, *resetAt)
 	}
-	if err := s.accountRepo.SetModelRateLimit(ctx, account.ID, modelKey, *resetAt); err != nil {
+	if err != nil {
 		slog.Warn("openai_codex_spark_model_rate_limit_set_failed", "account_id", account.ID, "model", modelKey, "error", err)
 	}
 	slog.Info("openai_codex_spark_model_rate_limited", "account_id", account.ID, "model", modelKey, "reset_at", *resetAt, "reason", openAICodexSparkRateLimitReason)
 	return true
+}
+
+func (s *RateLimitService) setModelRateLimitIfLater(ctx context.Context, account *Account, scope string, resetAt time.Time) error {
+	if repo, ok := s.accountRepo.(interface {
+		SetModelRateLimitIfLater(context.Context, int64, string, time.Time) error
+	}); ok {
+		return repo.SetModelRateLimitIfLater(ctx, account.ID, scope, resetAt)
+	}
+	latest, err := s.accountRepo.GetByID(ctx, account.ID)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil || latest == nil {
+		latest = account
+	}
+	if existing := latest.modelRateLimitResetAt(scope); existing != nil && !resetAt.Truncate(time.Second).After(*existing) {
+		return nil
+	}
+	return s.accountRepo.SetModelRateLimit(ctx, account.ID, scope, resetAt)
 }
 
 func modelRateLimitKeyForUpstreamModelNotFound(ctx context.Context, account *Account, requestedModel string) string {

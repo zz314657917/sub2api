@@ -1671,18 +1671,7 @@ func openAIWSInputIsPrefixExtended(previousPayload, currentPayload []byte) (bool
 	if !currentExists {
 		return len(previousItems) == 0, nil
 	}
-	if len(currentItems) < len(previousItems) {
-		return false, nil
-	}
-
-	for idx := range previousItems {
-		previousNormalized := normalizeOpenAIWSJSONForCompareOrRaw(previousItems[idx])
-		currentNormalized := normalizeOpenAIWSJSONForCompareOrRaw(currentItems[idx])
-		if !bytes.Equal(previousNormalized, currentNormalized) {
-			return false, nil
-		}
-	}
-	return true, nil
+	return openAIWSRawItemsHasPrefix(currentItems, previousItems), nil
 }
 
 func openAIWSRawItemsHasPrefix(items []json.RawMessage, prefix []json.RawMessage) bool {
@@ -1693,13 +1682,28 @@ func openAIWSRawItemsHasPrefix(items []json.RawMessage, prefix []json.RawMessage
 		return false
 	}
 	for idx := range prefix {
-		previousNormalized := normalizeOpenAIWSJSONForCompareOrRaw(prefix[idx])
-		currentNormalized := normalizeOpenAIWSJSONForCompareOrRaw(items[idx])
-		if !bytes.Equal(previousNormalized, currentNormalized) {
+		previous, current := bytes.TrimSpace(prefix[idx]), bytes.TrimSpace(items[idx])
+		if bytes.Equal(previous, current) {
+			continue
+		}
+		// Objects and arrays keep their opening byte after normalization. The
+		// fallback for malformed JSON keeps its opening byte too. Scalars must
+		// still use normalization (for example, 1 and 1.0 compare equal).
+		if openAIWSJSONContainerKind(previous) != openAIWSJSONContainerKind(current) {
+			return false
+		}
+		if !bytes.Equal(normalizeOpenAIWSJSONForCompareOrRaw(previous), normalizeOpenAIWSJSONForCompareOrRaw(current)) {
 			return false
 		}
 	}
 	return true
+}
+
+func openAIWSJSONContainerKind(raw []byte) byte {
+	if len(raw) > 0 && (raw[0] == '{' || raw[0] == '[') {
+		return raw[0]
+	}
+	return 0
 }
 
 func sanitizeOpenAIWSHistoricalReplayToolCalls(

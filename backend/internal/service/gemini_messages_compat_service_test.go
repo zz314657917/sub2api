@@ -1064,7 +1064,9 @@ func TestGeminiStreamsPreserveUsageAfterEmptyMetadata(t *testing.T) {
 		{"empty object", `{"usageMetadata":{}}`, wantMeasured},
 		{"null", `{"usageMetadata":null}`, wantMeasured},
 		{"ancillary fields", `{"usageMetadata":{"promptTokenCount":null,"trafficType":"ON_DEMAND"}}`, wantMeasured},
-		{"explicit zero", `{"usageMetadata":{"promptTokenCount":0,"cachedContentTokenCount":0,"candidatesTokenCount":0}}`, ClaudeUsage{}},
+		{"partial zero", `{"usageMetadata":{"promptTokenCount":0,"cachedContentTokenCount":0,"candidatesTokenCount":0}}`, ClaudeUsage{OutputTokens: 1}},
+		{"all counters zero", `{"usageMetadata":{"promptTokenCount":0,"cachedContentTokenCount":0,"candidatesTokenCount":0,"thoughtsTokenCount":0}}`, ClaudeUsage{}},
+		{"split and repeated corrections", `{"usage_metadata":{"cached_content_token_count":5,"thoughts_token_count":2}}` + "\n\ndata: " + `{"usageMetadata":{"candidatesTokenCount":8,"candidatesTokensDetails":[{"modality":"IMAGE","tokenCount":3}]}}` + "\n\ndata: " + `{"usage_metadata":{"cached_content_token_count":5,"thoughts_token_count":2}}`, ClaudeUsage{InputTokens: 8, OutputTokens: 10, CacheReadInputTokens: 5, ImageOutputTokens: 3, observedCache: observedCacheUsage{read: 5, input: 13}}},
 	} {
 		sse := measured + "data: " + tc.tail + "\n\ndata: [DONE]\n\n"
 		for _, route := range []string{"messages", "chat", "native", "collected"} {

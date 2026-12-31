@@ -872,7 +872,11 @@ func (s *BillingService) GetModelPricing(model string) (*ModelPricing, error) {
 
 func (s *BillingService) modelPricingFromLiteLLM(model string, litellmPricing *LiteLLMModelPricing) *ModelPricing {
 	key, _ := newModelPricingKey(model)
-	if key != "" {
+	switch key {
+	case "", "gemini-helium", "gemini-4-neon", "gemini-3.5-flash-lite":
+		// These new Gemini cards are fallbacks only; an exact catalog card
+		// remains authoritative, including absent or explicitly zero prices.
+	default:
 		litellmPricing = supplementNewModelPricing(litellmPricing, key)
 	}
 	fallback, _ := geminiUpstreamDefaultPricing(model)
@@ -900,7 +904,8 @@ func (s *BillingService) modelPricingFromLiteLLM(model string, litellmPricing *L
 		cacheRead = litellmPricing.InputCostPerToken * 0.05
 	}
 	isGPT63 := isOpenAIGPT63AstraModel(model)
-	keepPriorityExplicit := key != "" || knownGemini || isGPT63
+	geminiRoute := lastSegment(normalizeModelNameForPricing(model))
+	keepPriorityExplicit := key != "" || knownGemini || isGPT63 || geminiOfflinePriceBase(geminiRoute) != geminiRoute
 	var cache12hMultiplier float64
 	if isGPT63 && (!litellmPricing.CacheCreationInputTokenCostExplicit || litellmPricing.CacheCreationInputTokenCost == openAIGPT63AstraFallbackPricing.CacheCreationInputTokenCost) {
 		cache12hMultiplier = 2

@@ -5059,14 +5059,14 @@ func openAIStreamFailedEventSemanticStatus(payload []byte, message string) int {
 		errType = strings.ToLower(strings.TrimSpace(gjson.GetBytes(payload, "error.type").String()))
 	}
 	combined := strings.TrimSpace(errType + " " + code + " " + strings.ToLower(strings.TrimSpace(message)))
-	for _, path := range []string{"response.error.status_code", "error.status_code", "status_code"} {
+	for _, path := range []string{"response.error.status_code", "error.status_code", "status_code", "response.error.status", "error.status", "status"} {
 		if status := int(gjson.GetBytes(payload, path).Int()); status == http.StatusUnauthorized ||
 			status == http.StatusForbidden || status == http.StatusTooManyRequests || status == 529 {
 			return status
 		}
 	}
 	switch {
-	case strings.Contains(combined, "rate_limit"):
+	case openAIStreamUsageLimitReached(payload), strings.Contains(combined, "rate_limit"):
 		return http.StatusTooManyRequests
 	case strings.Contains(errType, "invalid_request"):
 		return http.StatusBadRequest
@@ -5152,10 +5152,11 @@ func openAIStreamFailureStatus(payload []byte, message string) int {
 	if len(bytes.TrimSpace(payload)) == 0 || !gjson.ValidBytes(payload) {
 		return http.StatusBadGateway
 	}
-	// Preserve the existing 502 failover contract for every semantic error
-	// except rate limits, which participate in the configured 429 retry policy.
-	if openAIStreamFailedEventSemanticStatus(payload, message) == http.StatusTooManyRequests {
-		return http.StatusTooManyRequests
+	semanticStatus := openAIStreamFailedEventSemanticStatus(payload, message)
+	// An explicit auth status takes precedence over a conflicting usage-limit
+	// marker. Otherwise preserve the legacy 502 contract for non-rate failures.
+	if semanticStatus == http.StatusTooManyRequests || (semanticStatus != http.StatusBadGateway && openAIStreamUsageLimitReached(payload)) {
+		return semanticStatus
 	}
 	return http.StatusBadGateway
 }
@@ -5164,7 +5165,7 @@ func openAIStreamFailedEventShouldFailover(payload []byte, message string) bool 
 	if hit, _, _ := detectOpenAICyberPolicy(payload); hit {
 		return false
 	}
-	if isOpenAIContextWindowError(message, payload) {
+	if openAIStreamClientError(payload, message) {
 		return false
 	}
 	if isOpenAIUpstreamAccessStateError(message, payload) {
@@ -5213,7 +5214,7 @@ func openAIStreamErrorEventShouldFailover(payload []byte, message string) bool {
 	if hit, _, _ := detectOpenAICyberPolicy(payload); hit {
 		return false
 	}
-	if isOpenAIContextWindowError(message, payload) {
+	if openAIStreamClientError(payload, message) {
 		return false
 	}
 	if isOpenAIUpstreamAccessStateError(message, payload) {
@@ -5236,6 +5237,11 @@ func openAIStreamErrorEventShouldFailover(payload []byte, message string) bool {
 		strings.Contains(combined, "please retry")
 }
 
+func (s *OpenAIGatewayService) responsesModelStreamFailover(c *gin.Context, account *Account, passthrough bool, requestID string, payload []byte, message string, headers http.Header, wireModel string) error {
+	s.applyOpenAIStreamUsageLimit(c, account, wireModel, headers, payload, message)
+	return s.newResponsesStreamFailoverError(c, account, passthrough, requestID, payload, message, headers)
+}
+
 func (s *OpenAIGatewayService) nonStreamingTerminalFailureFailover(
 	c *gin.Context,
 	resp *http.Response,
@@ -5244,8 +5250,9 @@ func (s *OpenAIGatewayService) nonStreamingTerminalFailureFailover(
 	terminalType string,
 	payload []byte,
 	message string,
+	wireModel ...string,
 ) *UpstreamFailoverError {
-	if account == nil || IsResponseCommitted(c) {
+	if account == nil || IsResponseCommitted(c) || (c != nil && c.Request != nil && c.Request.Context().Err() != nil) {
 		return nil
 	}
 	shouldFailover := openAIStreamFailedEventShouldFailover(payload, message)
@@ -5261,6 +5268,11 @@ func (s *OpenAIGatewayService) nonStreamingTerminalFailureFailover(
 		headers = resp.Header
 		upstreamRequestID = strings.TrimSpace(resp.Header.Get("x-request-id"))
 	}
+	model := ""
+	if len(wireModel) > 0 {
+		model = wireModel[0]
+	}
+	s.applyOpenAIStreamUsageLimit(c, account, model, headers, payload, message)
 	return s.newOpenAIStreamFailoverError(c, account, passthrough, upstreamRequestID, payload, message, headers)
 }
 
@@ -5509,12 +5521,16 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			eventType := strings.TrimSpace(gjson.Get(trimmedData, "type").String())
 			if eventType == "error" {
 				failedMessage = extractOpenAISSEErrorMessage(dataBytes)
+				if openAIStreamClientError(dataBytes, failedMessage) {
+					markOpenAIStreamClientError(c, dataBytes, failedMessage)
+					MarkOpsStreamError(c, "invalid_request_error", failedMessage, http.StatusBadRequest)
+				}
 				s.parseSSEUsageBytes(dataBytes, usage)
 				if !clientDisconnected && !openAIStreamClientOutputStarted(c, clientOutputStarted) &&
 					gjson.ValidBytes(dataBytes) && gjson.ParseBytes(dataBytes).IsObject() &&
 					openAIStreamErrorEventShouldFailover(dataBytes, failedMessage) {
 					return resultWithUsage(),
-						s.newResponsesStreamFailoverError(c, account, true, upstreamRequestID, dataBytes, failedMessage, resp.Header)
+						s.responsesModelStreamFailover(c, account, true, upstreamRequestID, dataBytes, failedMessage, resp.Header, mappedModel)
 				}
 				sawFailedEvent = true
 				sawTerminalEvent = true
@@ -5522,6 +5538,10 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			}
 			if eventType == "response.failed" {
 				failedMessage = extractOpenAISSEErrorMessage(dataBytes)
+				if openAIStreamClientError(dataBytes, failedMessage) {
+					markOpenAIStreamClientError(c, dataBytes, failedMessage)
+					MarkOpsStreamError(c, "invalid_request_error", failedMessage, http.StatusBadRequest)
+				}
 				s.parseSSEUsageBytes(dataBytes, usage)
 				if hit, code, msg := detectOpenAICyberPolicy(dataBytes); hit {
 					MarkOpsCyberPolicy(c, CyberPolicyMark{
@@ -5534,9 +5554,9 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 					})
 				} else if !clientDisconnected && !openAIStreamClientOutputStarted(c, clientOutputStarted) && openAIStreamFailedEventShouldFailover(dataBytes, failedMessage) {
 					return resultWithUsage(),
-						s.newResponsesStreamFailoverError(c, account, true, upstreamRequestID, dataBytes, failedMessage, resp.Header)
+						s.responsesModelStreamFailover(c, account, true, upstreamRequestID, dataBytes, failedMessage, resp.Header, mappedModel)
 				}
-				if openAIStreamClientOutputStarted(c, clientOutputStarted) {
+				if openAIStreamClientOutputStarted(c, clientOutputStarted) && !c.GetBool(OpsRequestScopedErrorKey) {
 					// Semantic output has already committed, so replay is unsafe. Keep the
 					// terminal event and retain its upstream diagnostics for operations.
 					s.recordOpenAIStreamUpstreamError(c, account, true, upstreamRequestID, "stream_failed", dataBytes, failedMessage)
@@ -5643,6 +5663,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 		if clientDisconnected {
 			return resultWithUsage(), fmt.Errorf("stream usage incomplete after disconnect: %w", err)
 		}
+		s.recordOpenAIStreamReadAfterOutput(c, account, true, upstreamRequestID, err)
 		s.recordOpenAIProxyStreamDisconnect(account, err, upstreamRequestID)
 		logger.LegacyPrintf("service.openai_gateway",
 			"[OpenAI passthrough] 流读取异常中断: account=%d request_id=%s err=%v",
@@ -5805,7 +5826,10 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 			if msg == "" {
 				msg = "Upstream compact response failed"
 			}
-			if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, true, terminalType, terminalPayload, msg); failoverErr != nil {
+			if openAIStreamClientError(terminalPayload, msg) {
+				return nil, s.writeOpenAIResponsesClientStreamError(c, terminalPayload, msg)
+			}
+			if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, true, terminalType, terminalPayload, msg, mappedModel); failoverErr != nil {
 				return nil, failoverErr
 			}
 			return nil, s.writeOpenAINonStreamingProtocolError(resp, c, msg)
@@ -6596,6 +6620,7 @@ func (s *OpenAIGatewayService) handleStreamingResponse(ctx context.Context, resp
 		if clientDisconnected {
 			return resultWithUsage(), fmt.Errorf("stream usage incomplete after disconnect: %w", scanErr), true
 		}
+		s.recordOpenAIStreamReadAfterOutput(c, account, false, upstreamRequestID, scanErr)
 		s.recordOpenAIProxyStreamDisconnect(account, scanErr, upstreamRequestID)
 		sendErrorEvent("stream_read_error")
 		return resultWithUsage(), fmt.Errorf("stream read error: %w", scanErr), true
@@ -6635,10 +6660,14 @@ func (s *OpenAIGatewayService) handleStreamingResponse(ctx context.Context, resp
 			forceFlushFailedEvent := false
 			if eventType == "error" {
 				failedMessage = extractOpenAISSEErrorMessage(dataBytes)
+				if openAIStreamClientError(dataBytes, failedMessage) {
+					markOpenAIStreamClientError(c, dataBytes, failedMessage)
+					MarkOpsStreamError(c, "invalid_request_error", failedMessage, http.StatusBadRequest)
+				}
 				if !clientDisconnected && !openAIStreamClientOutputStarted(c, clientOutputStarted) &&
 					gjson.ValidBytes(dataBytes) && gjson.ParseBytes(dataBytes).IsObject() &&
 					openAIStreamErrorEventShouldFailover(dataBytes, failedMessage) {
-					streamFailoverErr = s.newResponsesStreamFailoverError(c, account, false, upstreamRequestID, dataBytes, failedMessage, resp.Header)
+					streamFailoverErr = s.responsesModelStreamFailover(c, account, false, upstreamRequestID, dataBytes, failedMessage, resp.Header, mappedModel)
 					return
 				}
 				sawFailedEvent = true
@@ -6647,6 +6676,10 @@ func (s *OpenAIGatewayService) handleStreamingResponse(ctx context.Context, resp
 			}
 			if eventType == "response.failed" {
 				failedMessage = extractOpenAISSEErrorMessage(dataBytes)
+				if openAIStreamClientError(dataBytes, failedMessage) {
+					markOpenAIStreamClientError(c, dataBytes, failedMessage)
+					MarkOpsStreamError(c, "invalid_request_error", failedMessage, http.StatusBadRequest)
+				}
 				s.parseSSEUsageBytes(dataBytes, usage)
 				if hit, code, msg := detectOpenAICyberPolicy(dataBytes); hit {
 					MarkOpsCyberPolicy(c, CyberPolicyMark{
@@ -6659,10 +6692,10 @@ func (s *OpenAIGatewayService) handleStreamingResponse(ctx context.Context, resp
 					})
 				} else if !clientDisconnected && !openAIStreamClientOutputStarted(c, clientOutputStarted) && openAIStreamFailedEventShouldFailover(dataBytes, failedMessage) {
 					sawFailedEvent = true
-					streamFailoverErr = s.newResponsesStreamFailoverError(c, account, false, upstreamRequestID, dataBytes, failedMessage, resp.Header)
+					streamFailoverErr = s.responsesModelStreamFailover(c, account, false, upstreamRequestID, dataBytes, failedMessage, resp.Header, mappedModel)
 					return
 				}
-				if openAIStreamClientOutputStarted(c, clientOutputStarted) {
+				if openAIStreamClientOutputStarted(c, clientOutputStarted) && !c.GetBool(OpsRequestScopedErrorKey) {
 					// Semantic output has already committed, so replay is unsafe. Keep the
 					// terminal event and retain its upstream diagnostics for operations.
 					s.recordOpenAIStreamUpstreamError(c, account, false, upstreamRequestID, "stream_failed", dataBytes, failedMessage)
@@ -7456,7 +7489,10 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 			if msg == "" {
 				msg = "Upstream compact response failed"
 			}
-			if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, false, terminalType, terminalPayload, msg); failoverErr != nil {
+			if openAIStreamClientError(terminalPayload, msg) {
+				return nil, s.writeOpenAIResponsesClientStreamError(c, terminalPayload, msg)
+			}
+			if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, false, terminalType, terminalPayload, msg, mappedModel); failoverErr != nil {
 				return nil, failoverErr
 			}
 			return nil, s.writeOpenAINonStreamingProtocolError(resp, c, msg)

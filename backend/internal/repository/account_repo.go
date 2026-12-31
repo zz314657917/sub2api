@@ -2099,7 +2099,32 @@ func (r *accountRepository) SetRateLimited(ctx context.Context, id int64, resetA
 	return nil
 }
 
+// SetRateLimitedIfLater updates guessed cooldowns atomically without shortening an explicit reset.
+func (r *accountRepository) SetRateLimitedIfLater(ctx context.Context, id int64, resetAt time.Time) error {
+	count, err := clientFromContext(ctx, r.client).Account.Update().
+		Where(dbaccount.IDEQ(id), dbaccount.Or(dbaccount.RateLimitResetAtIsNil(), dbaccount.RateLimitResetAtLT(resetAt))).
+		SetRateLimitedAt(time.Now()).
+		SetRateLimitResetAt(resetAt).
+		Save(ctx)
+	if err != nil || count == 0 {
+		return err
+	}
+	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
+		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue rate limit failed: account=%d err=%v", id, err)
+	}
+	r.syncSchedulerAccountSnapshot(ctx, id)
+	return nil
+}
+
 func (r *accountRepository) SetModelRateLimit(ctx context.Context, id int64, scope string, resetAt time.Time) error {
+	return r.setModelRateLimit(ctx, id, scope, resetAt, false)
+}
+
+func (r *accountRepository) SetModelRateLimitIfLater(ctx context.Context, id int64, scope string, resetAt time.Time) error {
+	return r.setModelRateLimit(ctx, id, scope, resetAt, true)
+}
+
+func (r *accountRepository) setModelRateLimit(ctx context.Context, id int64, scope string, resetAt time.Time, extendOnly bool) error {
 	if scope == "" {
 		return nil
 	}
@@ -2114,9 +2139,7 @@ func (r *accountRepository) SetModelRateLimit(ctx context.Context, id int64, sco
 	}
 
 	client := clientFromContext(ctx, r.client)
-	result, err := client.ExecContext(
-		ctx,
-		`UPDATE accounts SET 
+	query := `UPDATE accounts SET
 			extra = jsonb_set(
 				jsonb_set(COALESCE(extra, '{}'::jsonb), '{model_rate_limits}'::text[], COALESCE(extra->'model_rate_limits', '{}'::jsonb), true),
 				ARRAY['model_rate_limits', $1]::text[],
@@ -2124,26 +2147,72 @@ func (r *accountRepository) SetModelRateLimit(ctx context.Context, id int64, sco
 				true
 			),
 			updated_at = NOW()
-		WHERE id = $3 AND deleted_at IS NULL`,
-		scope,
-		raw,
-		id,
-	)
-	if err != nil {
-		return err
+		WHERE id = $3 AND deleted_at IS NULL`
+	if extendOnly {
+		// Compare decoded times, then atomically install the reset only if the
+		// prior JSON value is unchanged. This handles offsets, fractional seconds,
+		// and old malformed data without a SQL cast or a read/write race.
+		query += ` AND (extra #>> ARRAY['model_rate_limits', $1, 'rate_limit_reset_at']) IS NOT DISTINCT FROM $4::text`
 	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return service.ErrAccountNotFound
+	for {
+		args := []any{scope, raw, id}
+		if extendOnly {
+			previous, err := readModelRateLimitReset(ctx, client, id, scope)
+			if err != nil {
+				return err
+			}
+			if !modelRateLimitResetCanExtend(previous, resetAt) {
+				return nil
+			}
+			args = append(args, previous)
+		}
+		result, err := client.ExecContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected > 0 {
+			break
+		}
+		if !extendOnly {
+			return service.ErrAccountNotFound
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue model rate limit failed: account=%d err=%v", id, err)
 	}
 	return nil
+}
+
+func readModelRateLimitReset(ctx context.Context, client *dbent.Client, id int64, scope string) (sql.NullString, error) {
+	var previous sql.NullString
+	rows, err := client.QueryContext(ctx, `SELECT extra #>> ARRAY['model_rate_limits', $1, 'rate_limit_reset_at'] FROM accounts WHERE id = $2 AND deleted_at IS NULL`, scope, id)
+	if err != nil {
+		return previous, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return previous, err
+		}
+		return previous, service.ErrAccountNotFound
+	}
+	err = rows.Scan(&previous)
+	return previous, err
+}
+
+func modelRateLimitResetCanExtend(previous sql.NullString, resetAt time.Time) bool {
+	if !previous.Valid {
+		return true
+	}
+	existing, err := time.Parse(time.RFC3339, strings.TrimSpace(previous.String))
+	return err != nil || resetAt.Truncate(time.Second).After(existing)
 }
 
 func (r *accountRepository) SetOverloaded(ctx context.Context, id int64, until time.Time) error {

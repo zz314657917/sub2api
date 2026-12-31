@@ -358,20 +358,23 @@ func TestOpenAICodexProbeCache_FailureUsesShortBackoff(t *testing.T) {
 	now := time.Date(2026, 6, 6, 8, 0, 0, 0, time.UTC)
 	svc := &AccountUsageService{cache: NewUsageCache()}
 
-	svc.recordOpenAICodexProbeFailure(99, now)
-	if svc.shouldProbeOpenAICodexSnapshot(99, now.Add(openAIProbeErrorTTL-time.Second)) {
+	svc.cache.openAIProbeCache.Store(int64(99), &openAIProbeCacheEntry{timestamp: now})
+	if _, ok := svc.reserveOpenAICodexProbe(99, now.Add(openAIProbeErrorTTL-time.Second), false); ok {
 		t.Fatal("expected recent failed probe to be throttled")
 	}
-	if !svc.shouldProbeOpenAICodexSnapshot(99, now.Add(openAIProbeErrorTTL+time.Second)) {
-		t.Fatal("expected failed probe backoff to expire quickly")
+	if _, ok := svc.reserveOpenAICodexProbe(99, now.Add(openAIProbeErrorTTL), false); !ok {
+		t.Fatal("expected failed probe backoff to expire after the short TTL")
 	}
 
-	svc.recordOpenAICodexProbeSuccess(99, now)
-	if svc.shouldProbeOpenAICodexSnapshot(99, now.Add(openAIProbeCacheTTL-time.Second)) {
+	svc.cache.openAIProbeCache.Store(int64(99), &openAIProbeCacheEntry{timestamp: now, success: true})
+	if _, ok := svc.reserveOpenAICodexProbe(99, now.Add(openAIProbeCacheTTL-time.Second), false); ok {
 		t.Fatal("expected successful probe to use long cache TTL")
 	}
-	if !svc.shouldProbeOpenAICodexSnapshot(99, now.Add(time.Second), true) {
-		t.Fatal("expected force=true to bypass probe cache")
+	if _, ok := svc.reserveOpenAICodexProbe(99, now.Add(openAIProbeCacheTTL), false); !ok {
+		t.Fatal("expected successful probe backoff to expire after the long TTL")
+	}
+	if _, ok := svc.reserveOpenAICodexProbe(99, now.Add(openAIProbeCacheTTL+time.Second), true); !ok {
+		t.Fatal("expected force=true to bypass the ordinary TTL")
 	}
 }
 

@@ -584,6 +584,130 @@ func TestCancelOrderStillClosesUnpaidUpstreamOrder(t *testing.T) {
 	require.Equal(t, OrderStatusCancelled, reloaded.Status)
 }
 
+func TestPort17PaidUnfulfilledReconciliation(t *testing.T) {
+	for _, tc := range []struct {
+		outcome string
+		invalid bool
+	}{
+		{"reconcile", false}, {"cancel", false}, {"expire", false},
+		{"reconcile", true}, {"cancel", true}, {"expire", true},
+	} {
+		name := tc.outcome + "/mismatch"
+		if tc.invalid {
+			name = tc.outcome + "/invalid-amount"
+		}
+		t.Run(name, func(t *testing.T) {
+			outcome := tc.outcome
+			ctx := context.Background()
+			client := newPaymentOrderLifecycleTestClient(t)
+			user := createRechargePackageTestUser(t, ctx, client, "paid-unfulfilled")
+			expiresAt := time.Now().Add(time.Hour)
+			if outcome == "expire" {
+				expiresAt = time.Now().Add(-time.Minute)
+			}
+			order, err := client.PaymentOrder.Create().SetUserID(user.ID).SetUserEmail(user.Email).SetUserName(user.Username).
+				SetAmount(20).SetPayAmount(20).SetFeeRate(0).SetRechargeCode("PORT17-PAID").SetOutTradeNo("sub2_port17_paid").
+				SetPaymentType(payment.TypeWxpay).SetPaymentTradeNo("").SetOrderType(payment.OrderTypeBalance).
+				SetStatus(OrderStatusPending).SetExpiresAt(expiresAt).SetClientIP("127.0.0.1").SetSrcHost("example.com").Save(ctx)
+			require.NoError(t, err)
+			registry := payment.NewRegistry()
+			provider := &paymentOrderLifecycleQueryProvider{key: payment.TypeWxpay, resp: &payment.QueryOrderResponse{
+				TradeNo: "port17-upstream", Status: payment.ProviderStatusPaid, Amount: 20.02,
+			}}
+			if tc.invalid {
+				initial := *provider.resp
+				initial.Amount = 0
+				provider.responses = []*payment.QueryOrderResponse{&initial, {Status: payment.ProviderStatusPending}}
+			}
+			registry.Register(provider)
+			credited := 0.0
+			userRepo := &mockUserRepo{updateBalanceFn: func(_ context.Context, id int64, amount float64) error {
+				require.Equal(t, user.ID, id)
+				credited += amount
+				return nil
+			}}
+			svc := &PaymentService{entClient: client, registry: registry, userRepo: userRepo, providersLoaded: true}
+
+			switch outcome {
+			case "reconcile":
+				recovered, err := svc.ReconcilePendingWxpayOrders(ctx)
+				require.NoError(t, err)
+				require.Zero(t, recovered)
+			case "cancel":
+				result, err := svc.CancelOrder(ctx, order.ID, user.ID)
+				require.NoError(t, err)
+				require.Equal(t, checkPaidResultAlreadyPaid, result)
+			case "expire":
+				expired, err := svc.ExpireTimedOutOrders(ctx)
+				require.NoError(t, err)
+				require.Zero(t, expired)
+			}
+			require.Zero(t, provider.cancelCalls)
+			stillPending, err := client.PaymentOrder.Get(ctx, order.ID)
+			require.NoError(t, err)
+			require.Equal(t, OrderStatusPending, stillPending.Status)
+			require.Nil(t, stillPending.PaidAt)
+			require.Zero(t, credited)
+			if tc.invalid {
+				require.Equal(t, 2, provider.queryCalls)
+			}
+
+			// A later query can correct the amount. Retrying completion does not credit again.
+			provider.responses = nil
+			provider.resp.Amount = 20.01
+			require.Equal(t, checkPaidResultAlreadyPaid, svc.reconcilePaid(ctx, stillPending))
+			completed, err := client.PaymentOrder.Get(ctx, order.ID)
+			require.NoError(t, err)
+			require.Equal(t, OrderStatusCompleted, completed.Status)
+			requirePersistedPaymentCredit(t, ctx, client, completed, 20)
+			require.Equal(t, checkPaidResultAlreadyPaid, svc.reconcilePaid(ctx, completed))
+			requirePersistedPaymentCredit(t, ctx, client, completed, 20)
+			require.Equal(t, 20.0, credited)
+		})
+	}
+}
+
+func TestPort17PaidOrderWithFailedFulfillmentDoesNotCountAsRecovered(t *testing.T) {
+	ctx := context.Background()
+	client := newPaymentOrderLifecycleTestClient(t)
+	user := createRechargePackageTestUser(t, ctx, client, "fulfillment-failed")
+	order, err := client.PaymentOrder.Create().SetUserID(user.ID).SetUserEmail(user.Email).SetUserName(user.Username).
+		SetAmount(20).SetPayAmount(20).SetFeeRate(0).SetRechargeCode("PORT17-FAILED").SetOutTradeNo("sub2_port17_failed").
+		SetPaymentType(payment.TypeWxpay).SetPaymentTradeNo("").SetOrderType(payment.OrderTypeBalance).
+		SetStatus(OrderStatusPending).SetExpiresAt(time.Now().Add(time.Hour)).SetClientIP("127.0.0.1").SetSrcHost("example.com").Save(ctx)
+	require.NoError(t, err)
+	registry := payment.NewRegistry()
+	provider := &paymentOrderLifecycleQueryProvider{key: payment.TypeWxpay, resp: &payment.QueryOrderResponse{
+		TradeNo: "port17-failed-upstream", Status: payment.ProviderStatusPaid, Amount: 20,
+	}}
+	registry.Register(provider)
+	credited := 0.0
+	userRepo := &mockUserRepo{updateBalanceFn: func(_ context.Context, _ int64, _ float64) error { return context.DeadlineExceeded }}
+	svc := &PaymentService{entClient: client, registry: registry, userRepo: userRepo, providersLoaded: true}
+	recovered, err := svc.ReconcilePendingWxpayOrders(ctx)
+	require.NoError(t, err)
+	require.Zero(t, recovered)
+	failed, err := client.PaymentOrder.Get(ctx, order.ID)
+	require.NoError(t, err)
+	require.Equal(t, OrderStatusFailed, failed.Status)
+	require.NotNil(t, failed.PaidAt)
+	require.Nil(t, failed.CompletedAt)
+	require.Zero(t, credited)
+
+	userRepo.updateBalanceFn = func(_ context.Context, id int64, amount float64) error {
+		require.Equal(t, user.ID, id)
+		credited += amount
+		return nil
+	}
+	require.NoError(t, svc.RetryFulfillment(ctx, failed.ID))
+	completed, err := client.PaymentOrder.Get(ctx, order.ID)
+	require.NoError(t, err)
+	require.Equal(t, OrderStatusCompleted, completed.Status)
+	require.Equal(t, checkPaidResultAlreadyPaid, svc.reconcilePaid(ctx, completed))
+	requirePersistedPaymentCredit(t, ctx, client, completed, 20)
+	require.Equal(t, 20.0, credited)
+}
+
 func TestReconcilePendingWxpayOrdersBackfillsPaidOrder(t *testing.T) {
 	ctx := context.Background()
 	client := newPaymentOrderLifecycleTestClient(t)

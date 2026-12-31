@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import AccountsView from '../AccountsView.vue'
 
-const { list, stats } = vi.hoisted(() => ({ list: vi.fn(), stats: vi.fn() }))
+const { list, listWithEtag, stats } = vi.hoisted(() => ({ list: vi.fn(), listWithEtag: vi.fn(), stats: vi.fn() }))
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     accounts: {
       list,
-      listWithEtag: vi.fn().mockResolvedValue({ notModified: true, data: null, etag: null }),
+      listWithEtag,
       getBatchTodayStats: stats,
       getUpstreamBillingProbeSettings: vi.fn().mockResolvedValue({ enabled: false })
     },
@@ -27,7 +27,7 @@ vi.mock('vue-i18n', async () => ({
 
 const table = {
   props: ['data', 'loading', 'columns'],
-  template: '<div data-test="table"><span v-if="loading">initial-loading</span><span v-else v-for="row in data" :key="row.id">{{ row.name }}</span></div>'
+  template: '<div data-test="table"><span v-if="loading">initial-loading</span><span v-else v-for="row in data" :key="row.id">{{ row.name }}<slot name="cell-usage" :row="row" /></span></div>'
 }
 let wrapper: VueWrapper | undefined
 function mountAccounts() {
@@ -62,9 +62,41 @@ describe('AccountsView refresh continuity', () => {
   beforeEach(() => {
     localStorage.clear()
     list.mockReset()
+    listWithEtag.mockReset().mockResolvedValue({ notModified: true, data: null, etag: null })
     stats.mockResolvedValue({ stats: {} })
   })
-  afterEach(() => wrapper?.unmount())
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = undefined
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('updates the automatic row snapshot without sending the manual refresh signal', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    localStorage.setItem('account-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 5 }))
+    const original = result('initial')
+    original.items[0].type = 'oauth'
+    list.mockResolvedValue(original)
+    const updated = result('automatically refreshed')
+    updated.items[0].type = 'oauth'
+    updated.items[0].updated_at = '2026-11-16T00:05:00Z'
+    updated.items[0].extra = { codex_usage_updated_at: updated.items[0].updated_at }
+    listWithEtag.mockResolvedValueOnce({ notModified: false, etag: 'v2', data: updated })
+    const view = mountAccounts()
+    await flushPromises()
+    const usageCell = () => view.getComponent({ name: 'AccountUsageCell' })
+    const initialToken = usageCell().props('manualRefreshToken')
+    await vi.advanceTimersByTimeAsync(6_000)
+    await flushPromises()
+    expect(listWithEtag).toHaveBeenCalledTimes(1)
+    expect(usageCell().props('account')).toMatchObject({ name: 'automatically refreshed' })
+    expect(usageCell().props('manualRefreshToken')).toBe(initialToken)
+    await view.get('[data-test="refresh"]').trigger('click')
+    await flushPromises()
+    expect(usageCell().props('manualRefreshToken')).toBe(Number(initialToken) + 1)
+  })
 
   it('shows first-load skeleton, then retains rows and disables stale interactions during refresh', async () => {
     let finish!: (value: ReturnType<typeof result>) => void

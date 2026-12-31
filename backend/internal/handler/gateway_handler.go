@@ -36,25 +36,25 @@ import (
 )
 
 const (
-	userContextMissingMessage = "无法获取账户信息，请重试或联系管理员"
-	bodyReadErrorMessage = "无法读取请求体，请检查连接后重新发送"
-	emptyBodyMessage = "请求体为空，请提供请求内容"
-	invalidBodyMessage = "无法解析请求体，请检查 JSON 格式和字段类型"
-	missingModelMessage = "缺少有效的 model 字段，请填写模型名称"
-	queueFullMessage = "排队请求过多，请稍后重试"
-	noAccountMessage = "当前没有可用账号，请稍后重试或切换分组"
-	accountsExhaustedMessage = "所有可用线路均请求失败，请稍后重试或切换分组"
-	serviceUnavailableMessage = "服务暂不可用，请稍后重试"
+	userContextMissingMessage      = "无法获取账户信息，请重试或联系管理员"
+	bodyReadErrorMessage           = "无法读取请求体，请检查连接后重新发送"
+	emptyBodyMessage               = "请求体为空，请提供请求内容"
+	invalidBodyMessage             = "无法解析请求体，请检查 JSON 格式和字段类型"
+	missingModelMessage            = "缺少有效的 model 字段，请填写模型名称"
+	queueFullMessage               = "排队请求过多，请稍后重试"
+	noAccountMessage               = "当前没有可用账号，请稍后重试或切换分组"
+	accountsExhaustedMessage       = "所有可用线路均请求失败，请稍后重试或切换分组"
+	serviceUnavailableMessage      = "服务暂不可用，请稍后重试"
 	upstreamEmptyCompletionMessage = "上游未返回内容和用量，且无备用线路，请稍后重试或更换模型"
-	upstreamFailedMessage = "上游请求失败，请稍后重试或更换模型"
-	upstreamAuthMessage = "上游服务认证失败，请联系管理员"
-	upstreamDeniedMessage = "上游服务拒绝访问，请联系管理员"
-	upstreamRateMessage = "上游请求频率已达上限，请稍后重试"
-	upstreamBusyMessage = "上游服务繁忙，请稍后重试"
-	upstreamUnavailableMessage = "上游服务暂不可用，请稍后重试"
-	geminiGroupMessage = "当前分组不支持 Gemini 接口，请切换到 Gemini 分组"
-	claudeOnlyMessage = "当前分组仅支持 Claude Code 客户端，请使用 /v1/messages 或切换分组"
-	messagesDisabledMessage = "当前分组不支持 /v1/messages，请切换接口或分组"
+	upstreamFailedMessage          = "上游请求失败，请稍后重试或更换模型"
+	upstreamAuthMessage            = "上游服务认证失败，请联系管理员"
+	upstreamDeniedMessage          = "上游服务拒绝访问，请联系管理员"
+	upstreamRateMessage            = "上游请求频率已达上限，请稍后重试"
+	upstreamBusyMessage            = "上游服务繁忙，请稍后重试"
+	upstreamUnavailableMessage     = "上游服务暂不可用，请稍后重试"
+	geminiGroupMessage             = "当前分组不支持 Gemini 接口，请切换到 Gemini 分组"
+	claudeOnlyMessage              = "当前分组仅支持 Claude Code 客户端，请使用 /v1/messages 或切换分组"
+	messagesDisabledMessage        = "当前分组不支持 /v1/messages，请切换接口或分组"
 )
 
 const gatewayCompatibilityMetricsLogInterval = 1024
@@ -513,7 +513,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
-			writerSizeBeforeForward := c.Writer.Size()
+			writerSizeBeforeForward := service.OpenAIStreamWrittenSize(c)
 			if account.Platform == service.PlatformAntigravity {
 				result, err = h.antigravityGatewayService.ForwardGemini(requestCtx, c, account, reqModel, "generateContent", reqStream, body, hasBoundSession)
 			} else {
@@ -592,7 +592,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				var failoverErr *service.UpstreamFailoverError
 				if errors.As(err, &failoverErr) {
 					// 流式内容已写入客户端，无法撤销，禁止 failover 以防止流拼接腐化
-					if c.Writer.Size() != writerSizeBeforeForward {
+					if !gatewayCanReplay(c, writerSizeBeforeForward) {
 						h.handleFailoverExhausted(c, failoverErr, service.PlatformGemini, true)
 						return
 					}
@@ -872,7 +872,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				requestCtx = service.WithForceCacheBilling(requestCtx)
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
-			writerSizeBeforeForward := c.Writer.Size()
+			writerSizeBeforeForward := service.OpenAIStreamWrittenSize(c)
 			if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
 				result, err = h.antigravityGatewayService.Forward(requestCtx, c, account, body, hasBoundSession)
 			} else {
@@ -958,9 +958,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			if err != nil {
 				h.gatewayService.ReleaseStickySessionAfterCommittedNoContent(context.WithoutCancel(c.Request.Context()), apiKey.GroupID, sessionHash, account.ID, err)
 				// Beta policy block: return 400 immediately, no failover
-				var betaBlockedErr *service.BetaBlockedError
-				if errors.As(err, &betaBlockedErr) {
-					h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", betaBlockedErr.Message)
+				if h.handleGatewayBetaBlocked(c, err, streamStarted) {
 					return
 				}
 
@@ -1013,7 +1011,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				var failoverErr *service.UpstreamFailoverError
 				if errors.As(err, &failoverErr) {
 					// 流式内容已写入客户端，无法撤销，禁止 failover 以防止流拼接腐化
-					if c.Writer.Size() != writerSizeBeforeForward {
+					if !gatewayCanReplay(c, writerSizeBeforeForward) {
 						h.handleFailoverExhausted(c, failoverErr, account.Platform, true)
 						return
 					}
@@ -1989,6 +1987,9 @@ func (h *GatewayHandler) handleConcurrencyError(c *gin.Context, err error, slotT
 func (h *GatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *service.UpstreamFailoverError, platform string, streamStarted bool) {
 	statusCode := failoverErr.StatusCode
 	responseBody := failoverErr.ResponseBody
+	if writeGatewayReadFailover(c, failoverErr, streamStarted, GetInboundEndpoint(c) == EndpointMessages, false) {
+		return
+	}
 	if service.IsOpenAISilentRefusalErrorBody(responseBody) {
 		service.SetOpsUpstreamError(c, statusCode, service.OpenAISilentRefusalClientMessage(), "")
 		h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", upstreamEmptyCompletionMessage, streamStarted)
@@ -2052,28 +2053,21 @@ func (h *GatewayHandler) mapUpstreamError(statusCode int) (int, string, string) 
 	}
 }
 
+func (h *GatewayHandler) handleGatewayBetaBlocked(c *gin.Context, err error, streamStarted bool) bool {
+	var blocked *service.BetaBlockedError
+	if !errors.As(err, &blocked) {
+		return false
+	}
+	service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+	h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error", blocked.Message, streamStarted)
+	return true
+}
+
 // handleStreamingAwareError handles errors that may occur after streaming has started
 func (h *GatewayHandler) handleStreamingAwareError(c *gin.Context, status int, errType, message string, streamStarted bool) {
-	if streamStarted {
+	if streamStarted || gatewayStreamCommitted(c) {
 		middleware2.MarkAPIKeyRouteCooldown(c, status)
-		// /v1/responses 的严格 SDK（Codex CLI）要求终止事件必须属于
-		// response.completed/failed/incomplete/cancelled 集合。
-		// Anthropic-backed Responses 路径同样会因为通用 error 帧被拒。
-		if inboundIsResponses(c) {
-			if writeResponsesFailedSSE(c, errType, message) {
-				return
-			}
-		}
-		// Stream already started, send error as SSE event then close
-		flusher, ok := c.Writer.(http.Flusher)
-		if ok {
-			// SSE 错误事件固定 schema，使用 Quote 直拼可避免额外 Marshal 分配。
-			errorEvent := `data: {"type":"error","error":{"type":` + strconv.Quote(errType) + `,"message":` + strconv.Quote(message) + `}}` + "\n\n"
-			if _, err := fmt.Fprint(c.Writer, errorEvent); err != nil {
-				_ = c.Error(err)
-			}
-			flusher.Flush()
-		}
+		writeGatewayStreamFailure(c, status, errType, "", message, GetInboundEndpoint(c) == EndpointMessages, false)
 		return
 	}
 
@@ -2089,14 +2083,15 @@ func (h *GatewayHandler) ensureForwardErrorResponse(c *gin.Context, streamStarte
 	if c == nil || c.Writer == nil {
 		return false
 	}
-	if service.IsResponseCommitted(c) {
+	if gatewayTerminalWritten(c) {
 		return false
 	}
 	if c.Writer.Written() {
 		streamStarted = true
 	}
+	before := c.Writer.Size()
 	h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", upstreamFailedMessage, streamStarted)
-	return true
+	return c.Writer.Size() != before
 }
 
 // gatewayForwardErrorAlreadyCommunicated reports whether a Forward implementation
@@ -2113,7 +2108,7 @@ func gatewayForwardErrorAlreadyCommunicated(c *gin.Context, writerSizeBeforeForw
 	if err == nil || c == nil || c.Writer == nil {
 		return false
 	}
-	if c.Writer.Size() == writerSizeBeforeForward {
+	if service.OpenAIStreamWrittenSize(c) == writerSizeBeforeForward {
 		return false
 	}
 

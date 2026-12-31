@@ -1342,7 +1342,7 @@ const isAnthropicOAuthOrSetupToken = computed(() => {
   return props.account.platform === 'anthropic' && (props.account.type === 'oauth' || props.account.type === 'setup-token')
 })
 
-const loadUsage = async (options?: { source?: 'passive' | 'active'; bypassCache?: boolean }) => {
+const loadUsage = async (options?: { source?: 'passive' | 'active'; bypassCache?: boolean; force?: boolean }) => {
   if (!shouldFetchUsage.value || unmounted.value) return
   const account = props.account
   const scope = props.usageApiScope
@@ -1366,7 +1366,9 @@ const loadUsage = async (options?: { source?: 'passive' | 'active'; bypassCache?
     const fetchFn = () =>
       scope === 'user'
         ? userAPI.getAccountUsage(account.id, options?.source)
-        : adminAPI.accounts.getUsage(account.id, options?.source)
+        : options?.force
+          ? adminAPI.accounts.getUsage(account.id, options.source, true)
+          : adminAPI.accounts.getUsage(account.id, options?.source)
     const result = await enqueueUsageRequest(account, fetchFn)
     if (ownsUsageRequest(requestID, account.id, scope)) {
       usageInfo.value = result
@@ -1637,8 +1639,9 @@ watch(
     if (!shouldFetchUsage.value) return
 
     const source = isAnthropicOAuthOrSetupToken.value ? 'passive' : undefined
+    const force = props.usageApiScope === 'admin' && props.account.platform === 'openai' && props.account.type === 'oauth'
     _usageCache.delete(props.account.id)
-    loadUsage({ source, bypassCache: true }).catch((e) => {
+    loadUsage({ source, bypassCache: true, force }).catch((e) => {
       console.error('Failed to refresh usage after manual refresh:', e)
     })
   }

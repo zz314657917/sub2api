@@ -120,6 +120,10 @@ func writeOpenAICompactSSEFailure(c *gin.Context, statusCode int, errorBody []by
 }
 
 func writeOpenAICompactSSEFailureMessage(c *gin.Context, statusCode int, errType, message string) {
+	writeOpenAICompactSSEFailureCode(c, statusCode, errType, errType, message)
+}
+
+func writeOpenAICompactSSEFailureCode(c *gin.Context, statusCode int, errType, code, message string) {
 	if c == nil {
 		return
 	}
@@ -133,7 +137,7 @@ func writeOpenAICompactSSEFailureMessage(c *gin.Context, statusCode int, errType
 			"status": "failed",
 			"output": []any{},
 			"error": map[string]any{
-				"code":    errType,
+				"code":    code,
 				"message": message,
 			},
 		},

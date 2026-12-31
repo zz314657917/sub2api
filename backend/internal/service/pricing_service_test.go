@@ -13,6 +13,70 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPort17GeminiOfflinePricing(t *testing.T) {
+	cfg := &config.Config{}
+	catalog := NewPricingService(cfg, nil)
+	require.NoError(t, catalog.loadPricingData(filepath.Join("..", "..", "resources", "model-pricing", "model_prices_and_context_window.json")))
+	for _, tc := range []struct {
+		model                string
+		input, output, cache float64
+	}{
+		{"gemini-helium", 1.5, 7.5, .075},
+		{"models/gemini-4-helium-eap", 1.5, 7.5, .075},
+		{"antigravity/gemini-4-helium-medium", 1.5, 7.5, .075},
+		{"gemini-4-neon", 3, 15, .15},
+		{"models/gemini-4-neon-xhigh", 3, 15, .15},
+		{"gemini-3.5-flash-lite", .3, 2.5, .03},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			for _, source := range []*PricingService{catalog, nil} {
+				p, err := NewBillingService(cfg, source).GetModelPricing(tc.model)
+				require.NoError(t, err)
+				require.InDelta(t, tc.input, p.InputPricePerToken*1e6, 1e-10)
+				require.InDelta(t, tc.output, p.OutputPricePerToken*1e6, 1e-10)
+				require.InDelta(t, tc.cache, p.CacheReadPricePerToken*1e6, 1e-10)
+				require.InDelta(t, tc.input*1.8, p.InputPricePerTokenPriority*1e6, 1e-10)
+				require.InDelta(t, tc.output*1.8, p.OutputPricePerTokenPriority*1e6, 1e-10)
+				require.InDelta(t, tc.cache*1.8, p.CacheReadPricePerTokenPriority*1e6, 1e-10)
+			}
+		})
+	}
+}
+
+func TestPort17GeminiCatalogAndAdminPricingPrecedence(t *testing.T) {
+	for route, base := range map[string]string{
+		"gemini-4-helium": "gemini-helium", "gemini-4-helium-eap": "gemini-helium",
+		"gemini-4-neon-high": "gemini-4-neon", "gemini-pro-agent": "gemini-3.1-pro-preview",
+		"gemini-3-pro-high": "gemini-3-pro-preview", "gemini-3-pro-low": "gemini-3-pro-preview",
+		"gemini-2.5-flash-thinking": "gemini-2.5-flash", "gemini-2.5-flash-image-preview": "gemini-2.5-flash-image",
+	} {
+		t.Run(route, func(t *testing.T) {
+			basePrice := &LiteLLMModelPricing{InputCostPerToken: 42e-6}
+			exact := &LiteLLMModelPricing{InputCostPerTokenPriorityExplicit: true, CacheReadInputTokenCostExplicit: true}
+			catalog := &PricingService{pricingData: map[string]*LiteLLMModelPricing{base: basePrice}}
+			require.Same(t, basePrice, catalog.GetModelPricing(route))
+			catalog.pricingData[route] = exact
+			require.Same(t, exact, catalog.GetModelPricing("models/"+route))
+			require.Nil(t, catalog.GetModelPricing(route+"-unrecognized"))
+			billing := NewBillingService(&config.Config{}, catalog)
+			p, err := billing.GetModelPricing(route)
+			require.NoError(t, err)
+			require.Zero(t, p.InputPricePerToken)
+			require.Zero(t, p.CacheReadPricePerToken)
+			require.True(t, p.InputPricePriorityExplicit)
+			price := 17e-6
+			p, err = billing.GetModelPricingWithChannel(route, &ChannelModelPricing{InputPrice: &price})
+			require.NoError(t, err)
+			require.Equal(t, price, p.InputPricePerToken)
+			resolved := NewModelPricingResolver(nil, billing).Resolve(context.Background(), PricingInput{
+				Model: route, Group: &Group{ModelPricing: []ChannelModelPricing{{Models: []string{route}, BillingMode: BillingModeToken, InputPrice: &price}}},
+			})
+			require.Equal(t, PricingSourceGroup, resolved.Source)
+			require.Equal(t, price, resolved.BasePricing.InputPricePerToken)
+		})
+	}
+}
+
 type pricingStartupRemote struct {
 	started, finished chan struct{}
 	release           chan struct{}

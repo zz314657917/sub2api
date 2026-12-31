@@ -82,6 +82,55 @@ func TestCheckBalanceAfterDeduction_NoCrossingNotFired(t *testing.T) {
 	s.CheckBalanceAfterDeduction(context.Background(), u, 5, 2)
 }
 
+type port17NotifySettings struct {
+	SettingRepository
+	dispatches int
+}
+
+func (r *port17NotifySettings) GetValue(ctx context.Context, key string) (string, error) {
+	if key == SettingKeySiteName {
+		r.dispatches++ // Read synchronously, before scheduling any email work.
+	}
+	return r.SettingRepository.GetValue(ctx, key)
+}
+
+func TestPort17CommittedWalletBalanceTransition(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		result                  *UsageBillingApplyResult
+		snapshot, cost, prepaid float64
+		trial, alert            bool
+	}{
+		{"crosses at eight decimals", &UsageBillingApplyResult{Applied: true, BalanceCost: .000000025, NewBalance: testPtrFloat64(.99999997)}, 200, .50, 0, false, true},
+		{"lands exactly on threshold", &UsageBillingApplyResult{Applied: true, BalanceCost: .10, NewBalance: testPtrFloat64(1)}, 200, .50, 0, false, false},
+		{"voucher and prepaid not added back", &UsageBillingApplyResult{Applied: true, BalanceCost: .01, VoucherCost: .30, PrepaidBalanceCost: .19, NewBalance: testPtrFloat64(.98)}, 200, .50, .19, false, false},
+		{"mixed wallet crosses", &UsageBillingApplyResult{Applied: true, BalanceCost: .02, VoucherCost: .30, PrepaidBalanceCost: .18, NewBalance: testPtrFloat64(.98)}, 0, .50, .18, false, true},
+		{"voucher only", &UsageBillingApplyResult{Applied: true, VoucherCost: .50}, 1.02, .50, 0, false, false},
+		{"prepaid only", &UsageBillingApplyResult{Applied: true, PrepaidBalanceCost: .50}, 1.02, .50, .50, false, false},
+		{"trial overage wallet crosses", &UsageBillingApplyResult{Applied: true, BalanceCost: .02, NewBalance: testPtrFloat64(.98)}, 0, 0, 0, true, true},
+		{"legacy fallback", nil, 1.02, .50, .47, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newMockSettingRepo()
+			repo.data[SettingKeyBalanceLowNotifyEnabled] = "true"
+			repo.data[SettingKeyBalanceLowNotifyThreshold] = "1"
+			settings := &port17NotifySettings{SettingRepository: repo}
+			service := NewBalanceNotifyService(NewEmailService(repo, nil), settings, nil)
+			p := &postUsageBillingParams{User: &User{Balance: tc.snapshot, BalanceNotifyEnabled: true}, Cost: &CostBreakdown{ActualCost: tc.cost}, PrepaidBalanceCost: tc.prepaid}
+			if tc.trial {
+				p.NewUserTrial = &NewUserTrialSession{}
+			}
+			// Leave recipient list empty: the alert path never contacts SMTP.
+			notifyBalanceLow(p, &billingDeps{balanceNotifyService: service}, tc.result)
+			want := 0
+			if tc.alert {
+				want = 1
+			}
+			require.Equal(t, want, settings.dispatches)
+		})
+	}
+}
+
 // ---------- nil-service guards on CheckAccountQuotaAfterIncrement ----------
 
 func TestCheckAccountQuotaAfterIncrement_NilAccount(t *testing.T) {

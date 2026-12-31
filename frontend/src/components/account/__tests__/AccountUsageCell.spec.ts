@@ -593,17 +593,24 @@ describe('AccountUsageCell', () => {
     })
 
     await flushPromises()
-    // mount 时已经拉取一次
+    // 初始加载和自动更新快照都不强制探测。
     expect(getUsage).toHaveBeenCalledTimes(1)
+    expect(getUsage).toHaveBeenLastCalledWith(2010, undefined)
+    const account = wrapper.props('account')
+    await wrapper.setProps({ account: { ...account, extra: {
+      ...account.extra, codex_usage_updated_at: '2099-03-07T10:01:00Z'
+    } } })
+    await flushPromises()
+    expect(getUsage).toHaveBeenCalledTimes(2)
+    expect(getUsage).toHaveBeenLastCalledWith(2010, undefined)
 
     await wrapper.setProps({ manualRefreshToken: 1 })
     await flushPromises()
-
-    // 手动刷新再拉一次
-    expect(getUsage).toHaveBeenCalledTimes(2)
-    expect(getUsage).toHaveBeenCalledWith(2010, undefined)
+    expect(getUsage).toHaveBeenCalledTimes(3)
+    expect(getUsage).toHaveBeenLastCalledWith(2010, undefined, true)
     // 单一数据源：始终使用 /usage API 值
     expect(wrapper.text()).toContain('5h|18|900')
+    wrapper.unmount()
   })
 
   it('OpenAI OAuth 在无 codex 快照时会回退显示 usage 接口窗口', async () => {

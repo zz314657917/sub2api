@@ -492,6 +492,30 @@ func TestFinishRefundSuccessStatusesFinalize(t *testing.T) {
 	}
 }
 
+func TestPort17RefundDecimalTolerance(t *testing.T) {
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+	user := createRechargePackageTestUser(t, ctx, client, "refund-tolerance")
+	inst, err := client.PaymentProviderInstance.Create().SetProviderKey(payment.TypeAlipay).SetName("refund").
+		SetConfig("{}").SetSupportedTypes("alipay").SetEnabled(true).SetRefundEnabled(true).Save(ctx)
+	require.NoError(t, err)
+	order, err := client.PaymentOrder.Create().SetUserID(user.ID).SetUserEmail(user.Email).SetUserName(user.Username).
+		SetAmount(20).SetPayAmount(40).SetFeeRate(0).SetRechargeCode("PORT17-REFUND").SetOutTradeNo("sub2_port17_refund").
+		SetPaymentType(payment.TypeAlipay).SetPaymentTradeNo("port17-refund-trade").SetOrderType(payment.OrderTypeBalance).
+		SetStatus(OrderStatusCompleted).SetExpiresAt(time.Now().Add(time.Hour)).SetPaidAt(time.Now()).
+		SetClientIP("127.0.0.1").SetSrcHost("example.com").SetProviderInstanceID(strconv.FormatInt(inst.ID, 10)).SetProviderKey(payment.TypeAlipay).Save(ctx)
+	require.NoError(t, err)
+	svc := &PaymentService{entClient: client}
+
+	for _, tc := range []struct{ amount, gateway float64 }{{20.01, 40}, {19.99, 40}, {19.98, 39.96}} {
+		plan, _, err := svc.PrepareRefund(ctx, order.ID, tc.amount, "", false, false)
+		require.NoError(t, err)
+		require.Equal(t, tc.gateway, plan.GatewayAmount)
+	}
+	_, _, err = svc.PrepareRefund(ctx, order.ID, 20.02, "", false, false)
+	require.Equal(t, "REFUND_AMOUNT_EXCEEDED", infraerrors.Reason(err))
+}
+
 func TestPrepareAndExecuteRefundRejectRefundPending(t *testing.T) {
 	ctx := context.Background()
 	client := newPaymentConfigServiceTestClient(t)

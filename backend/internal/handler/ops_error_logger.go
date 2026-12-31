@@ -450,6 +450,62 @@ type opsCaptureWriter struct {
 	buf          bytes.Buffer
 	probe        []byte
 	sseCapturing bool
+	terminal     opsSSETerminalState
+}
+
+// Track SSE framing independently of the bounded Ops log. Only line prefixes
+// are needed; a large error message need not fit in the log buffer.
+type opsSSETerminalState struct {
+	prefix    [64]byte
+	length    int
+	longLine  bool
+	lastCR    bool
+	data      bool
+	dataError bool
+	named     bool
+	nameError bool
+	complete  bool
+}
+
+func (s *opsSSETerminalState) consume(chunk []byte) {
+	for len(chunk) > 0 && !s.complete {
+		line, rest, ended := bytes.Cut(chunk, []byte{'\n'})
+		if len(line) > 0 {
+			n := copy(s.prefix[s.length:], line)
+			s.length += n
+			s.longLine = s.longLine || n < len(line)
+			s.lastCR = line[len(line)-1] == '\r'
+		}
+		if !ended {
+			return
+		}
+		prefix := s.prefix[:s.length]
+		if s.lastCR && !s.longLine {
+			prefix = prefix[:len(prefix)-1]
+		}
+		if len(prefix) == 0 && !s.longLine {
+			s.complete = s.data && (s.nameError || (!s.named && s.dataError))
+			s.data, s.dataError, s.named, s.nameError = false, false, false, false
+		} else if value, ok := bytes.CutPrefix(prefix, []byte("event:")); ok {
+			value = bytes.TrimSpace(value)
+			s.named = len(value) != 0 || s.longLine
+			s.nameError = !s.longLine && (bytes.Equal(value, []byte("error")) || bytes.Equal(value, []byte("response.failed")))
+		} else if value, ok := bytes.CutPrefix(prefix, []byte("data:")); ok {
+			value = bytes.TrimSpace(value)
+			if !s.data && len(value) > 0 && value[0] == '{' {
+				key := bytes.TrimSpace(value[1:])
+				if tail, ok := bytes.CutPrefix(key, []byte(`"type"`)); ok {
+					if tail, ok := bytes.CutPrefix(bytes.TrimSpace(tail), []byte(":")); ok {
+						v := bytes.TrimSpace(tail)
+						s.dataError = bytes.HasPrefix(v, []byte(`"error"`)) || bytes.HasPrefix(v, []byte(`"response.failed"`))
+					}
+				}
+			}
+			s.data = s.data || len(value) > 0 || s.longLine
+		}
+		s.length, s.longLine, s.lastCR = 0, false, false
+		chunk = rest
+	}
 }
 
 const opsCaptureWriterLimit = 64 * 1024
@@ -470,6 +526,7 @@ func acquireOpsCaptureWriter(rw gin.ResponseWriter) *opsCaptureWriter {
 	w.buf.Reset()
 	w.probe = w.probe[:0]
 	w.sseCapturing = false
+	w.terminal = opsSSETerminalState{}
 	return w
 }
 
@@ -482,6 +539,7 @@ func releaseOpsCaptureWriter(w *opsCaptureWriter) {
 	w.buf.Reset()
 	w.probe = w.probe[:0]
 	w.sseCapturing = false
+	w.terminal = opsSSETerminalState{}
 	opsCaptureWriterPool.Put(w)
 }
 
@@ -561,16 +619,22 @@ func (w *opsCaptureWriter) Write(b []byte) (int, error) {
 	if w.ResponseWriter == nil {
 		return 0, nil
 	}
-	w.captureResponseChunk(b, w.Status())
-	return w.ResponseWriter.Write(b)
+	n, err := w.ResponseWriter.Write(b)
+	if n > 0 {
+		w.captureResponseChunk(b[:n], w.Status())
+	}
+	return n, err
 }
 
 func (w *opsCaptureWriter) WriteString(s string) (int, error) {
 	if w.ResponseWriter == nil {
 		return 0, nil
 	}
-	w.captureResponseChunk([]byte(s), w.Status())
-	return w.ResponseWriter.WriteString(s)
+	n, err := w.ResponseWriter.WriteString(s)
+	if n > 0 {
+		w.captureResponseChunk([]byte(s[:n]), w.Status())
+	}
+	return n, err
 }
 
 var opsTerminalSSEMarkers = [][]byte{
@@ -580,7 +644,13 @@ var opsTerminalSSEMarkers = [][]byte{
 }
 
 func (w *opsCaptureWriter) captureResponseChunk(chunk []byte, status int) {
-	if w == nil || w.limit <= 0 || w.buf.Len() >= w.limit || len(chunk) == 0 {
+	if w == nil || len(chunk) == 0 {
+		return
+	}
+	if w.ResponseWriter == nil || strings.Contains(w.Header().Get("Content-Type"), "text/event-stream") {
+		w.terminal.consume(chunk)
+	}
+	if w.limit <= 0 || w.buf.Len() >= w.limit {
 		return
 	}
 	if status >= 400 || w.sseCapturing {
@@ -598,6 +668,10 @@ func (w *opsCaptureWriter) captureResponseChunk(chunk []byte, status int) {
 		keep = len(combined)
 	}
 	w.probe = append(w.probe[:0], combined[len(combined)-keep:]...)
+}
+
+func (w *opsCaptureWriter) completeTerminalFailure() bool {
+	return w != nil && w.terminal.complete
 }
 
 func (w *opsCaptureWriter) appendCapturedResponse(chunk []byte) {
@@ -677,7 +751,9 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 				logOpsStreamError(c, ops, status)
 				return
 			}
-			if intended := c.GetInt(service.OpsAnthropicTerminalStatusKey); parsed.NamedSSEError && intended >= http.StatusBadRequest {
+			if marked, ok := service.GetOpsStreamError(c); ok && marked.IntendedStatus >= http.StatusBadRequest {
+				status = marked.IntendedStatus
+			} else if intended := c.GetInt(service.OpsAnthropicTerminalStatusKey); parsed.NamedSSEError && intended >= http.StatusBadRequest {
 				status = intended
 			} else {
 				status = inferStreamFailureStatus(c, parsed)
@@ -1419,6 +1495,9 @@ func classifyOpsIsRetryable(errType string, statusCode int) bool {
 }
 
 func classifyOpsErrorLog(c *gin.Context, errType, message, code string, status int) (phase string, isBusinessLimited bool, errorOwner string, errorSource string) {
+	if c != nil && c.GetBool(service.OpsRequestScopedErrorKey) && status == http.StatusBadRequest {
+		return "request", false, "client", "client_request"
+	}
 	phase = classifyOpsPhase(errType, message, code)
 	routingCapacityLimited := isOpsRoutingCapacityLimited(c)
 	clientBusinessLimited := service.HasOpsClientBusinessLimited(c)

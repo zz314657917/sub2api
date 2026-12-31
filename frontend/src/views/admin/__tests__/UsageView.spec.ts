@@ -1,6 +1,8 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
+import { saveAs } from 'file-saver'
+import * as XLSX from 'xlsx'
 
 import UsageView from '../UsageView.vue'
 
@@ -444,6 +446,60 @@ describe('admin UsageView distribution metric toggles', () => {
     expect(secondRow[mismatchIndex]).toBe('No')
     expect(thirdRow[responseIndex]).toBe('')
     expect(thirdRow[mismatchIndex]).toBe('')
+    expect(XLSX.write).toHaveBeenCalledWith(expect.anything(), {
+      bookType: 'xlsx', type: 'buffer', compression: true,
+    })
+    expect(saveAs).toHaveBeenCalledWith(expect.any(Blob), expect.stringMatching(/^usage_.*_to_.*\.xlsx$/))
+    expect(vi.mocked(saveAs).mock.calls.at(-1)?.[0]).toHaveProperty(
+      'type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+  })
+
+  it('exports a readable compressed workbook with the real SheetJS writer', async () => {
+    const actual = await vi.importActual<typeof import('xlsx')>('xlsx')
+    const createSheet = aoaToSheet.getMockImplementation()!
+    const writeMock = vi.mocked(XLSX.write)
+    const bookMock = vi.mocked(XLSX.utils.book_new)
+    const appendMock = vi.mocked(XLSX.utils.book_append_sheet)
+    aoaToSheet.mockImplementation(actual.utils.aoa_to_sheet)
+    sheetAddAoa.mockImplementation(actual.utils.sheet_add_aoa)
+    writeMock.mockImplementation(actual.write)
+    bookMock.mockImplementation(actual.utils.book_new)
+    appendMock.mockImplementation(actual.utils.book_append_sheet)
+    const wrapper = mountRouteFilteredUsageView()
+    try {
+      exportList.mockResolvedValueOnce({
+        total: 1,
+        items: [{ model: 'requested-model', upstream_model: 'sent-model', upstream_response_model: 'actual-model', upstream_model_mismatch: true, total_cost: 0.01 }],
+      })
+      await flushPromises()
+      await (wrapper.vm as any).exportToExcel()
+      const [blob] = vi.mocked(saveAs).mock.calls.at(-1)!
+      vi.useRealTimers() // jsdom FileReader schedules its read on the real event loop.
+      const bytes = await new Promise<Uint8Array>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer))
+        reader.onerror = reject
+        reader.readAsArrayBuffer(blob as Blob)
+      })
+      expect(Array.from(bytes.slice(0, 4))).toEqual([0x50, 0x4b, 0x03, 0x04])
+      expect(Array.from(bytes.slice(8, 10))).toEqual([8, 0]) // ZIP deflate
+      const book = actual.read(bytes, { type: 'array' })
+      expect(book.SheetNames).toEqual(['Usage'])
+      expect(actual.utils.sheet_to_json(book.Sheets.Usage!)).toEqual([expect.objectContaining({
+        'usage.requestedModel': 'requested-model',
+        'usage.sentModel': 'sent-model',
+        'usage.responseModel': 'actual-model',
+        'usage.responseModelMismatch': 'Yes',
+      })])
+    } finally {
+      wrapper.unmount()
+      aoaToSheet.mockImplementation(createSheet)
+      sheetAddAoa.mockReset()
+      writeMock.mockImplementation(() => new Uint8Array())
+      bookMock.mockImplementation(() => ({} as XLSX.WorkBook))
+      appendMock.mockReset()
+    }
   })
 
   it('propagates response-model mismatch filtering to list, stats, model charts, and snapshots', async () => {

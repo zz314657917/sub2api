@@ -1054,6 +1054,39 @@ func TestStreamUpstreamResponse_NormalComplete(t *testing.T) {
 
 // TestHandleGeminiStreamingResponse_NormalComplete
 // 验证：正常 Gemini 流式转发，数据正确透传、usage 正确收集
+func TestPort17AntigravityGeminiCumulativeUsage(t *testing.T) {
+	const sse = `data: {"response":{"candidates":[{"content":{"parts":[{"text":"ok"}]}}],"usageMetadata":{"promptTokenCount":13,"candidatesTokenCount":8}}}` + "\n\n" +
+		`data: {"response":{"usage_metadata":{"cached_content_token_count":5,"thoughts_token_count":2}}}` + "\n\n" +
+		`data: {"response":{"usage_metadata":{"cached_content_token_count":5,"thoughts_token_count":2}}}` + "\n\n" +
+		`data: {"response":{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"candidatesTokensDetails":[{"modality":"IMAGE","tokenCount":3}]}}}` + "\n\n"
+	for _, route := range []string{"native buffered", "native stream", "claude buffered", "claude stream"} {
+		t.Run(route, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			svc := newAntigravityTestService(&config.Config{})
+			resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(sse))}
+			var result *antigravityStreamResult
+			var err error
+			switch route {
+			case "native buffered":
+				result, err = svc.handleGeminiStreamToNonStreaming(c, resp, time.Now())
+			case "native stream":
+				result, err = svc.handleGeminiStreamingResponse(c, resp, time.Now())
+			case "claude buffered":
+				result, err = svc.handleClaudeStreamToNonStreaming(c, resp, time.Now(), "gemini-model")
+			case "claude stream":
+				result, err = svc.handleClaudeStreamingResponse(c, resp, time.Now(), "gemini-model")
+			}
+			if strings.HasPrefix(route, "claude") {
+				require.Contains(t, recorder.Body.String(), `"output_tokens":10`)
+			}
+			require.NoError(t, err)
+			require.Equal(t, &ClaudeUsage{InputTokens: 8, OutputTokens: 10, CacheReadInputTokens: 5, ImageOutputTokens: 3, observedCache: observedCacheUsage{read: 5, input: 13}}, result.usage)
+		})
+	}
+}
+
 func TestHandleGeminiStreamingResponse_NormalComplete(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	svc := newAntigravityTestService(&config.Config{

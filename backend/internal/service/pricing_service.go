@@ -775,6 +775,11 @@ func newModelPricingKey(model string) (string, bool) {
 		model = strings.TrimPrefix(model, prefix)
 	}
 	model = strings.ReplaceAll(model, "5.5", "5-5")
+	geminiModel := geminiOfflinePriceBase(model)
+	switch geminiModel {
+	case "gemini-helium", "gemini-4-neon", "gemini-3.5-flash-lite":
+		return geminiModel, true
+	}
 	if model == "gemini-4-argon-cyber" {
 		return "gemini-4-argon-cyber-permissive", true
 	}
@@ -830,9 +835,17 @@ func newModelStaticPricing(key string) *LiteLLMModelPricing {
 		if key == "gemini-4-carbon" {
 			p.LiteLLMProvider = "gemini"
 		}
-	case "gemini-4-hydrogen":
+	case "gemini-4-hydrogen", "gemini-helium":
 		p.InputCostPerToken, p.OutputCostPerToken, p.CacheReadInputTokenCost = 1.5e-6, 7.5e-6, .075e-6
 		p.InputCostPerTokenPriority, p.OutputCostPerTokenPriority, p.CacheReadInputTokenCostPriority = 2.7e-6, 13.5e-6, .135e-6
+		p.LongContextMetadataPresent, p.LiteLLMProvider = true, "gemini"
+	case "gemini-4-neon":
+		p.InputCostPerToken, p.OutputCostPerToken, p.CacheReadInputTokenCost = 3e-6, 15e-6, .15e-6
+		p.InputCostPerTokenPriority, p.OutputCostPerTokenPriority, p.CacheReadInputTokenCostPriority = 5.4e-6, 27e-6, .27e-6
+		p.LongContextMetadataPresent, p.LiteLLMProvider = true, "gemini"
+	case "gemini-3.5-flash-lite":
+		p.InputCostPerToken, p.OutputCostPerToken, p.CacheReadInputTokenCost = .3e-6, 2.5e-6, .03e-6
+		p.InputCostPerTokenPriority, p.OutputCostPerTokenPriority, p.CacheReadInputTokenCostPriority = .54e-6, 4.5e-6, .054e-6
 		p.LongContextMetadataPresent, p.LiteLLMProvider = true, "gemini"
 	case "claude-sonnet-5-5":
 		p.InputCostPerToken, p.OutputCostPerToken, p.CacheReadInputTokenCost = 2e-6, 10e-6, .1e-6
@@ -1015,6 +1028,12 @@ func (s *PricingService) buildModelLookupCandidates(modelLower string) []string 
 		lastSegment(strings.TrimPrefix(modelLower, "models/")),
 	)
 
+	geminiRoute := lastSegment(normalized)
+	if base := geminiOfflinePriceBase(geminiRoute); base != geminiRoute {
+		// Keep literal route and tier cards ahead of their base card.
+		candidates = append(candidates, base)
+	}
+
 	seen := make(map[string]struct{}, len(candidates))
 	out := make([]string, 0, len(candidates))
 	for _, c := range candidates {
@@ -1059,6 +1078,32 @@ func normalizeModelNameForPricing(model string) string {
 		return canonical
 	}
 	return model
+}
+
+// geminiOfflinePriceBase maps only named routes, plus the pinned upstream
+// thinking tiers for Helium and Neon. It does not infer unknown variants.
+func geminiOfflinePriceBase(model string) string {
+	for _, tier := range []string{"-minimal", "-low", "-medium", "-high", "-xhigh", "-max", "-tiered"} {
+		base := strings.TrimSuffix(model, tier)
+		switch base {
+		case "gemini-helium", "gemini-4-helium", "gemini-4-neon":
+			model = base
+		}
+	}
+	switch model {
+	case "gemini-4-helium", "gemini-4-helium-eap":
+		return "gemini-helium"
+	case "gemini-3-pro-high", "gemini-3-pro-low":
+		return "gemini-3-pro-preview"
+	case "gemini-pro-agent":
+		return "gemini-3.1-pro-preview"
+	case "gemini-2.5-flash-thinking":
+		return "gemini-2.5-flash"
+	case "gemini-2.5-flash-image-preview":
+		return "gemini-2.5-flash-image"
+	default:
+		return model
+	}
 }
 
 func lastSegment(model string) string {

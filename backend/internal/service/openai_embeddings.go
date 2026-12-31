@@ -145,6 +145,9 @@ func (s *OpenAIGatewayService) ForwardEmbeddings(
 			}
 			return nil, s.applyOpenAIOAuth429Retry(account, resp.StatusCode, false, resp.Header, respBody, failoverErr)
 		}
+		if resp.StatusCode == http.StatusBadRequest && (openAIStreamClientError(respBody, upstreamMsg) || isOpenAIContextWindowError(upstreamMsg, respBody)) {
+			MarkOpsRequestScopedError(c, "invalid_request_error")
+		}
 		writeOpenAIEmbeddingsUpstreamResponse(c, resp, respBody, s.responseHeaderFilter)
 		return nil, fmt.Errorf("upstream returned status %d", resp.StatusCode)
 	}

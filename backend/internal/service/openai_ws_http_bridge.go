@@ -51,6 +51,32 @@ func setOpenAIWSHTTPBridgeToolState(c *gin.Context, state openAIWSHTTPBridgeTool
 	c.Set(openAIWSHTTPBridgeToolStateContextKey, state)
 }
 
+// body is the valid, unique-key object returned by prepareOpenAIWSHTTPBridgeBody.
+func applyOpenAIWSHTTPBridgeTools(body []byte, inherited openAIWSHTTPBridgeToolState) ([]byte, openAIWSHTTPBridgeToolState, error) {
+	toolsPresent := gjson.GetBytes(body, "tools").Exists()
+	var mapping apicompat.ResponsesClientToolMapping
+	// The inherited adapter is a no-op here; avoid decoding a potentially
+	// large conversation again. Explicit null/empty tools still replace state.
+	if toolsPresent || len(inherited.ClientMapping.CustomTools) > 0 {
+		var err error
+		body, mapping, err = adaptResponsesClientToolsForFunctionUpstreamWithMapping(body, "OpenAI WS HTTP bridge", inherited.ClientMapping)
+		if err != nil {
+			return nil, openAIWSHTTPBridgeToolState{}, fmt.Errorf("adapt OpenAI WS HTTP bridge client tools: %w", err)
+		}
+	}
+	loweredTools := inherited.LoweredTools
+	if toolsPresent {
+		loweredTools = json.RawMessage(gjson.GetBytes(body, "tools").Raw)
+	} else if len(loweredTools) > 0 {
+		var err error
+		body, err = sjson.SetRawBytes(body, "tools", loweredTools)
+		if err != nil {
+			return nil, openAIWSHTTPBridgeToolState{}, fmt.Errorf("inherit OpenAI WS HTTP bridge tools: %w", err)
+		}
+	}
+	return body, openAIWSHTTPBridgeToolState{ClientMapping: mapping, LoweredTools: loweredTools}, nil
+}
+
 // ResolveOpenAIWSClientFirstMessageTimeout returns the effective client ingress deadline.
 func ResolveOpenAIWSClientFirstMessageTimeout(cfg *config.Config) time.Duration {
 	seconds := config.DefaultOpenAIWSClientFirstMessageTimeoutSeconds
@@ -407,23 +433,14 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		upstreamReq, err = buildGrokResponsesRequest(upstreamCtx, c, account, body, token, s.cfg)
 	} else {
 		inheritedState, _ := openAIWSHTTPBridgeToolStateFromContext(c)
-		toolsPresent := gjson.GetBytes(body, "tools").Exists()
-		body, clientToolMapping, err = adaptResponsesClientToolsForFunctionUpstreamWithMapping(body, "OpenAI WS HTTP bridge", inheritedState.ClientMapping)
+		var nextState openAIWSHTTPBridgeToolState
+		body, nextState, err = applyOpenAIWSHTTPBridgeTools(body, inheritedState)
 		if err != nil {
 			releaseUpstreamCtx()
-			return nil, fmt.Errorf("adapt OpenAI WS HTTP bridge client tools: %w", err)
+			return nil, err
 		}
-		loweredTools := inheritedState.LoweredTools
-		if toolsPresent {
-			loweredTools = json.RawMessage(gjson.GetBytes(body, "tools").Raw)
-		} else if len(loweredTools) > 0 {
-			body, err = sjson.SetRawBytes(body, "tools", loweredTools)
-			if err != nil {
-				releaseUpstreamCtx()
-				return nil, fmt.Errorf("inherit OpenAI WS HTTP bridge tools: %w", err)
-			}
-		}
-		setOpenAIWSHTTPBridgeToolState(c, openAIWSHTTPBridgeToolState{ClientMapping: clientToolMapping, LoweredTools: loweredTools})
+		clientToolMapping = nextState.ClientMapping
+		setOpenAIWSHTTPBridgeToolState(c, nextState)
 		upstreamReq, err = s.buildUpstreamRequestOpenAIPassthrough(upstreamCtx, c, account, body, token)
 	}
 	if err == nil && account.Platform != PlatformGrok && isOpenAIResponsesLiteWebSocketPayload(payload) {

@@ -2320,6 +2320,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 	flusher.Flush()
 
 	var firstTokenMs *int
+	var counters geminiUsageCounters
 	var usage ClaudeUsage
 	finishReason := ""
 	streamResult := func(e error) (*geminiStreamResult, error) {
@@ -2396,7 +2397,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 			continue
 		}
 
-		if u := extractGeminiUsage(unwrappedBytes); u != nil {
+		if u := counters.observe(unwrappedBytes); u != nil {
 			usage = *u
 		}
 		if fr := extractGeminiFinishReason(geminiResp); fr != "" {
@@ -2578,10 +2579,6 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(c *gin.Context, re
 			}
 		}
 
-		if u := extractGeminiUsage(unwrappedBytes); u != nil {
-			usage = *u
-		}
-
 		// Process the final unterminated line at EOF as well.
 		if errors.Is(err, io.EOF) {
 			break
@@ -2701,6 +2698,7 @@ func collectGeminiSSEConfigured(cfg *config.Config, body io.Reader, isOAuth bool
 	var last map[string]any
 	var lastWithParts map[string]any
 	var collectedTextParts []string // Collect all text parts for aggregation
+	var counters geminiUsageCounters
 	usage := &ClaudeUsage{}
 
 	for {
@@ -2729,7 +2727,7 @@ func collectGeminiSSEConfigured(cfg *config.Config, body io.Reader, isOAuth bool
 					}
 					if parsed != nil {
 						last = parsed
-						if u := extractGeminiUsage(rawBytes); u != nil {
+						if u := counters.observe(rawBytes); u != nil {
 							usage = u
 						}
 						if parts := extractGeminiParts(parsed); len(parts) > 0 {
@@ -2993,6 +2991,7 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 	}
 
 	reader := newBoundedSSELineReader(resp.Body, s.cfg)
+	var counters geminiUsageCounters
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
 	finished := false
@@ -3036,7 +3035,7 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 						rawBytes = []byte(payload)
 					}
 
-					if u := extractGeminiUsage(rawBytes); u != nil {
+					if u := counters.observe(rawBytes); u != nil {
 						usage = u
 					}
 					observer := upstreamResponseModelObserverFromContext(c)
@@ -3268,23 +3267,62 @@ func isValidBase64(data string) bool {
 }
 
 func extractGeminiUsage(data []byte) *ClaudeUsage {
+	var counters geminiUsageCounters
+	return counters.observe(data)
+}
+
+// Gemini counters are cumulative but fields can arrive on different frames.
+// Keep their raw values separately so corrections can recompute derived usage.
+type geminiUsageCounters struct {
+	prompt, candidates, cached, thoughts, images int
+	observedPrompt, observedCached               int
+	observedPromptOK, observedCachedOK           bool
+}
+
+func geminiUsageField(object gjson.Result, name, alias string) gjson.Result {
+	if field := object.Get(name); field.Type != gjson.Null {
+		return field
+	}
+	return object.Get(alias)
+}
+
+// transformerMetadata feeds the in-process Antigravity Claude converter the
+// merged counters without rewriting native Gemini responses sent to clients.
+func (c *geminiUsageCounters) transformerMetadata() antigravity.GeminiUsageMetadata {
+	m := antigravity.GeminiUsageMetadata{
+		PromptTokenCount: c.prompt, CandidatesTokenCount: c.candidates,
+		CachedContentTokenCount: c.cached, ThoughtsTokenCount: c.thoughts,
+	}
+	if c.images != 0 {
+		m.CandidatesTokensDetails = []antigravity.GeminiTokenDetail{{Modality: "IMAGE", TokenCount: c.images}}
+	}
+	return m
+}
+
+func (c *geminiUsageCounters) observe(data []byte) *ClaudeUsage {
+	if !gjson.ValidBytes(data) {
+		return nil
+	}
 	usage := gjson.GetBytes(data, "usageMetadata")
+	if usage.Type == gjson.Null {
+		usage = gjson.GetBytes(data, "usage_metadata")
+	}
 	if !usage.IsObject() {
 		return nil
 	}
-	prompt := usage.Get("promptTokenCount")
-	cand := usage.Get("candidatesTokenCount")
-	cached := usage.Get("cachedContentTokenCount")
-	thoughts := usage.Get("thoughtsTokenCount")
+	prompt := geminiUsageField(usage, "promptTokenCount", "prompt_token_count")
+	cand := geminiUsageField(usage, "candidatesTokenCount", "candidates_token_count")
+	cached := geminiUsageField(usage, "cachedContentTokenCount", "cached_content_token_count")
+	thoughts := geminiUsageField(usage, "thoughtsTokenCount", "thoughts_token_count")
 
 	// 从 candidatesTokensDetails 提取 IMAGE 模态 token 数
 	var imageTokens gjson.Result
-	candidateDetails := usage.Get("candidatesTokensDetails")
-	if candidateDetails.Exists() {
+	candidateDetails := geminiUsageField(usage, "candidatesTokensDetails", "candidates_tokens_details")
+	if candidateDetails.IsArray() {
 		candidateDetails.ForEach(func(_, detail gjson.Result) bool {
-			if detail.Get("modality").String() == "IMAGE" {
-				imageTokens = detail.Get("tokenCount")
-				return false
+			if strings.EqualFold(strings.TrimSpace(detail.Get("modality").String()), "IMAGE") {
+				imageTokens = geminiUsageField(detail, "tokenCount", "token_count")
+				return imageTokens.Type == gjson.Null
 			}
 			return true
 		})
@@ -3296,15 +3334,34 @@ func extractGeminiUsage(data []byte) *ClaudeUsage {
 		return nil
 	}
 
-	// 注意：Gemini 的 promptTokenCount 包含 cachedContentTokenCount，
-	// 但 Claude 的 input_tokens 不包含 cache_read_input_tokens，需要减去
-	cacheReadTokens := int(cached.Int())
+	if prompt.Type != gjson.Null {
+		c.prompt = int(prompt.Int())
+		c.observedPrompt, c.observedPromptOK = boundedJSONNonNegativeInt(prompt)
+	}
+	if cached.Type != gjson.Null {
+		c.cached = int(cached.Int())
+		c.observedCached, c.observedCachedOK = boundedJSONNonNegativeInt(cached)
+	}
+	if cand.Type != gjson.Null {
+		c.candidates = int(cand.Int())
+	}
+	if thoughts.Type != gjson.Null {
+		c.thoughts = int(thoughts.Int())
+	}
+	if imageTokens.Type != gjson.Null {
+		c.images = int(imageTokens.Int())
+	}
+	var observed observedCacheUsage
+	if c.observedPromptOK && c.observedCachedOK {
+		observed = observedPair(c.observedCached, c.observedPrompt)
+	}
+	// The Gemini prompt total includes cache reads; Claude input excludes them.
 	return &ClaudeUsage{
-		observedCache:        observedInclusiveUsage(usage, []string{"promptTokenCount"}, []string{"cachedContentTokenCount"}),
-		InputTokens:          max(int(prompt.Int())-cacheReadTokens, 0),
-		OutputTokens:         int(cand.Int()) + int(thoughts.Int()),
-		CacheReadInputTokens: cacheReadTokens,
-		ImageOutputTokens:    int(imageTokens.Int()),
+		observedCache:        observed,
+		InputTokens:          max(c.prompt-c.cached, 0),
+		OutputTokens:         c.candidates + c.thoughts,
+		CacheReadInputTokens: c.cached,
+		ImageOutputTokens:    c.images,
 	}
 }
 

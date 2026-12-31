@@ -796,7 +796,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					if c.Request.Context().Err() != nil {
 						return
 					}
-					if service.OpenAIStreamWrittenSize(c) != writerSizeBeforeForward {
+					if !gatewayCanReplay(c, writerSizeBeforeForward) {
 						h.handleFailoverExhausted(c, failoverErr, true)
 						return
 					}
@@ -863,7 +863,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					continue
 				}
 				submitPartialResponsesUsage(result)
-				if !errors.Is(err, service.ErrOpenAISSEReaderPanic) {
+				if !errors.Is(err, service.ErrOpenAISSEReaderPanic) && allowOpenAIHTTPAccountFailure(c) {
 					h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, false, nil, account.GetMappedModel(reqModel))
 				}
 				if c.Request.Context().Err() != nil {
@@ -1323,7 +1323,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		defaultMappedModel := strings.TrimSpace(effectiveMappedModel)
 		// 应用渠道模型映射到请求体
 		forwardBody := mappedBodyForMessages(channelMappingMsg.Mapped, channelMappingMsg.MappedModel)
-		writerSizeBeforeForward := c.Writer.Size()
+		writerSizeBeforeForward := service.OpenAIStreamWrittenSize(c)
 		result, err := func() (*service.OpenAIForwardResult, error) {
 			defer func() {
 				if accountReleaseFunc != nil {
@@ -1412,7 +1412,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			} else {
 				var failoverErr *service.UpstreamFailoverError
 				if errors.As(err, &failoverErr) {
-					if c.Writer.Size() != writerSizeBeforeForward {
+					if !gatewayCanReplay(c, writerSizeBeforeForward) {
 						h.handleAnthropicFailoverExhausted(c, failoverErr, true)
 						return
 					}
@@ -1464,7 +1464,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 					)
 					return
 				}
-				h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, false, nil, account.GetMappedModel(currentRoutingModel))
+				if allowOpenAIHTTPAccountFailure(c) {
+					h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, false, nil, account.GetMappedModel(currentRoutingModel))
+				}
 				wroteFallback := h.ensureAnthropicErrorResponse(c, streamStarted)
 				reqLog.Warn("openai_messages.forward_failed",
 					zap.Int64("account_id", account.ID),
@@ -1565,19 +1567,8 @@ func (h *OpenAIGatewayHandler) anthropicErrorResponse(c *gin.Context, status int
 // anthropicStreamingAwareError handles errors that may occur during streaming,
 // using Anthropic SSE error format.
 func (h *OpenAIGatewayHandler) anthropicStreamingAwareError(c *gin.Context, status int, errType, message string, streamStarted bool) {
-	if streamStarted {
-		flusher, ok := c.Writer.(http.Flusher)
-		if ok {
-			errPayload, _ := json.Marshal(gin.H{
-				"type": "error",
-				"error": gin.H{
-					"type":    errType,
-					"message": message,
-				},
-			})
-			fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", errPayload) //nolint:errcheck
-			flusher.Flush()
-		}
+	if streamStarted || gatewayStreamCommitted(c) {
+		writeGatewayStreamFailure(c, status, errType, "", message, true, false)
 		return
 	}
 	h.anthropicErrorResponse(c, status, errType, message)
@@ -1588,17 +1579,25 @@ func (h *OpenAIGatewayHandler) handleAnthropicFailoverExhausted(c *gin.Context, 
 	if failoverErr != nil {
 		copyFailoverRetryAfter(c, failoverErr.ResponseHeaders)
 	}
-	status, errType, errMsg := h.mapUpstreamError(failoverErr.StatusCode)
+	if writeGatewayReadFailover(c, failoverErr, streamStarted, true, false) {
+		return
+	}
+	statusCode := http.StatusBadGateway
+	if failoverErr != nil {
+		statusCode = failoverErr.StatusCode
+	}
+	status, errType, errMsg := h.mapUpstreamError(statusCode)
 	h.anthropicStreamingAwareError(c, status, errType, errMsg, streamStarted)
 }
 
 // ensureAnthropicErrorResponse writes a fallback Anthropic error if no response was written.
 func (h *OpenAIGatewayHandler) ensureAnthropicErrorResponse(c *gin.Context, streamStarted bool) bool {
-	if c == nil || c.Writer == nil || c.Writer.Written() {
+	if c == nil || c.Writer == nil || gatewayTerminalWritten(c) || (c.Writer.Written() && !gatewayStreamCommitted(c)) {
 		return false
 	}
+	before := c.Writer.Size()
 	h.anthropicStreamingAwareError(c, http.StatusBadGateway, "api_error", upstreamFailedMessage, streamStarted)
-	return true
+	return c.Writer.Size() != before
 }
 
 func (h *OpenAIGatewayHandler) validateFunctionCallOutputRequest(c *gin.Context, body []byte, reqLog *zap.Logger) bool {
@@ -2864,6 +2863,9 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 	}
 	statusCode := failoverErr.StatusCode
 	responseBody := failoverErr.ResponseBody
+	if writeGatewayReadFailover(c, failoverErr, streamStarted, GetInboundEndpoint(c) == EndpointMessages, true) {
+		return
+	}
 	if service.IsOpenAISilentRefusalErrorBody(responseBody) {
 		service.SetOpsUpstreamError(c, statusCode, service.OpenAISilentRefusalClientMessage(), "")
 		h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", upstreamEmptyCompletionMessage, streamStarted)
@@ -2961,27 +2963,9 @@ func (h *OpenAIGatewayHandler) handleStreamingAwareError(c *gin.Context, status 
 	if service.StopOpenAICompactSSEKeepaliveCommitted(c) || service.OpenAIStreamCommentsCommitted(c) {
 		streamStarted = true
 	}
-	if streamStarted {
+	if streamStarted || gatewayStreamCommitted(c) {
 		middleware2.MarkAPIKeyRouteCooldown(c, status)
-		// /v1/responses 的严格 SDK（Codex CLI）要求终止事件必须属于
-		// response.completed/failed/incomplete/cancelled 集合。
-		// 通用 `event: error` 帧不被识别为终止事件，会导致
-		// "stream closed before response.completed"。
-		if inboundIsResponses(c) {
-			if writeResponsesFailedSSE(c, errType, message) {
-				return
-			}
-		}
-		// Stream already started, send error as SSE event then close
-		flusher, ok := c.Writer.(http.Flusher)
-		if ok {
-			// SSE 错误事件固定 schema，使用 Quote 直拼可避免额外 Marshal 分配。
-			errorEvent := "event: error\ndata: " + `{"error":{"type":` + strconv.Quote(errType) + `,"message":` + strconv.Quote(message) + `}}` + "\n\n"
-			if _, err := fmt.Fprint(c.Writer, errorEvent); err != nil {
-				_ = c.Error(err)
-			}
-			flusher.Flush()
-		}
+		writeGatewayStreamFailure(c, status, errType, "", message, GetInboundEndpoint(c) == EndpointMessages, true)
 		return
 	}
 
@@ -3002,7 +2986,7 @@ func (h *OpenAIGatewayHandler) ensureForwardErrorResponse(c *gin.Context, stream
 	// Compact keepalive may have committed 200 headers without writing a
 	// semantic SSE event. In that case the Responses stream still needs its
 	// protocol-correct terminal response.failed event.
-	if service.IsResponseCommitted(c) && (!compactKeepaliveCommitted || compactKeepaliveHasMeaningfulOutput) {
+	if gatewayTerminalWritten(c) || compactKeepaliveHasMeaningfulOutput {
 		return false
 	}
 	// 旧实现在 Writer.Written 时直接 return false，导致 ping 已 flush 之后的

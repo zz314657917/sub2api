@@ -37,6 +37,7 @@ import (
 	"github.com/cespare/xxhash/v2"
 	"github.com/google/uuid"
 	gocache "github.com/patrickmn/go-cache"
+	"github.com/shopspring/decimal"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 	"golang.org/x/sync/singleflight"
@@ -9379,21 +9380,23 @@ func invalidateUsageBillingBalanceCache(ctx context.Context, p *postUsageBilling
 }
 
 // notifyBalanceLow sends balance low notification after deduction.
-// When result.NewBalance is available (from DB transaction RETURNING), it is used directly
-// to reconstruct oldBalance, avoiding stale Redis reads and concurrent-deduction races.
+// Use the committed post-deduction balance when present, not a request snapshot.
 func notifyBalanceLow(p *postUsageBillingParams, deps *billingDeps, result *UsageBillingApplyResult) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("panic in notifyBalanceLow", "recover", r)
 		}
 	}()
-	if p.IsSubscriptionBill || p.isNewUserTrialBilling() || p.Cost.ActualCost <= 0 || p.User == nil || deps.balanceNotifyService == nil {
-		slog.Debug("notifyBalanceLow: skipped",
-			"is_subscription", p.IsSubscriptionBill,
-			"actual_cost", p.Cost.ActualCost,
-			"user_nil", p.User == nil,
-			"service_nil", deps.balanceNotifyService == nil,
-		)
+	if p == nil || p.User == nil || deps == nil || deps.balanceNotifyService == nil {
+		return
+	}
+	if result != nil {
+		// A settled trial overage may debit the wallet even if the primary
+		// request's plan says trial-only or gives a zero wallet cost.
+		if !result.Applied {
+			return
+		}
+	} else if p.IsSubscriptionBill || p.isNewUserTrialBilling() || p.shouldSkipSelfOwnedPrivateBilling() {
 		return
 	}
 	balanceCost := usageBillingWalletBalanceCost(p, result)
@@ -9401,26 +9404,30 @@ func notifyBalanceLow(p *postUsageBillingParams, deps *billingDeps, result *Usag
 		return
 	}
 
-	oldBalance := resolveOldBalance(p, result)
-	slog.Debug("notifyBalanceLow: calling CheckBalanceAfterDeduction",
+	oldBalance, newBalance := resolveWalletBalanceTransition(p.User.Balance, balanceCost, result)
+	slog.Debug("notifyBalanceLow: checking wallet balance transition",
 		"user_id", p.User.ID,
 		"old_balance", oldBalance,
+		"new_balance", newBalance,
 		"cost", balanceCost,
 		"notify_enabled", p.User.BalanceNotifyEnabled,
 		"threshold", p.User.BalanceNotifyThreshold,
 		"result_has_new_balance", result != nil && result.NewBalance != nil,
 	)
-	deps.balanceNotifyService.CheckBalanceAfterDeduction(context.Background(), p.User, oldBalance, balanceCost)
+	deps.balanceNotifyService.checkBalanceTransition(context.Background(), p.User, oldBalance, newBalance)
 }
 
-// resolveOldBalance returns the pre-deduction balance.
-// Prefers the DB transaction result (newBalance + cost) over snapshot.
-func resolveOldBalance(p *postUsageBillingParams, result *UsageBillingApplyResult) float64 {
+func resolveWalletBalanceTransition(snapshotBalance, balanceCost float64, result *UsageBillingApplyResult) (oldBalance, newBalance float64) {
 	if result != nil && result.NewBalance != nil {
-		return *result.NewBalance + usageBillingWalletBalanceCost(p, result)
+		// The committed result is authoritative. Add back only the actual wallet
+		// deduction, at the storage scale, to recover the pre-deduction balance.
+		newBalance = *result.NewBalance
+		deducted := decimal.NewFromFloat(QuantizeUsageBillingAmount(balanceCost))
+		oldBalance = decimal.NewFromFloat(newBalance).Add(deducted).Round(UsageBillingMonetaryScale).InexactFloat64()
+		return oldBalance, newBalance
 	}
-	// Legacy fallback: snapshot balance from request context
-	return p.User.Balance
+	// Legacy billing does not return a committed balance.
+	return snapshotBalance, snapshotBalance - balanceCost
 }
 
 func usageBillingWalletBalanceCost(p *postUsageBillingParams, result *UsageBillingApplyResult) float64 {

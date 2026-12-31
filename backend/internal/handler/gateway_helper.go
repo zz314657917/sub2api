@@ -397,8 +397,13 @@ func (h *ConcurrencyHelper) waitForSlotWithPingTimeout(c *gin.Context, slotType 
 				c.Header("X-Accel-Buffering", "no")
 				*streamStarted = true
 			}
-			if _, err := fmt.Fprint(c.Writer, string(h.pingFormat)); err != nil {
+			before := service.OpenAIStreamWrittenSize(c)
+			n, err := c.Writer.WriteString(string(h.pingFormat))
+			if err != nil {
 				return nil, err
+			}
+			if n == len(h.pingFormat) {
+				service.RecordOpenAIStreamKeepaliveBytes(c, before, n)
 			}
 			flusher.Flush()
 

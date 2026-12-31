@@ -106,23 +106,25 @@ type antigravityUsageCache struct {
 }
 
 const (
-	apiCacheTTL         = 3 * time.Minute
-	apiErrorCacheTTL    = 1 * time.Minute        // 负缓存 TTL：429 等错误缓存 1 分钟
-	antigravityErrorTTL = 1 * time.Minute        // Antigravity 错误缓存 TTL（可恢复错误）
-	apiQueryMaxJitter   = 800 * time.Millisecond // 用量查询最大随机延迟
-	windowStatsCacheTTL = 1 * time.Minute
-	openAIProbeCacheTTL = 10 * time.Minute
-	openAIProbeErrorTTL = 30 * time.Second
+	apiCacheTTL              = 3 * time.Minute
+	apiErrorCacheTTL         = 1 * time.Minute        // 负缓存 TTL：429 等错误缓存 1 分钟
+	antigravityErrorTTL      = 1 * time.Minute        // Antigravity 错误缓存 TTL（可恢复错误）
+	apiQueryMaxJitter        = 800 * time.Millisecond // 用量查询最大随机延迟
+	windowStatsCacheTTL      = 1 * time.Minute
+	openAIProbeCacheTTL      = 10 * time.Minute
+	openAIProbeErrorTTL      = 30 * time.Second
+	openAIForceProbeCooldown = 30 * time.Second
 )
 
 // UsageCache 封装账户使用量相关的缓存
 type UsageCache struct {
-	apiCache          sync.Map           // accountID -> *apiUsageCache
-	windowStatsCache  sync.Map           // accountID -> *windowStatsCache
-	antigravityCache  sync.Map           // accountID -> *antigravityUsageCache
-	apiFlight         singleflight.Group // 防止同一账号的并发请求击穿缓存（Anthropic）
-	antigravityFlight singleflight.Group // 防止同一 Antigravity 账号的并发请求击穿缓存
-	openAIProbeCache  sync.Map           // accountID -> time.Time
+	apiCache              sync.Map           // accountID -> *apiUsageCache
+	windowStatsCache      sync.Map           // accountID -> *windowStatsCache
+	antigravityCache      sync.Map           // accountID -> *antigravityUsageCache
+	apiFlight             singleflight.Group // 防止同一账号的并发请求击穿缓存（Anthropic）
+	antigravityFlight     singleflight.Group // 防止同一 Antigravity 账号的并发请求击穿缓存
+	openAIProbeCache      sync.Map           // accountID -> *openAIProbeCacheEntry
+	openAIForceProbeCache sync.Map           // accountID -> *openAIForceProbeAttempt
 }
 
 // NewUsageCache 创建 UsageCache 实例
@@ -592,16 +594,27 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 			updates  map[string]any
 			probeErr error
 		)
-		if account.IsShadow() {
-			if s.openAIQuotaService == nil {
-				probeErr = fmt.Errorf("openai quota service is unavailable for shadow account")
-			} else if quotaUsage, err := s.openAIQuotaService.QueryUsage(ctx, account.ID); err != nil {
-				probeErr = err
-			} else {
-				updates = buildCodexSparkWindowExtraUpdates(quotaUsage, now)
+		if force {
+			if attempt, ok := s.reserveOpenAIForceProbe(account.ID, now); ok {
+				updates, probeErr = s.probeOpenAIUsageSnapshot(ctx, account, now, true)
+				if probeErr != nil || len(updates) == 0 {
+					s.releaseOpenAIForceProbe(account.ID, attempt)
+					if probeErr == nil {
+						probeErr = fmt.Errorf("openai quota probe returned no snapshot")
+					}
+				}
+			}
+			usage.Source = "passive"
+			usage.UpdatedAt = nil
+			if observedAt, err := parseTime(fmt.Sprint(account.Extra["codex_usage_updated_at"])); err == nil {
+				usage.UpdatedAt = &observedAt
+			}
+			if probeErr == nil && len(updates) > 0 {
+				usage.Source = "active"
+				usage.UpdatedAt = &now
 			}
 		} else {
-			updates, probeErr = s.probeOpenAICodexSnapshotOnce(ctx, account, now, force)
+			updates, probeErr = s.probeOpenAIUsageSnapshot(ctx, account, now, false)
 		}
 		if probeErr == nil && len(updates) > 0 {
 			mergeAccountExtra(account, updates)
@@ -646,23 +659,38 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 	return usage, nil
 }
 
+func (s *AccountUsageService) probeOpenAIUsageSnapshot(ctx context.Context, account *Account, now time.Time, force bool) (map[string]any, error) {
+	if !account.IsShadow() {
+		return s.probeOpenAICodexSnapshotOnce(ctx, account, now, force)
+	}
+	if s.openAIQuotaService == nil {
+		return nil, fmt.Errorf("openai quota service is unavailable for shadow account")
+	}
+	quotaUsage, err := s.openAIQuotaService.QueryUsage(ctx, account.ID)
+	if err != nil {
+		return nil, err
+	}
+	return buildCodexSparkWindowExtraUpdates(quotaUsage, now), nil
+}
+
 func (s *AccountUsageService) probeOpenAICodexSnapshotOnce(ctx context.Context, account *Account, now time.Time, force bool) (map[string]any, error) {
 	if s == nil || account == nil || account.ID <= 0 {
 		return nil, nil
 	}
-	if !s.shouldProbeOpenAICodexSnapshot(account.ID, now, force) {
+	entry, ok := s.reserveOpenAICodexProbe(account.ID, now, force)
+	if !ok {
 		return nil, nil
 	}
-	// Mark an in-flight probe with the short failure TTL so concurrent table cells
-	// do not all hit ChatGPT when the upstream probe is slow or failing.
-	s.recordOpenAICodexProbeFailure(account.ID, now)
 	updates, err := s.probeOpenAICodexSnapshot(ctx, account)
-	if err != nil {
-		s.recordOpenAICodexProbeFailure(account.ID, time.Now())
-		return nil, err
+	if entry != nil {
+		completed := &openAIProbeCacheEntry{timestamp: now, success: err == nil}
+		if err != nil || (force && len(updates) == 0) {
+			completed.timestamp, completed.success = time.Now(), false
+		}
+		// A slower attempt must not overwrite the newer probe's TTL.
+		s.cache.openAIProbeCache.CompareAndSwap(account.ID, entry, completed)
 	}
-	s.recordOpenAICodexProbeSuccess(account.ID, now)
-	return updates, nil
+	return updates, err
 }
 
 func shouldRefreshOpenAICodexSnapshot(account *Account, usage *UsageInfo, now time.Time) bool {
@@ -702,47 +730,65 @@ func isOpenAICodexSnapshotStale(account *Account, now time.Time) bool {
 	return now.Sub(ts) >= openAIProbeCacheTTL
 }
 
-func (s *AccountUsageService) shouldProbeOpenAICodexSnapshot(accountID int64, now time.Time, force ...bool) bool {
-	if s == nil || s.cache == nil || accountID <= 0 {
-		return true
-	}
-	forceProbe := len(force) > 0 && force[0]
-	if !forceProbe {
-		if cached, ok := s.cache.openAIProbeCache.Load(accountID); ok {
-			if entry, ok := cached.(openAIProbeCacheEntry); ok {
-				ttl := openAIProbeCacheTTL
-				if !entry.success {
-					ttl = openAIProbeErrorTTL
-				}
-				if now.Sub(entry.timestamp) < ttl {
-					return false
-				}
-			}
-			if ts, ok := cached.(time.Time); ok && now.Sub(ts) < openAIProbeCacheTTL {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 type openAIProbeCacheEntry struct {
 	timestamp time.Time
 	success   bool
 }
 
-func (s *AccountUsageService) recordOpenAICodexProbeSuccess(accountID int64, now time.Time) {
-	if s == nil || s.cache == nil || accountID <= 0 {
-		return
+func (s *AccountUsageService) reserveOpenAICodexProbe(accountID int64, now time.Time, force bool) (*openAIProbeCacheEntry, bool) {
+	if s.cache == nil || accountID <= 0 {
+		return nil, true
 	}
-	s.cache.openAIProbeCache.Store(accountID, openAIProbeCacheEntry{timestamp: now, success: true})
+	// Treat an in-flight probe as a failed observation until it finishes.
+	entry := &openAIProbeCacheEntry{timestamp: now}
+	for {
+		cached, loaded := s.cache.openAIProbeCache.LoadOrStore(accountID, entry)
+		if !loaded {
+			return entry, true
+		}
+		previous := cached.(*openAIProbeCacheEntry)
+		ttl := openAIProbeErrorTTL
+		if previous.success {
+			ttl = openAIProbeCacheTTL
+		}
+		if !force && now.Sub(previous.timestamp) < ttl {
+			return nil, false
+		}
+		if s.cache.openAIProbeCache.CompareAndSwap(accountID, previous, entry) {
+			return entry, true
+		}
+	}
 }
 
-func (s *AccountUsageService) recordOpenAICodexProbeFailure(accountID int64, now time.Time) {
-	if s == nil || s.cache == nil || accountID <= 0 {
-		return
+type openAIForceProbeAttempt struct {
+	startedAt time.Time
+}
+
+func (s *AccountUsageService) reserveOpenAIForceProbe(accountID int64, now time.Time) (*openAIForceProbeAttempt, bool) {
+	if s.cache == nil || accountID <= 0 {
+		return nil, true
 	}
-	s.cache.openAIProbeCache.Store(accountID, openAIProbeCacheEntry{timestamp: now, success: false})
+	attempt := &openAIForceProbeAttempt{startedAt: now}
+	for {
+		cached, loaded := s.cache.openAIForceProbeCache.LoadOrStore(accountID, attempt)
+		if !loaded {
+			return attempt, true
+		}
+		previous := cached.(*openAIForceProbeAttempt)
+		if now.Sub(previous.startedAt) < openAIForceProbeCooldown {
+			return nil, false
+		}
+		if s.cache.openAIForceProbeCache.CompareAndSwap(accountID, previous, attempt) {
+			return attempt, true
+		}
+	}
+}
+
+func (s *AccountUsageService) releaseOpenAIForceProbe(accountID int64, attempt *openAIForceProbeAttempt) {
+	if attempt != nil {
+		// Identity, rather than time alone, distinguishes overlapping attempts.
+		s.cache.openAIForceProbeCache.CompareAndDelete(accountID, attempt)
+	}
 }
 
 func (s *AccountUsageService) probeOpenAICodexSnapshot(ctx context.Context, account *Account) (map[string]any, error) {
